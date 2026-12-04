@@ -43,7 +43,7 @@ export function clauses(raw: string): string[] {
   const parts: string[] = [];
   let cur = "";
   for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i];
+    const ch = raw[i] ?? "";
     const spacedHyphen = ch === "-" && (raw[i - 1] === " " || raw[i + 1] === " ");
     if (",;:()[]–—".includes(ch) || spacedHyphen) {
       parts.push(cur);

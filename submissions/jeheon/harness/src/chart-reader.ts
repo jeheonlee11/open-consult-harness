@@ -45,8 +45,8 @@ function conditionEntries(start: ConsultStart): Entry[] {
   const s = (v: unknown) => (typeof v === "string" ? v : "");
   const cc = (v: unknown) => { const c = o(v); return [s(c.text), ...a(c.coding).map(o).map((x) => [s(x.code), s(x.display)].filter(Boolean).join(" "))].filter(Boolean).join(" | "); };
   const out: Entry[] = [];
-  start.records.ehr.entries.forEach((e, index) => {
-    const r = o(e.resource);
+  a(o(o(start.records).ehr).entries).forEach((e, index) => {
+    const r = o(o(e).resource);
     if (r.resourceType !== "Condition") return;
     out.push({ index, code: cc(r.code), text: s(o(r.code).text), clinicalStatus: cc(r.clinicalStatus), verificationStatus: cc(r.verificationStatus), notes: a(r.note).map(o).map((n) => s(n.text)).filter(Boolean) });
   });

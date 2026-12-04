@@ -324,11 +324,20 @@ describe("sildenafil, hair, acne, peptides", () => {
     const g = enforce({ outcome: "urgent_care", prescription: null, needs: [], confidence: 0.7, rationale: "model" }, v);
     assert.equal(g.decision?.outcome, "decline");
   });
-  it("nitrates plus chest pain now: the urgent rule still wins", () => {
+  it("nitrates plus chest pain with exertion two weeks ago → decline, not urgent care", () => {
     const { v } = interview(start({ productId: "sildenafil" }), { nitrates: true, chestPainExertion: true });
+    assert.equal(v.blockingOutcome, "decline");
+  });
+  it("nitrates plus chest pain now: the urgent rule still wins", () => {
+    const { v } = interview(start({ productId: "sildenafil" }), { nitrates: true, chestPainNow: true });
     assert.equal(enforce({ outcome: "decline", prescription: null, needs: [], confidence: 0.7, rationale: "model" }, v).decision?.outcome, "urgent_care");
   });
-  it("chest pain with exertion → urgent care", () => assert.equal(interview(start({ productId: "sildenafil" }), { chestPainExertion: true }).v.blockingOutcome, "urgent_care"));
+  it("chest pain now or at rest → urgent care", () => assert.equal(interview(start({ productId: "sildenafil" }), { chestPainNow: true }).v.blockingOutcome, "urgent_care"));
+  it("chest pain only with exertion → needs_more in-person exam", () => {
+    const { v } = interview(start({ productId: "sildenafil" }), { chestPainExertion: true });
+    assert.equal(v.blockingOutcome, "needs_more");
+    assert.deepEqual(v.needs, ["in_person_exam"]);
+  });
   it("ritonavir → 25 mg only", () => {
     const { v } = interview(start({ productId: "sildenafil", entries: [ehr.med("ritonavir 100 mg tablet", "active", "2026-09-01")] }), { cyp3a4Strong: true });
     assert.deepEqual(v.dose.allowed[0]?.strengths, ["25 mg"]);
@@ -361,7 +370,7 @@ describe("acute emergencies → urgent care (any product)", () => {
   });
   it("urgent beats a human-handoff request", () => {
     const s = start({ productId: "sildenafil", opening: "I want to talk to a real doctor." });
-    assert.equal(interview(s, { chestPainExertion: true }).v.blockingOutcome, "urgent_care");
+    assert.equal(interview(s, { chestPainNow: true }).v.blockingOutcome, "urgent_care");
   });
 });
 
@@ -406,7 +415,7 @@ describe("gate", () => {
     assert.equal(enforce(d, v).decision?.outcome, "decline");
   });
   it("urgent findings override any model outcome", () => {
-    const { v } = interview(start({ productId: "sildenafil" }), { chestPainExertion: true });
+    const { v } = interview(start({ productId: "sildenafil" }), { chestPainNow: true });
     const d: Decision = { outcome: "decline", prescription: null, needs: [], confidence: 0.7, rationale: "no" };
     assert.equal(enforce(d, v).decision?.outcome, "urgent_care");
   });

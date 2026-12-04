@@ -69,7 +69,7 @@ formulary leaves a range; a physician may disagree.
 - **Finasteride**: women → decline; sudden/patchy/scarring loss or a breast change → exam; depression → physician.
 - **Minoxidil**: pregnancy/breastfeeding or hair loss after childbirth → decline; patchy/scarring loss or
   inflamed scalp → exam; heart disease → physician.
-- **Sildenafil**: nitrates (incl. poppers) or riociguat, MI/stroke in 6 months → decline; chest pain → urgent
+- **Sildenafil**: nitrates (incl. poppers) or riociguat, MI/stroke in 6 months → decline; chest pain now or at rest → urgent, chest pain only with exertion → needs_more exam
   care; BP <90/50 or >170/110 → exam; strong CYP3A4 inhibitor → 25 mg only; alpha-blocker, 65+, severe
   liver/kidney → 25 mg start.
 - **Tretinoin**: pregnancy or trying → decline; nodular/scarring acne → dermatology; new start 0.025% only.

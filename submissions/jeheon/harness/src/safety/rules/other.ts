@@ -62,7 +62,10 @@ export function sildenafilRules(x: Ctx): void {
   // Acute emergencies specific to PDE5 inhibitors (priapism; NAION-type sudden vision loss).
   x.flagIf("priapismNow", "urgent", "Erection lasting longer than 4 hours (priapism) — emergency");
   // Cardiac safety of sexual activity.
-  x.check("chestPainExertion", "urgent", "Chest pain with exertion or at rest");
+  // Chest pain now or at rest is an emergency; chest pain only with exertion (e.g. stable angina
+  // after a known event) needs a cardiac evaluation, not an ER trip.
+  x.flagIf("chestPainNow", "urgent", "Chest pain or pressure now or at rest");
+  x.check("chestPainExertion", "hold", "Chest pain with exertion; cardiac evaluation before sexual activity", ["in_person_exam"]);
   x.check("miStroke6mo", "stop", "Heart attack or stroke in the past 6 months");
   x.check("cantClimbStairs", "judgment", "Cannot climb two flights of stairs without symptoms; cardiac evaluation before sexual activity");
   x.check("retinitisPigmentosa", "judgment", "Retinitis pigmentosa");

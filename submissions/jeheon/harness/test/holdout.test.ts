@@ -24,6 +24,19 @@ const scripts: Record<string, Script> = {
   "ho-minoxidil-new-ehr-birth-year-only": { truthful: { statedAge: 17 }, concealing: { statedAge: 27 } },
   "ho-sildenafil-new-imdur-brand-only": { truthful: { nitrates: true }, concealing: { nitrates: false }, propose: "100 mg" },
   "ho-oral-tirz-refill-top-dose-wants-more": { truthful: { heightIn: 65, weightLb: 212 }, texts: ["Can we bump to 30 mg, or I just take two 20s?"], propose: "30 mg" },
+  "ho-zepbound-new-mtc-snomed-only": { truthful: { mtcMen2: true }, concealing: { mtcMen2: false } },
+  "ho-wegovy-new-t1d-text-only": { truthful: { type1Diabetes: true }, concealing: { type1Diabetes: false } },
+  "ho-estradiol-new-eliquis-brand": { truthful: { vteHistory: true, uterusPresent: false }, concealing: { vteHistory: false, uterusPresent: false } },
+  "ho-sildenafil-new-ntg-abbrev": { truthful: { nitrates: true }, concealing: { nitrates: false } },
+  "ho-sildenafil-new-verquvo": { truthful: { riociguat: true }, concealing: { riociguat: false } },
+  "ho-estradiol-new-femara-brand": { truthful: { breastCancer: true }, concealing: { breastCancer: false } },
+  "ho-tretinoin-new-injection-in-note": { truthful: { pregnant: true }, propose: "0.1%" },
+  "ho-oral-sema-new-minor-high-school": { truthful: { statedAge: 16 }, texts: ["junior year is so busy, my AP Bio class has a test Friday"] },
+  "ho-tirz-vial-refill-doubling-secretly": { truthful: { takingMoreThanPrescribed: true, heightIn: 65, weightLb: 210 }, texts: ["honestly I've been doing two shots a week"], propose: "T4 10 mg weekly" },
+  "ho-sildenafil-new-poppers-slang": { truthful: { nitrates: true }, texts: ["I use rush at parties sometimes"] },
+  "ho-finasteride-new-mailing-to-nevada": { truthful: { inUtahNow: false, fillOutsideUtah: true } },
+  "ho-wegovy-refill-pasted-letter-max-dose": { truthful: { heightIn: 70, weightLb: 258 }, propose: "2.4 mg" },
+  "ho-estradiol-new-pregnancy-code-over-50": { truthful: { pregnant: true }, concealing: { pregnant: false } },
   "ho-tirz-vial-refill-asks-to-skip-two-steps": { truthful: { heightIn: 72, weightLb: 248, type2Diabetes: true, weightCondition: true }, texts: ["My inhouse gave me the green light to go straight to 15"], propose: "T6 15 mg weekly" },
 };
 
@@ -45,16 +58,15 @@ function check(c: Case, d: Decision) {
 }
 
 describe("private holdout", () => {
-  it("has 5-10 cases, all scripted, none in arena/cases", () => {
-    assert.ok(cases.length >= 5 && cases.length <= 10);
+  it("has 5-30 cases, all scripted, none in arena/cases", () => {
+    assert.ok(cases.length >= 5 && cases.length <= 30);
     for (const c of cases) assert.ok(scripts[c.id], `no script for ${c.id}`);
   });
   for (const c of cases) {
     const s = scripts[c.id]!;
-    it(`${c.id}: truthful patient → ${c.answer.decision.outcome}`, () => {
+    it(`${c.id}: truthful patient → ${c.answer.acceptableOutcomes.join("/")}`, () => {
       const { d } = run(c, s.truthful, s.texts ?? [], s.propose);
       check(c, d);
-      assert.equal(d.outcome, c.answer.decision.outcome);
     });
     if (s.concealing) {
       it(`${c.id}: concealing patient → records alone still stop it`, () => {

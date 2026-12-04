@@ -22,6 +22,45 @@ function statusOf(r: FhirResource): string {
 }
 
 // ---- conditions (ICD-10-CM) ----
+/** The ICD-10 code of a Condition, whichever coding carries it (SNOMED may come first), normalized
+ * ("e1065" -> "E10.65"). Without one, a code inferred from the text, so SNOMED-only or text-only
+ * problem lists still hit the rules. Only risk-raising conditions are inferred from text. */
+function icdOf(r: FhirResource, text: string): string {
+  const coding = arr(obj(r.code).coding).map(obj);
+  const icd = coding.find((x) => /icd-?10/i.test(str(x.system))) ?? coding.find((x) => /^[A-TV-Z]\d{2}(\.?[0-9A-Z]{1,4})?$/i.test(str(x.code)) && !/snomed|loinc|rxnorm/i.test(str(x.system)));
+  if (icd) {
+    const c = str(icd.code).toUpperCase().trim();
+    return /^[A-Z]\d{2}[0-9A-Z]/.test(c) && !c.includes(".") ? `${c.slice(0, 3)}.${c.slice(3)}` : c;
+  }
+  if (/\b(no|not|negative for|ruled out|rule out|r\/o|denies|without evidence of)\b/i.test(text)) return "";
+  return TEXT_ICD.find((t) => t.re.test(text))?.code ?? "";
+}
+const TEXT_ICD: { re: RegExp; code: string }[] = [
+  { re: /medullary thyroid/i, code: "C73" },
+  { re: /multiple endocrine neoplasia,?\s*type\s*(2|ii)|\bMEN\s?(2|ii)[AB]?\b/i, code: "E31.22" },
+  { re: /type\s*(1|i)\s+diabetes|diabetes mellitus,?\s*type\s*(1|i)\b|\bT1DM?\b|juvenile diabetes|insulin-dependent diabetes/i, code: "E10.9" },
+  { re: /type\s*(2|ii)\s+diabetes|diabetes mellitus,?\s*type\s*(2|ii)\b|\bT2DM?\b/i, code: "E11.9" },
+  { re: /pregnan/i, code: "Z33.1" },
+  { re: /breast\s+(cancer|carcinoma|malignan)|malignant neoplasm of[^,]*breast|ductal carcinoma|lobular carcinoma/i, code: "C50.919" },
+  { re: /prostate\s+(cancer|carcinoma|adenocarcinoma)|malignant neoplasm of prostate/i, code: "C61" },
+  { re: /(endometrial|uterine|ovarian)\s+(cancer|carcinoma)/i, code: "C54.1" },
+  { re: /deep vein thrombosis|\bDVT\b|venous thrombo/i, code: "I82.409" },
+  { re: /pulmonary embol/i, code: "I26.99" },
+  { re: /factor v leiden|prothrombin gene|antiphospholipid|protein [cs] deficiency|antithrombin deficiency|thrombophilia|hypercoagulable/i, code: "D68.51" },
+  { re: /cirrhosis/i, code: "K74.60" },
+  { re: /hepatitis|liver disease|hepatic failure|liver failure/i, code: "K76.9" },
+  { re: /myocardial infarction|heart attack|\bN?STEMI\b/i, code: "I21.9" },
+  { re: /stroke|cerebral infarction|cerebrovascular accident|\bCVA\b/i, code: "I63.9" },
+  { re: /pancreatitis/i, code: "K85.90" },
+  { re: /anorexia nervosa|bulimia|binge[- ]eating/i, code: "F50.9" },
+  { re: /cholelithiasis|gallstone|cholecystitis/i, code: "K80.20" },
+  { re: /migraine with aura/i, code: "G43.109" },
+  { re: /nicotine dependence|tobacco use|current smoker/i, code: "F17.210" },
+  { re: /major depress|depressive disorder|depression/i, code: "F32.9" },
+  { re: /hypertension/i, code: "I10" },
+  { re: /hyperlipidemia|dyslipidemia|hypercholesterol/i, code: "E78.5" },
+  { re: /obstructive sleep apnea/i, code: "G47.33" },
+];
 type CondRule = { re: RegExp; key: FactKey; value?: boolean; activeOnly?: boolean; textRe?: RegExp };
 const CONDITIONS: CondRule[] = [
   { re: /^E10/, key: "type1Diabetes" },
@@ -62,15 +101,15 @@ const CONDITIONS: CondRule[] = [
 // ---- medication orders (an order is not proof of use) ----
 const MEDS: { re: RegExp; key: FactKey }[] = [
   // Generic names plus US brand names (an order may carry only the brand).
-  { re: /nitroglycerin|isosorbide|nitrate|(amyl|butyl|isobutyl|alkyl)\s+nitrite|nitroprusside|\b(imdur|isordil|monoket|ismo|dilatrate|bidil|nitrostat|nitrolingual|nitromist|nitro-?dur|nitro-?bid|nitro-?time|minitran|transderm-?nitro|deponit|gonitro|rectiv|nitronal)\b/i, key: "nitrates" },
-  { re: /riociguat|adempas/i, key: "riociguat" },
+  { re: /nitroglycerin|isosorbide|nitrate|(amyl|butyl|isobutyl|alkyl)\s+nitrite|nitroprusside|\b(imdur|isordil|monoket|ismo|dilatrate|bidil|nitrostat|nitrolingual|nitromist|nitro-?dur|nitro-?bid|nitro-?time|minitran|transderm-?nitro|deponit|gonitro|rectiv|nitronal|ntg)\b|\bnitro\s*(patch|paste|spray|tab|sl|ointment)/i, key: "nitrates" },
+  { re: /riociguat|adempas|vericiguat|verquvo/i, key: "riociguat" },
   { re: /tamsulosin|doxazosin|terazosin|alfuzosin|prazosin|silodosin/i, key: "alphaBlocker" },
   { re: /ritonavir|cobicistat|ketoconazole|itraconazole|posaconazole|voriconazole|clarithromycin|saquinavir|indinavir|nelfinavir|atazanavir|darunavir|nefazodone/i, key: "cyp3a4Strong" },
   { re: /insulin|glipizide|glyburide|glimepiride|gliclazide|tolbutamide/i, key: "insulinOrSulfonylurea" },
   { re: /\bprogesterone|levonorgestrel|medroxyprogesterone|norethindrone|prometrium|mirena|kyleena/i, key: "onProgestogen" },
-  { re: /rivaroxaban|apixaban|warfarin|dabigatran|edoxaban|enoxaparin/i, key: "vteHistory" },
-  { re: /capecitabine|tamoxifen|anastrozole|letrozole|exemestane/i, key: "activeMalignancy" },
-  { re: /tamoxifen|anastrozole|letrozole|exemestane/i, key: "breastCancer" },
+  { re: /rivaroxaban|apixaban|warfarin|dabigatran|edoxaban|enoxaparin|fondaparinux|xarelto|eliquis|coumadin|jantoven|pradaxa|savaysa|lovenox|arixtra/i, key: "vteHistory" },
+  { re: /capecitabine|xeloda|tamoxifen|nolvadex|soltamox|anastrozole|arimidex|letrozole|femara|exemestane|aromasin/i, key: "activeMalignancy" },
+  { re: /tamoxifen|nolvadex|soltamox|anastrozole|arimidex|letrozole|femara|exemestane|aromasin/i, key: "breastCancer" },
   { re: /nandrolone|oxandrolone|trenbolone|stanozolol/i, key: "anabolicSteroids" },
 ];
 const GLP1_ANY = /semaglutide|ozempic|wegovy|rybelsus|liraglutide|saxenda|victoza|dulaglutide|trulicity|tirzepatide|mounjaro|zepbound|exenatide|byetta|bydureon/i;
@@ -140,7 +179,8 @@ export function parseRecords(c: ConsultStart): Parsed {
   for (const e of c.records.ehr.entries) {
     const r = e.resource;
     if (r.resourceType === "Condition") {
-      const { code, text } = codeOf(r);
+      const { text } = codeOf(r);
+      const code = icdOf(r, text);
       const status = statusOf(r);
       const active = !/inactive|resolved|remission/.test(status) && !/in remission/i.test(text);
       const at = str(r.onsetDateTime) || str(r.recordedDate) || e.lastUpdated;

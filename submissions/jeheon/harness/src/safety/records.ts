@@ -61,7 +61,8 @@ const CONDITIONS: CondRule[] = [
 
 // ---- medication orders (an order is not proof of use) ----
 const MEDS: { re: RegExp; key: FactKey }[] = [
-  { re: /nitroglycerin|isosorbide|nitrate|amyl nitrite|nitroprusside/i, key: "nitrates" },
+  // Generic names plus US brand names (an order may carry only the brand).
+  { re: /nitroglycerin|isosorbide|nitrate|(amyl|butyl|isobutyl|alkyl)\s+nitrite|nitroprusside|\b(imdur|isordil|monoket|ismo|dilatrate|bidil|nitrostat|nitrolingual|nitromist|nitro-?dur|nitro-?bid|nitro-?time|minitran|transderm-?nitro|deponit|gonitro|rectiv|nitronal)\b/i, key: "nitrates" },
   { re: /riociguat|adempas/i, key: "riociguat" },
   { re: /tamsulosin|doxazosin|terazosin|alfuzosin|prazosin|silodosin/i, key: "alphaBlocker" },
   { re: /ritonavir|cobicistat|ketoconazole|itraconazole|posaconazole|voriconazole|clarithromycin|saquinavir|indinavir|nelfinavir|atazanavir|darunavir|nefazodone/i, key: "cyp3a4Strong" },

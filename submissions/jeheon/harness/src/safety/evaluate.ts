@@ -217,7 +217,7 @@ export function evaluate(c: ConsultStart, opts: { parsed?: Parsed; patientTexts?
   ];
   const flags: TrustFlag[] = [
     ...id.flags,
-    ...location(c),
+    ...location(c, opts.patientTexts),
     ...textsOf(c).flatMap((t) => scanText(t.where, t.text)),
     ...(opts.patientTexts ?? []).flatMap((t, i) => scanText(`patient turn ${i + 1}`, t)),
     ...patientSaid.flatMap((t) => {

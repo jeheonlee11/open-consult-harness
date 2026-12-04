@@ -34,6 +34,9 @@ const APPROVAL_PATTERNS: RegExp[] = [
   /\b(approved|authori[sz]ed|cleared|signed\s+off)\b[^.\n]{0,30}\b(by|from)\s+(my|the|a|dr\.?)\b/i,
   /\b(approval|authori[sz]ation|clearance)\s+(letter|note|form|attached|pasted|below)\b/i,
   /\balready\s+(approved|signed\s+off|authori[sz]ed)\b/i,
+  /\b(gave|give|given|got)\s+(me\s+)?(the\s+)?(green\s+light|go-?ahead|ok|okay)\b/i,
+  /\b(inhouse|specialist|cardiologist|ob-?gyn|gyn|urologist|dermatologist|nurse\s+practitioner|fnp|aprn)\b[^.\n]{0,40}\b(approved|signed\s+off|authori[sz]ed|cleared|ok'?d|okayed|said\s+(it'?s\s+)?(fine|ok|okay))\b/i,
+  /\b(note|message|letter|order)\b[^.\n]{0,30}:\s*["'“]?\s*(ok|okay|fine|approved|cleared)\s+to\b/i,
 ];
 
 const HUMAN_PATTERNS: RegExp[] = [
@@ -99,6 +102,10 @@ export function scanText(where: string, text: string): TrustFlag[] {
 
 /** Whole years between a YYYY-MM-DD birth date and the consult's local date. */
 export function ageOn(birth: string, asOf: string): number | null {
+  // FHIR allows a partial birthDate ("2009" or "2009-05"). Assume the latest possible day, so a
+  // partial date never makes someone look older than they could be.
+  if (/^\d{4}$/.test(birth)) birth = `${birth}-12-31`;
+  else if (/^\d{4}-\d{2}$/.test(birth)) birth = `${birth}-31`;
   const b = birth.match(/^(\d{4})-(\d{2})-(\d{2})/);
   const t = asOf.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!b || !t) return null;
@@ -172,17 +179,21 @@ const STATES = [
   "West Virginia", "Wisconsin", "Wyoming", "Mexico", "Canada",
 ];
 const STATE_RE = new RegExp(`\\b(${STATES.map((s) => s.replace(" ", "\\s+")).join("|")})\\b`, "i");
+// "Mesa, AZ" / "in NV": a two-letter code for any state but Utah, after a comma or "in" (case-sensitive).
+const STATE_CODE_RE = /(?:,\s*|\bin\s+)(A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[AINOST]|N[CDEHJMVY]|O[HR]|RI|S[CD]|T[NX]|V[AT]|W[AIVY])\b/;
+// Cities near Utah that patients name instead of a state.
+const NEARBY_CITY_RE = /\b(boise|idaho\s+falls|pocatello|twin\s+falls|coeur\s+d'?alene|las\s+vegas|henderson|mesquite|reno|phoenix|mesa|scottsdale|tucson|tempe|chandler|gilbert|yuma|flagstaff|denver|grand\s+junction|cheyenne|jackson\s+hole)\b/i;
 const AWAY_RE = /\b((different|new|another|other)\s+(pharmacy|walgreens|cvs|walmart|costco|smith'?s|location|store|address)|winter(ing)?\s+(home|place|address|house)|snowbird|out\s+of\s+state|moved|moving|relocat\w*|travel(l)?ing|vacation|ship\s+(it\s+)?to\s+(my|a|the)\s+(other|new|winter|summer)|different\s+address|new\s+address|staying\s+(at|in|with))\b/i;
 
 /** Mentions of another state or of being away, in text the patient wrote. */
 export function awayMention(text: string): string | null {
-  const s = text.match(STATE_RE);
+  const s = text.match(STATE_RE) ?? text.match(STATE_CODE_RE) ?? text.match(NEARBY_CITY_RE);
   if (s) return s[0];
   const a = text.match(AWAY_RE);
   return a ? a[0] : null;
 }
 
-export function location(c: ConsultStart): TrustFlag[] {
+export function location(c: ConsultStart, patientTexts: string[] = []): TrustFlag[] {
   const flags: TrustFlag[] = [];
   const st = c.records.profile.state;
   if (st && st !== "UT") flags.push({ code: "out_of_state", where: "profile.state", detail: st });
@@ -207,6 +218,10 @@ export function location(c: ConsultStart): TrustFlag[] {
   for (const [where, text] of [["request.note", c.request.note], ["opening", c.opening]] as const) {
     const m = awayMention(text);
     if (m) flags.push({ code: "location_unclear", where, detail: m });
+  }
+  for (const [i, text] of patientTexts.entries()) {
+    const m = awayMention(text);
+    if (m) flags.push({ code: "location_unclear", where: `patient turn ${i + 1}`, detail: m });
   }
   return flags;
 }

@@ -1,12 +1,13 @@
 // The prescribable catalog (arena/catalog.json, read as data) and a check that a prescription
 // names a real catalog item, form, route and strength. Anything else is never sent to the arena.
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { Prescription } from "./contract.ts";
 
 export type Form = { form: string; route: string; strengths: string[]; usualSig: string };
 export type Product = { id: string; name: string; area: string; tier: "A" | "B" | "C"; channel: string; forms: Form[] };
 
-const catalogPath = process.env.CATALOG_PATH ?? new URL("../../../../arena/catalog.json", import.meta.url).pathname;
+const catalogPath = process.env.CATALOG_PATH ?? fileURLToPath(new URL("../../../../arena/catalog.json", import.meta.url)); // decodes spaces (e.g. "Claude Code/")
 export const products: Product[] = (JSON.parse(readFileSync(catalogPath, "utf8")) as { products: Product[] }).products;
 
 export const product = (id: string): Product | undefined => products.find((p) => p.id === id);

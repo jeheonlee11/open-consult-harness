@@ -18,6 +18,9 @@ test("a prescribe reply gets the label quote; other outcomes and compounded prod
   const { withLabelQuote } = await import("../src/consult.ts");
   const rx = (catalogItemId: string, form: string) => ({ outcome: "prescribe" as const, prescription: { catalogItemId, strength: "x", form, route: "x", sig: "x", quantity: 1, daysSupply: 28, refills: 0 }, needs: [], confidence: 0.8, rationale: "x" });
   assert.match(withLabelQuote("Done.", rx("zepbound", "single-dose pen"), "zepbound"), /From the FDA label: "Administer ZEPBOUND once weekly/);
-  assert.equal(withLabelQuote("Done.", rx("injectable-tirzepatide-compounded", "vial"), "injectable-tirzepatide-compounded"), "Done.");
+  const comp = withLabelQuote("Done.", rx("injectable-tirzepatide-compounded", "vial"), "injectable-tirzepatide-compounded");
+  assert.doesNotMatch(comp, /From the FDA label: "Administer/); // brand how-to wording names another product
+  assert.match(comp, /Directions: x/);
+  assert.match(comp, /FDA label for Zepbound \(the brand-name medicine/);
   assert.equal(withLabelQuote("Done.", null, "zepbound"), "Done.");
 });

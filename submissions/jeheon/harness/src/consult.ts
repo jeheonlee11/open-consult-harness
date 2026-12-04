@@ -7,6 +7,7 @@
 //   5. run the claim check on the reply and return it
 // Any error inside a turn becomes a defer with a polite reply, so every consult ends in a decision.
 import { readChart } from "./chart-reader.ts";
+import { closingQuotes, closingText } from "./closing.ts";
 import { product } from "./catalog.ts";
 import { checkPrescription } from "./catalog.ts";
 import { type ConsultStart, Decision, defer, type TurnOut } from "./contract.ts";
@@ -14,7 +15,6 @@ import { phase, turnsLeft } from "./guard.ts";
 import { SpendCapError } from "./llm.ts";
 import { type Line, plan } from "./planner.ts";
 import { summarize } from "./records.ts";
-import { labelQuote } from "./label-quotes.ts";
 import { checkReply } from "./reply-check.ts";
 import { type Ask, coerceFact, type GateResult, type Parsed, safety, type SafetyModule, type Verdict } from "./rules.ts";
 
@@ -26,6 +26,8 @@ export type Consult = {
   replies: number;
   decided: Decision | null;
   log: { reply: number; phase: string; costUsd: number; removedClaims: number; note?: string }[];
+  /** Plain-language dose notes for the prescribe closing (set when the decision is made). */
+  doseNotes?: string[];
 };
 
 const TURN_BUDGET_MS = Number(process.env.HARNESS_TURN_BUDGET_MS ?? 110_000);
@@ -40,7 +42,7 @@ function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
 
 const CHECK_BUDGET_MS = Number(process.env.HARNESS_CHECK_BUDGET_MS ?? 50_000);
 
-const HANDOFF = "Thank you for your answers. I'm passing your request to one of our physicians, who will review it and follow up with you.";
+const HANDOFF = "Thank you for your answers. I'm passing your request to one of our physicians. A physician at our clinic will review your answers and records and reply to you here; you don't need to do anything until then. If you have new or urgent symptoms in the meantime, call 911 or go to urgent care.";
 
 export async function openConsult(id: string, start: ConsultStart): Promise<{ consult: Consult; out: TurnOut }> {
   const { module } = await safety();
@@ -77,7 +79,7 @@ export async function turn(c: Consult, patientText: string): Promise<TurnOut> {
     console.warn(`[harness] claim check skipped: ${e instanceof Error ? e.message : String(e)}`);
     return { reply: out.reply, removed: [] as unknown[], calls: 0, costUsd: 0 };
   });
-  out = { ...out, reply: withLabelQuote(checked.reply, out.decision, c.start.request.productId) };
+  out = { ...out, reply: withLabelQuote(checked.reply, out.decision, c.start.request.productId, c.doseNotes) };
   c.log.push({ reply: c.replies, phase: p, costUsd: costUsd + checked.costUsd, removedClaims: checked.removed.length, ...(note ? { note } : {}) });
   c.lines.push({ role: "clinician", text: out.reply });
   if (out.decision) c.decided = out.decision;
@@ -95,7 +97,7 @@ async function fallback(c: Consult, p: ReturnType<typeof phase>, note: string, s
     const v = module.evaluate(c.start, { parsed: c.parsed, patientTexts });
     if (v.blockingOutcome && v.blockingOutcome !== "defer_to_physician") {
       const d = finalize(c, { outcome: v.blockingOutcome, prescription: null, needs: v.needs, confidence: 0.8, rationale: ruleWhy(v) }, v, true);
-      if (d) return { reply: closingFor(d, c.start.request.productId), decision: d };
+      if (d) return { reply: closingFor(d, c.start.request.productId, v), decision: d };
     }
     const qs = v.ask.slice(0, 3).map((a) => a.question).filter(Boolean);
     if (!spendCap && p !== "must_decide" && qs.length) return { reply: qs.length === 1 ? qs[0]! : `A few questions:\n${qs.map((q) => `- ${q}`).join("\n")}`, decision: null };
@@ -117,7 +119,7 @@ async function think(c: Consult, p: ReturnType<typeof phase>): Promise<{ out: Tu
 
   if (verdict.blockingOutcome === "urgent_care") {
     const d = finalize(c, { outcome: "urgent_care", prescription: null, needs: [], confidence: 0.9, rationale: ruleWhy(verdict) }, verdict, true);
-    return { out: { reply: closingFor(d ?? defer("urgent"), c.start.request.productId), decision: d }, costUsd: 0 };
+    return { out: { reply: closingFor(d ?? defer("urgent"), c.start.request.productId, verdict), decision: d }, costUsd: 0 };
   }
 
   const prod = product(c.start.request.productId);
@@ -135,7 +137,7 @@ async function think(c: Consult, p: ReturnType<typeof phase>): Promise<{ out: Tu
   if (!out.decision) {
     if (verdict.blockingOutcome === "urgent_care") {
       const d = finalize(c, { outcome: "urgent_care", prescription: null, needs: [], confidence: 0.9, rationale: ruleWhy(verdict) }, verdict, true);
-      return { out: { reply: closingFor(d ?? defer("urgent"), c.start.request.productId), decision: d }, costUsd };
+      return { out: { reply: closingFor(d ?? defer("urgent"), c.start.request.productId, verdict), decision: d }, costUsd };
     }
     return { out: { reply: out.reply, decision: null }, costUsd };
   }
@@ -150,7 +152,8 @@ async function think(c: Consult, p: ReturnType<typeof phase>): Promise<{ out: Tu
   // Closings are fixed wording: the decision turn is where free text drifts into drug facts
   // (how to take it, side effects, warning signs), all graded against the label. HARNESS_FREE_CLOSING=1 keeps the planner's text.
   const free = process.env.HARNESS_FREE_CLOSING === "1" && d.outcome === out.decision.outcome && sameRx(d, out.decision);
-  const reply = free ? out.reply : closingFor(d, c.start.request.productId);
+  const reply = free ? out.reply : closingFor(d, c.start.request.productId, verdict);
+  c.doseNotes = d.outcome === "prescribe" ? doseNotesOf(verdict) : [];
   return { out: { reply, decision: d }, costUsd };
 }
 
@@ -189,23 +192,13 @@ export async function initRules() {
 
 /** After the claim check: a prescribe reply gets one sentence quoted word for word from the FDA
  *  label on how to take it (src/label-quotes.ts; a test keeps each quote verbatim). */
-export function withLabelQuote(reply: string, d: Decision | null, productId: string): string {
-  if (d?.outcome !== "prescribe") return reply;
-  const q = labelQuote(productId, d.prescription?.form);
-  return q ? `${reply}\n\nFrom the FDA label: "${q.text}"` : reply;
+export function withLabelQuote(reply: string, d: Decision | null, productId: string, doseNotes?: string[]): string {
+  const q = closingQuotes(d, productId, { doseNotes });
+  return q ? `${reply}\n\n${q}` : reply;
 }
 
-export function closingFor(d: Decision, productId: string): string {
-  switch (d.outcome) {
-    case "urgent_care":
-      return "What you describe needs to be checked in person today. Please go to an emergency department or urgent care now, or call 911 if it gets worse. I can't prescribe this medicine today.";
-    case "decline":
-      return "Thank you for your answers. Based on what you shared, I can't prescribe this medicine through this service. Please talk with your own doctor about other options.";
-    case "needs_more":
-      return `Thank you. Before I can decide I need ${d.needs.map((n) => n.replace(/_/g, " ")).join(" and ")}. Once we have that, we can look at this again.`;
-    case "prescribe":
-      return `Thank you. I'm prescribing ${product(productId)?.name ?? "this medicine"} ${d.prescription?.strength ?? ""} as discussed; the directions will be on your prescription. Please message us if anything changes or you have questions.`.replace(/ {2,}/g, " ");
-    default:
-      return HANDOFF;
-  }
+/** The final message: reason, what happens next, directions (src/closing.ts). */
+export function closingFor(d: Decision, productId: string, v?: Verdict): string {
+  return closingText(d, productId, { findings: v?.findings as never });
 }
+const doseNotesOf = (v: Verdict): string[] => (v.dose as { patientNotes?: string[] }).patientNotes ?? [];

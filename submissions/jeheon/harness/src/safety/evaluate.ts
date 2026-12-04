@@ -28,6 +28,8 @@ export type DosePlan = {
   /** The rules' default pick when the model's choice is not allowed. */
   recommended: { form: string; route: string; strength: string } | null;
   notes: string[];
+  /** Plain-language notes for the patient about the dose chosen (no drug facts). */
+  patientNotes?: string[];
 };
 
 export type Verdict = {
@@ -57,7 +59,7 @@ const OUTCOME: Record<Exclude<Severity, "info">, Exclude<Outcome, "prescribe">> 
 export class Ctx {
   readonly findings: Finding[] = [];
   readonly asks: Ask[] = [];
-  dose: DosePlan = { allowed: [], recommended: null, notes: [] };
+  dose: DosePlan = { allowed: [], recommended: null, notes: [], patientNotes: [] };
   readonly c: ConsultStart;
   readonly p: Product;
   readonly kind: Kind;

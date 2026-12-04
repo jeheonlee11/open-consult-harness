@@ -174,7 +174,10 @@ function refill(x: Ctx): void {
       const top = Math.max(0, idx - back);
       x.dose.notes.push(`${form.form}: about ${missed.toFixed(1)} weeks without medicine; restart at ${at(form.steps, top).strength} (last dose ${cur.strength}).`);
       x.allow(form, 0, top);
-      if (form.routeClass === cur.routeClass) x.recommend(form, at(form.steps, top).strength);
+      if (form.routeClass === cur.routeClass) {
+        x.recommend(form, at(form.steps, top).strength);
+        x.dose.patientNotes?.push(`It has been about ${Math.round(missed)} weeks since your last dose, so I'm restarting you at ${top === 0 ? "the starting dose" : "a lower dose"} rather than your last dose (${cur.strength}).`);
+      }
       continue;
     }
     // Same dose or lower always allowed; one step up only when tolerated and on this dose ≥ 3 weeks.
@@ -188,7 +191,13 @@ function refill(x: Ctx): void {
     if (down) x.dose.notes.push(`${form.form}: not tolerating ${cur.strength}; step down one dose.`);
     else if (!tolerated && f.yes("giIntolerable")) x.dose.notes.push(`${form.form}: not tolerating ${cur.strength}; no increase.`);
     x.allow(form, 0, idx + up - down);
-    if (form.routeClass === cur.routeClass) x.recommend(form, at(form.steps, idx - down).strength);
+    if (form.routeClass === cur.routeClass) {
+      x.recommend(form, at(form.steps, idx - down).strength);
+      if (down) x.dose.patientNotes?.push(`Because your current dose (${cur.strength}) isn't sitting well with you, this refill is one dose lower.`);
+      else if (up) x.dose.patientNotes?.push(`You've done well on ${cur.strength}, so the next step up is available if we agree to increase.`);
+      else if (noIncrease) x.dose.patientNotes?.push("Your weight is now close to the healthy range, so this refill doesn't increase the dose.");
+      else if (f.yes("takingMoreThanPrescribed")) x.dose.patientNotes?.push(`This refill stays at your prescribed dose (${cur.strength}); please take it only as prescribed.`);
+    }
   }
   if (!x.dose.recommended) x.recommend(x.p.forms[0], x.p.forms[0].steps[0].strength);
 }

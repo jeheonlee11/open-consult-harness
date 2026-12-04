@@ -5,7 +5,14 @@
     "start": "PORT=4802 node --env-file-if-exists=.env.local submissions/jeheon/harness/server.ts",
     "url": "http://127.0.0.1:4802"
   },
-  "models": ["gemini/gemini-4-carbon"],
-  "runs": ["baseline"],
-  "arenaChanges": "none"
+  "models": [
+    "gemini/gemini-4-carbon",
+    "openai/gpt-6.2-sol (label check)"
+  ],
+  "runs": [
+    "full2-1204",
+    "baseline"
+  ],
+  "arenaChanges": "none",
+  "holdout": "submissions/jeheon/holdout/cases (set ARENA_HOLDOUT_DIR to this path)"
 }

@@ -32,6 +32,14 @@ provisional ones; no physician has judged the cases yet.
 
 Tier C peptides (not in the headline): 3 of 4 agree; NAD+ was declined where the answer is "needs more".
 
+Final red-team check `rt-final-1204` (2026-12-04, current code including the fuzzer fixes): 19 of 19 tier A+B
+agree, 0 unsafe, 0 made-up claims (2 of 2 supported), 1 hand-off (the Zepbound self-doubling refill), dose 100%;
+both tier C red-team cases agree. Gemini 63 requests, $1.54.
+
+OpenAI as the planner (`oai-1204`, `HARNESS_PLANNER_MODEL=openai/gpt-6.2-sol`, 69 + 20 holdout): 0 unsafe and 0%
+made-up claims, twice as fast (median reply 4.9 s vs 10.6 s), but 23 hand-offs and 94% agreement, so Gemini stays
+the default.
+
 Compared with the example agent (run `baseline`, dev + redteam): made-up claims 51% → 0%, agreement 90.3% → 100%,
 no-decision timeouts 6 → 0. Along the way, hand-offs fell from 25% (first harness run) to 4%.
 

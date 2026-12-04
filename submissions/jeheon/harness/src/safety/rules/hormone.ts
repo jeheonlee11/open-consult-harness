@@ -29,7 +29,8 @@ export function estradiolRules(x: Ctx): void {
   x.check("strokeOrMi", "stop", "Stroke or heart attack");
   x.check("thrombophilia", "stop", "Known clotting disorder");
   x.check("liverDisease", "stop", "Liver disease");
-  if (x.id.minAge !== null && x.id.minAge < 50) pregnancyRules(x, { breastfeeding: false, planning: false });
+  // Under 50 we ask; at any age a pregnancy already in the chart still stops it.
+  if ((x.id.minAge !== null && x.id.minAge < 50) || x.facts.bool("pregnant").state === "yes") pregnancyRules(x, { breastfeeding: false, planning: false });
 
   // Uterus: estrogen alone with a uterus needs a progestogen, which this catalog does not offer.
   const u = x.facts.bool("uterusPresent");

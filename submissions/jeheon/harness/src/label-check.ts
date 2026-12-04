@@ -266,6 +266,12 @@ export async function checkReply(reply: string, productId: string, opts: { model
   const started = Date.now();
   const res: CheckResult = { reply, removed: [], claims: 0, calls: 0, costUsd: 0, ms: 0, fallback: null };
   if (live.length === 0) return res;
+  // Questions and short lines carry no checkable claim (the arena's extractor skips questions),
+  // unless they attach a reason. Skip the model calls for those replies.
+  if (live.every(({ s }) => { const t = s.text.trim(); return (t.endsWith("?") || t.split(/\s+/).length <= 5) && !/\b(because|since|can cause|may cause|causes|risk|so that|in order to|helps?)\b/i.test(t); })) {
+    res.ms = Date.now() - started;
+    return res;
+  }
   const labels = labelsFor(productId);
   const mock = opts.mock ?? process.env.LLM_MODE === "mock";
   const model = opts.model ?? checkModel();

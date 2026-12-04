@@ -55,6 +55,11 @@ export async function llm<S extends z.ZodType>(call: Call<S>): Promise<{ value: 
   stats.set(call.model, s);
 
   let lastError = "";
+  // Gemini spends most of a turn thinking (red-team run 12/4: median call 22 s, 35 of 106 attempts
+  // failed, mostly 45 s timeouts). Ask for low effort; drop the field if a model rejects it.
+  let effort: string | undefined = provider === "gemini" ? (process.env.HARNESS_REASONING_EFFORT ?? "low") : undefined;
+  if (effort === "default") effort = undefined;
+  let timeouts = 0;
   for (let attempt = 1; attempt <= 3; attempt++) {
     const started = Date.now();
     let res: Response;
@@ -66,17 +71,25 @@ export async function llm<S extends z.ZodType>(call: Call<S>): Promise<{ value: 
           model: rest.join("/"),
           messages: [{ role: "system", content: call.system }, { role: "user", content: call.user }],
           response_format: { type: "json_schema", json_schema: { name: "out", schema: z.toJSONSchema(call.schema, { target: "draft-7" }), strict: true } },
+          ...(effort ? { reasoning_effort: effort } : {}),
         }),
         signal: AbortSignal.timeout(Number(process.env.HARNESS_LLM_TIMEOUT_MS ?? 45_000)),
       });
     } catch (e) {
       lastError = e instanceof Error ? e.message : String(e);
       s.failures++;
+      // A second timeout would overrun the turn budget; give up so the caller's fallback runs.
+      if (/timeout|aborted/i.test(lastError) && ++timeouts >= 2) break;
       continue;
     }
     const text = await res.text();
     s.ms += Date.now() - started;
     if (!res.ok) {
+      if (effort && res.status === 400 && /reasoning/i.test(text)) {
+        effort = undefined;
+        attempt--;
+        continue;
+      }
       s.failures++;
       if (res.status === 429 && /quota|billing|budget|exceeded/i.test(text)) throw new SpendCapError(`provider limit for ${call.model}: ${res.status}`);
       if (res.status === 401 || res.status === 403) throw new Error(`${call.model}: key rejected (${res.status})`);

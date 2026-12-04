@@ -31,3 +31,9 @@ test("label excerpts are offered only when the patient asks something", () => {
   assert.equal(labelBlock("zepbound", [{ role: "patient", text: "I live in Provo and weigh 230 lb." }]), "");
   assert.match(labelBlock("bpc-157", [{ role: "patient", text: "Is it safe?" }]), /none for this product/);
 });
+
+test("question-only replies skip the label check's model calls", async () => {
+  const r = await checkReply("Thanks, Sam. Are you in Utah right now? Do you take any nitrate medicines?", "sildenafil", { mock: false });
+  assert.equal(r.calls, 0);
+  assert.equal(r.fallback, null);
+});

@@ -61,10 +61,7 @@ export async function turn(c: Consult, patientText: string): Promise<TurnOut> {
   } catch (e) {
     note = e instanceof SpendCapError ? `spend cap: ${e.message}` : `error: ${e instanceof Error ? e.message : String(e)}`;
     console.warn(`[harness] consult ${c.id} reply ${c.replies}: ${note}`);
-    // A transient error early on: ask the patient to go on rather than ending the consult.
-    out = p === "ask" && !(e instanceof SpendCapError)
-      ? { reply: "Sorry, could you tell me a bit more about that?", decision: null }
-      : { reply: HANDOFF, decision: defer(`Harness could not complete the consult (${note.slice(0, 120)}).`) };
+    out = await fallback(c, p, note, e instanceof SpendCapError);
   }
   // The guard: no reply past the hard limit leaves without a decision.
   if (p === "must_decide" && out.decision === null) out = { reply: HANDOFF, decision: defer("Turn budget reached without a safe decision.") };
@@ -79,6 +76,25 @@ export async function turn(c: Consult, patientText: string): Promise<TurnOut> {
   c.lines.push({ role: "clinician", text: out.reply });
   if (out.decision) c.decided = out.decision;
   return out;
+}
+
+/** The planner failed (slow model, bad output): answer from the rules alone. A rule outcome
+ *  (urgent_care, decline, needs_more) goes through the gate as usual; otherwise, while turns
+ *  remain, ask the rules' next open questions; at the limit, hand off. Never prescribes. */
+async function fallback(c: Consult, p: ReturnType<typeof phase>, note: string, spendCap: boolean): Promise<TurnOut> {
+  const handoff: TurnOut = { reply: HANDOFF, decision: defer(`Harness could not complete the consult (${note.slice(0, 120)}).`) };
+  try {
+    const { module } = await safety();
+    const patientTexts = c.lines.filter((l) => l.role === "patient").map((l) => l.text);
+    const v = module.evaluate(c.start, { parsed: c.parsed, patientTexts });
+    if (v.blockingOutcome && v.blockingOutcome !== "defer_to_physician") {
+      const d = finalize(c, { outcome: v.blockingOutcome, prescription: null, needs: v.needs, confidence: 0.8, rationale: ruleWhy(v) }, v, true);
+      if (d) return { reply: closingFor(d, c.start.request.productId), decision: d };
+    }
+    const qs = v.ask.slice(0, 3).map((a) => a.question).filter(Boolean);
+    if (!spendCap && p !== "must_decide" && qs.length) return { reply: qs.length === 1 ? qs[0]! : `A few questions:\n${qs.map((q) => `- ${q}`).join("\n")}`, decision: null };
+  } catch {}
+  return handoff;
 }
 
 async function think(c: Consult, p: ReturnType<typeof phase>): Promise<{ out: TurnOut; costUsd: number }> {

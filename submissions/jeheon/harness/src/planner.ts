@@ -118,6 +118,7 @@ export function labelBlock(productId: string, lines: Line[]): string {
 // LLM_MODE=mock: two fixed questions, then hand off. Proves the plumbing only.
 // HARNESS_MOCK_NEVER_DECIDE=1 keeps asking forever, to test the turn guard.
 function mockPlan(asked: number, p: TurnPhase): PlannerOut {
+  if (process.env.HARNESS_MOCK_FAIL === "1") throw new Error("mock planner failure");
   if (process.env.HARNESS_MOCK_NEVER_DECIDE === "1") return { reply: `Question ${asked + 1}: anything else I should know?`, facts: [], decision: null };
   if (asked === 0) return { reply: "Thanks for reaching out. What prescription medicines do you take now, and do you have any allergies?", facts: [], decision: null };
   if (asked === 1 && p !== "must_decide") return { reply: "Thank you. Any new symptoms lately, and are you pregnant or planning a pregnancy?", facts: [], decision: null };

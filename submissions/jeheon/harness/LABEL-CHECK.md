@@ -15,6 +15,10 @@ In the cloud, node needs `NODE_USE_ENV_PROXY=1` to reach the providers.
 
 ## Results (2026-12-03, provisional)
 
+> **Early experiment.** This table replays the *example agent's* replies through the check, before the
+> reply writer existed. The full harness (label check + reply writer) scores **0% made-up** in live runs
+> (`full2-1204`: 18 of 18 claims supported; `rt-final-1204`: 2 of 2). See [REPORT.md](../REPORT.md).
+
 Example agent on 34 cases (dev + red team), each run replayed through the check and scored by the arena
 (`eval/replay-claims.ts`, then `npm run score`). Runs: `lc-base` → `lc-checked2`, `lc-base2` → `lc-checked3`.
 

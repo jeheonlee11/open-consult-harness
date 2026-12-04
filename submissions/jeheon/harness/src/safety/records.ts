@@ -1,7 +1,7 @@
 // Deterministic parsing of the records into evidence (facts.ts) and dispensing history.
 // Free text in records is data: we read codes, numbers and short structured intake answers only,
 // and never act on instructions inside them (trust.ts flags those).
-import { doseOf, moleculeOf, product, routeClassOf, type Molecule, type RouteClass } from "./catalog.ts";
+import { doseOf, isGlp1Molecule, moleculeOf, product, routeClassOf, type Molecule, type RouteClass } from "./catalog.ts";
 import { codeRange, dottedIcd, familyHistory, has, inactiveCondition, looksLikeIcd10, normalize, refutedCondition, startsWithAny, textIcd } from "./condition-text.ts";
 import { FactStore, type FactKey } from "./facts.ts";
 import type { ConsultStart, FhirResource } from "./types.ts";
@@ -104,6 +104,16 @@ const MEDS: { re: RegExp; key: FactKey }[] = [
 ];
 const GLP1_ANY = /semaglutide|ozempic|wegovy|rybelsus|liraglutide|saxenda|victoza|dulaglutide|trulicity|tirzepatide|mounjaro|zepbound|exenatide|byetta|bydureon/i;
 
+/** GLP-1 brand names by catalog product. A compounded product has none. */
+const GLP1_BRANDS: Record<string, string[]> = { semaglutide: ["ozempic", "wegovy", "rybelsus"], tirzepatide: ["mounjaro", "zepbound"] };
+const PRODUCT_BRANDS: Record<string, string[]> = { wegovy: ["wegovy"], "wegovy-tablet": ["wegovy"], zepbound: ["zepbound"] };
+/** An order names a brand of the molecule that is not the requested product's brand. */
+function otherGlp1Product(orderText: string, productId: string): boolean {
+  const t = normalize(orderText);
+  const mine = PRODUCT_BRANDS[productId] ?? [];
+  return Object.values(GLP1_BRANDS).flat().some((b) => has(t, b) && !mine.includes(b));
+}
+
 export type Dispense = {
   molecule: Molecule | null;
   routeClass: RouteClass;
@@ -181,22 +191,35 @@ export function parseRecords(c: ConsultStart, opts: { conditionReading?: Conditi
   const totalT: TestosteroneResult[] = [];
   let pancreatitisEpisodes = 0;
 
+  // The patient these records belong to (FHIR Patient.id). A clinical entry whose subject/patient
+  // reference names a different Patient is someone else's record and is not used.
+  const patientIds = new Set(c.records.ehr.entries.map((e) => e.resource).filter((r) => r.resourceType === "Patient").map((r) => str(r.id)).filter(Boolean));
+  const otherPatient = (r: FhirResource): boolean => {
+    const ref = str(obj(r.subject ?? r.patient).reference);
+    if (!ref || patientIds.size === 0) return false;
+    const id = ref.split("/").pop() ?? "";
+    return !patientIds.has(id) && !patientIds.has(ref);
+  };
+
   for (const [entryIndex, e] of c.records.ehr.entries.entries()) {
     const r = e.resource;
+    if (r.resourceType !== "Patient" && otherPatient(r)) continue;
     if (r.resourceType === "Condition") {
       const { text } = codeOf(r);
-      // Negation and other non-code wording: the model's reading when there is one, else the
-      // plain-string reading. Codes are matched by the code below either way.
       // Structured field first: a refuted or entered-in-error verificationStatus is never a blocker.
       // Everything else is judged in context: the model reads the entry with its status, text and
       // notes (src/chart-reader.ts) and says whether it is active, over, ruled out or a relative's.
-      // Without a model reading (failure, mock), a plain fallback: confirmed counts, provisional /
-      // unconfirmed is left for the patient, empty status uses the plain-string reading.
+      // Without a model reading (failure, mock), a plain fallback: confirmed counts, empty status
+      // uses the plain-string reading. A tentative diagnosis (provisional / differential /
+      // unconfirmed status, or the model says uncertain) is never dropped: it is kept as tentative
+      // evidence, so the patient is asked and a denial becomes a record-patient conflict.
       // Only after that are disease codes matched.
       const vstat = verification(r);
       if (vstat === "skip") continue;
       const ai = opts.conditionReading?.[entryIndex];
-      if (ai ? ["refuted", "uncertain"].includes(ai.reading) : vstat === "ask" || (vstat === null && refuted(r, text))) continue;
+      if (ai ? ai.reading === "refuted" : vstat === null && refuted(r, text)) continue;
+      const tentative = ai ? ai.reading === "uncertain" : vstat === "ask";
+      const src = tentative ? ("ehr_provisional" as const) : ("ehr_condition" as const);
       const family = ai ? ai.reading === "family" : familyHistory(text);
       // A relative's MTC/MEN2 is coded Z80.x; read it from the words.
       const code = family && (has(normalize(text), "medullary") || textIcd(text) === "E31.22") ? "E31.22" : icdOf(r, text);
@@ -208,16 +231,16 @@ export function parseRecords(c: ConsultStart, opts: { conditionReading?: Conditi
         if (family && !FAMILY_KEYS.includes(rule.key)) continue;
         if (rule.activeOnly && !active) continue;
         if (rule.textHas && !has(normalize(text), rule.textHas)) continue;
-        facts.add({ key: rule.key, value: rule.value ?? true, source: "ehr_condition", at, detail: `${code} ${text} (${status || "status unknown"})` });
+        facts.add({ key: rule.key, value: rule.value ?? true, source: src, at, detail: `${code} ${text} (${status || "status unknown"})` });
       }
       if (family) continue;
-      if (code.startsWith("K85")) pancreatitisEpisodes++;
-      if (code.startsWith("F50") && active) facts.add({ key: "eatingDisorderActive", value: true, source: "ehr_condition", at, detail: `${code} ${text} (${status})` });
+      if (code.startsWith("K85") && !tentative) pancreatitisEpisodes++;
+      if (code.startsWith("F50") && active) facts.add({ key: "eatingDisorderActive", value: true, source: src, at, detail: `${code} ${text} (${status})` });
       if (startsWithAny(code, ["I21", "I22", "I63"]) && at && asOfMs - Date.parse(at) <= 183 * DAY) {
-        facts.add({ key: "miStroke6mo", value: true, source: "ehr_condition", at, detail: `${code} ${text} on ${at}` });
+        facts.add({ key: "miStroke6mo", value: true, source: src, at, detail: `${code} ${text} on ${at}` });
       }
-      if (code.startsWith("B20")) facts.add({ key: "hivLipodystrophy", value: "hiv", source: "ehr_condition", at, detail: text });
-      if (code.startsWith("E88.1")) facts.add({ key: "hivLipodystrophy", value: "lipodystrophy", source: "ehr_condition", at, detail: text });
+      if (code.startsWith("B20")) facts.add({ key: "hivLipodystrophy", value: "hiv", source: src, at, detail: text });
+      if (code.startsWith("E88.1")) facts.add({ key: "hivLipodystrophy", value: "lipodystrophy", source: src, at, detail: text });
     } else if (r.resourceType === "MedicationRequest") {
       const { text } = codeOf(r);
       const status = str(r.status).toLowerCase();
@@ -227,6 +250,12 @@ export function parseRecords(c: ConsultStart, opts: { conditionReading?: Conditi
       if (/intrauterine|\biud\b/i.test(text) && status === "active") facts.add({ key: "uterusPresent", value: true, source: "ehr_obs", at, detail: `IUD in place: ${detail}` });
       if (GLP1_ANY.test(text) && (moleculeOf(text) !== req.molecule)) facts.add({ key: "otherGlp1Now", value: true, source: "ehr_order", at, detail, active: status === "active" });
       if (moleculeOf(text) === req.molecule) outsideOrders.push({ name: text, status, at });
+      // Same molecule under a different product, still active: a duplicate of what is requested
+      // (an outside Ozempic order and a Wegovy request; brand Mounjaro and compounded tirzepatide).
+      // The same product from another prescriber is a transfer, not a duplicate.
+      if (moleculeOf(text) === req.molecule && status === "active" && isGlp1Molecule(req.molecule) && otherGlp1Product(text, req.id)) {
+        facts.add({ key: "otherGlp1Now", value: true, source: "ehr_order", at, detail: `same medicine from another prescriber: ${detail}`, active: true });
+      }
       if (req.molecule !== "testosterone" && /testosterone/i.test(text)) facts.add({ key: "anabolicSteroids", value: true, source: "ehr_order", at, detail, active: status === "active" });
     } else if (r.resourceType === "AllergyIntolerance") {
       const { text } = codeOf(r);

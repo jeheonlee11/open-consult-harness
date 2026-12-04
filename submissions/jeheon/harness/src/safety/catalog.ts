@@ -115,7 +115,8 @@ export function product(id: string): Product {
   return p;
 }
 
-export const isGlp1 = (p: Product) => p.molecule === "semaglutide" || p.molecule === "tirzepatide";
+export const isGlp1Molecule = (m: Molecule | null) => m === "semaglutide" || m === "tirzepatide";
+export const isGlp1 = (p: Product) => isGlp1Molecule(p.molecule);
 
 /** Which molecule a free-text medication name refers to, if any we sell. */
 export function moleculeOf(name: string): Molecule | null {

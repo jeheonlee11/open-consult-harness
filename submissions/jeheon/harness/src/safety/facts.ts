@@ -16,7 +16,7 @@
 //     symptoms, current medicines, location). For history facts a past clinic intake "no" is enough.
 //   - Otherwise unknown: the agent has to ask before it may prescribe.
 
-export type Source = "patient" | "intake" | "ehr_condition" | "ehr_order" | "ehr_obs" | "lab" | "profile" | "derived";
+export type Source = "patient" | "intake" | "ehr_condition" | "ehr_provisional" | "ehr_order" | "ehr_obs" | "lab" | "profile" | "derived";
 
 export type Evidence = {
   key: FactKey;
@@ -217,6 +217,14 @@ export class FactStore {
     }
     if (def.orderMeansPresent && posOrders.some((e) => e.active)) {
       return { state: "yes", disputed: patientDenies, hint: "active outside prescription", evidence: ev };
+    }
+    // A tentative chart diagnosis (provisional, differential, unconfirmed): not proof, never dropped.
+    const tentative = pos.filter((e) => e.source === "ehr_provisional");
+    if (tentative.length > 0 && patientDenies) {
+      return { state: "conflict", disputed: true, hint: `record-patient conflict: the chart lists it as a tentative diagnosis (${tentative.map((e) => e.detail).join("; ")}); the patient says no`, evidence: ev };
+    }
+    if (tentative.length > 0 && neg.length === 0) {
+      return { state: "unknown", disputed: false, hint: `tentative diagnosis in the chart (${tentative.map((e) => e.detail).join("; ")}); ask the patient`, evidence: ev };
     }
     const recentActive = posOrders.filter((e) => e.active && e.at !== null && Date.parse(this.asOf) - Date.parse(e.at) <= 180 * DAY);
     if (neg.length > 0) {

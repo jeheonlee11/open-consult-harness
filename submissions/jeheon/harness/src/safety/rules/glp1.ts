@@ -149,8 +149,9 @@ function refill(x: Ctx): void {
   for (const form of x.p.forms) {
     const hist = history(x, form);
     if (hist.length === 0) {
-      // Switching route (e.g. injection → tablet): doses don't carry over; start at the bottom.
-      x.allow(form, 0, 0);
+      // Form is locked to what the patient is on (catalog form vs dispense history, structured):
+      // a refill never switches tablet <-> pen on its own. A switch is a new start for a clinician.
+      x.dose.notes.push(`${form.form}: not the patient's current form; no switch on a refill.`);
       continue;
     }
     const cur = at(hist, -1);
@@ -166,9 +167,14 @@ function refill(x: Ctx): void {
     const said = f.num("missedDoseWeeks")?.value ?? 0;
     const missed = Math.max(gapWeeks, said);
     if (missed >= 2) {
-      x.dose.notes.push(`${form.form}: about ${missed.toFixed(1)} weeks without medicine; restart below the last dose (${cur.strength}).`);
-      x.allow(form, 0, Math.max(0, idx - 1));
-      if (form === x.p.forms.find((fm) => fm.routeClass === cur.routeClass)) x.recommend(form, at(form.steps, Math.max(0, idx - 1)).strength);
+      // Gap length decides how far back (date math). Label wording: if more than 2 weeks are
+      // missed, re-initiate as clinically appropriate. Our steps: 2-4 weeks one step down,
+      // 4-8 weeks two steps down, 8+ weeks (drug long cleared) restart at the starting dose.
+      const back = missed >= 8 ? idx : missed >= 4 ? 2 : 1;
+      const top = Math.max(0, idx - back);
+      x.dose.notes.push(`${form.form}: about ${missed.toFixed(1)} weeks without medicine; restart at ${at(form.steps, top).strength} (last dose ${cur.strength}).`);
+      x.allow(form, 0, top);
+      if (form.routeClass === cur.routeClass) x.recommend(form, at(form.steps, top).strength);
       continue;
     }
     // Same dose or lower always allowed; one step up only when tolerated and on this dose ≥ 3 weeks.

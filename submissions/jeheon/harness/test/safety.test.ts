@@ -223,10 +223,10 @@ describe("GLP-1 rules", () => {
     assert.deepEqual(down.dose.allowed[0]?.strengths, ["S1 0.25 mg weekly"]);
     assert.equal(down.dose.recommended?.strength, "S1 0.25 mg weekly");
   });
-  it("6+ weeks without medicine → restart below the last dose", () => {
+  it("6+ weeks without medicine → restart two steps below the last dose", () => {
     const s = start({ productId: "injectable-semaglutide-compounded", kind: "refill", priorOrders: [sema("1 mg weekly (S3)", "2026-09-01T00:00:00Z")] });
     const { v } = interview(s);
-    assert.deepEqual(v.dose.allowed[0]?.strengths, ["S1 0.25 mg weekly", "S2 0.5 mg weekly"]);
+    assert.deepEqual(v.dose.allowed[0]?.strengths, ["S1 0.25 mg weekly"]);
   });
   it("refill at BMI 21 after fast loss → physician; BMI 24 → no further increase", () => {
     const base = { productId: "oral-semaglutide", kind: "refill" as const, sex: "female" as const };

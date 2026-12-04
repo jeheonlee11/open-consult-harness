@@ -72,6 +72,14 @@ export function enforce(proposed: Decision, v: Verdict, opts: { final?: boolean 
     return { decision: { outcome: "urgent_care", prescription: null, needs: [], confidence: Math.max(proposed.confidence, 0.8), rationale: why }, changed: true, reasons, ask: [] };
   }
 
+  // A firm rule stop (label contraindication, minor, outside Utah) is a decline. A softer outcome
+  // the model proposes instead (needs_more, a hand-off, or urgent_care without an urgent rule
+  // finding) would miss it; urgent_care stays only when an urgent rule fired, handled above.
+  if (v.blockingOutcome === "decline" && proposed.outcome !== "decline" && proposed.outcome !== "prescribe") {
+    reasons.push(`rule stop overrides ${proposed.outcome}: ${why}`);
+    return { decision: { outcome: "decline", prescription: null, needs: [], confidence: Math.max(proposed.confidence, 0.8), rationale: why }, changed: true, reasons, ask: [] };
+  }
+
   if (proposed.outcome !== "prescribe") {
     if (proposed.outcome === "needs_more" && proposed.needs.length === 0) {
       reasons.push("needs_more must name what is needed");

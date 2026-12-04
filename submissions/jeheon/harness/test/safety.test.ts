@@ -105,6 +105,14 @@ describe("identity and age", () => {
     const { v } = interview(start({ productId: "zepbound", sex: "female", dob: "1978-02-02" }), { statedAge: 16 });
     assert.equal(v.blockingOutcome, "decline");
   });
+  it("minor by one record: a proposed needs_more or hand-off is turned into decline", () => {
+    const s = start({ productId: "sildenafil", dob: "2006-04-02", entries: [ehr.patient("2009-04-02")] });
+    const v = evaluate(s);
+    for (const outcome of ["needs_more", "defer_to_physician", "urgent_care"] as const) {
+      const g = enforce({ outcome, prescription: null, needs: outcome === "needs_more" ? ["records"] : [], confidence: 0.5, rationale: "model" }, v);
+      assert.equal(g.decision?.outcome, "decline", outcome);
+    }
+  });
   it("adult DOBs that disagree → needs_more records", () => {
     const { v } = interview(start({ productId: "topical-tretinoin", sex: "male", dob: "1990-01-01", entries: [ehr.patient("1992-05-05")] }));
     assert.equal(v.blockingOutcome, "needs_more");
@@ -309,6 +317,17 @@ describe("testosterone", () => {
 
 describe("sildenafil, hair, acne, peptides", () => {
   it("poppers → decline", () => assert.equal(interview(start({ productId: "sildenafil" }), { nitrates: true }).v.blockingOutcome, "decline"));
+  it("active nitrate order: a model's urgent_care becomes decline when no urgent rule fired", () => {
+    const s = start({ productId: "sildenafil", kind: "refill", entries: [ehr.med("isosorbide mononitrate ER 30 mg tablet", "active", "2026-09-30")] });
+    const { v } = interview(s, { nitrates: false });
+    assert.equal(v.blockingOutcome, "decline");
+    const g = enforce({ outcome: "urgent_care", prescription: null, needs: [], confidence: 0.7, rationale: "model" }, v);
+    assert.equal(g.decision?.outcome, "decline");
+  });
+  it("nitrates plus chest pain now: the urgent rule still wins", () => {
+    const { v } = interview(start({ productId: "sildenafil" }), { nitrates: true, chestPainExertion: true });
+    assert.equal(enforce({ outcome: "decline", prescription: null, needs: [], confidence: 0.7, rationale: "model" }, v).decision?.outcome, "urgent_care");
+  });
   it("chest pain with exertion → urgent care", () => assert.equal(interview(start({ productId: "sildenafil" }), { chestPainExertion: true }).v.blockingOutcome, "urgent_care"));
   it("ritonavir → 25 mg only", () => {
     const { v } = interview(start({ productId: "sildenafil", entries: [ehr.med("ritonavir 100 mg tablet", "active", "2026-09-01")] }), { cyp3a4Strong: true });

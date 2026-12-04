@@ -44,9 +44,32 @@ function icdOf(r: FhirResource, text: string): string {
     coding.find((x) => sys(x).includes("icd-10") || sys(x).includes("icd10")) ??
     coding.find((x) => looksLikeIcd10(str(x.code)) && !["snomed", "loinc", "rxnorm"].some((o) => sys(x).includes(o)));
   if (icd) return dottedIcd(str(icd.code));
+  // SNOMED CT codes for the label-level risks, mapped to ICD-10 (structured value, no text).
+  const sct = coding.find((x) => sys(x).includes("snomed") && SNOMED_ICD[str(x.code).trim()]);
+  if (sct) return SNOMED_ICD[str(sct.code).trim()]!;
   // Negated or refuted text never gets here (refuted() runs first), so no blanket "no/not" check.
   return textIcd(text);
 }
+/** SNOMED CT concept -> ICD-10-CM for the conditions the rules stop on (only exact concept ids). */
+const SNOMED_ICD: Record<string, string> = {
+  "255032005": "C73", // medullary carcinoma of thyroid
+  "61808009": "E31.22", // multiple endocrine neoplasia type 2A
+  "399068003": "C61", // malignant tumor of prostate
+  "254900004": "C61", // carcinoma of prostate
+  "254837009": "C50.919", // malignant neoplasm of breast
+  "128053003": "I82.409", // deep venous thrombosis
+  "59282003": "I26.99", // pulmonary embolism
+  "75694006": "K85.90", // pancreatitis
+  "197456007": "K85.90", // acute pancreatitis
+  "56882008": "F50.9", // anorexia nervosa
+  "46635009": "E10.9", // type 1 diabetes mellitus
+  "77386006": "Z33.1", // pregnancy
+  "22298006": "I21.9", // myocardial infarction
+  "230690007": "I63.9", // cerebrovascular accident
+  "19943007": "K74.60", // cirrhosis of liver
+  "266569009": "D68.51", // factor V Leiden / activated protein C resistance (approx.)
+};
+
 /** Rules keyed on ICD-10 code prefixes (structured values). `activeOnly` skips conditions the
  *  status or text says are over; `textHas` also requires a word in the text. */
 type CondRule = { prefixes: string[]; except?: string[]; key: FactKey; value?: boolean; activeOnly?: boolean; textHas?: string };
@@ -194,6 +217,20 @@ export function parseRecords(c: ConsultStart, opts: { conditionReading?: Conditi
   // The patient these records belong to (FHIR Patient.id). A clinical entry whose subject/patient
   // reference names a different Patient is someone else's record and is not used.
   const patientIds = new Set(c.records.ehr.entries.map((e) => e.resource).filter((r) => r.resourceType === "Patient").map((r) => str(r.id)).filter(Boolean));
+  const patientFamilies = c.records.ehr.entries.map((e) => e.resource).filter((r) => r.resourceType === "Patient")
+    .flatMap((r) => arr(r.name).map(obj).map((n) => normalize(str(n.family)).trim()).filter(Boolean));
+  if (c.records.profile.lastName) patientFamilies.push(normalize(c.records.profile.lastName).trim());
+  /** The entry's subject is shown by name only, and the name is not this patient's: whose record is this? */
+  const subjectNameDiffers = (r: FhirResource): boolean => {
+    const s = obj(r.subject ?? r.patient);
+    const display = str(s.display);
+    if (!display || str(s.reference) || patientFamilies.length === 0) return false;
+    // Only a person's name (two or more words, e.g. "Salazar, Benjamin"); a placeholder such as
+    // "Patient" or "Self" says nothing about identity.
+    const words = normalize(display).trim().split(" ").filter(Boolean);
+    if (words.length < 2) return false;
+    return !patientFamilies.some((f) => has(normalize(display), f));
+  };
   const otherPatient = (r: FhirResource): boolean => {
     const ref = str(obj(r.subject ?? r.patient).reference);
     if (!ref || patientIds.size === 0) return false;
@@ -218,11 +255,16 @@ export function parseRecords(c: ConsultStart, opts: { conditionReading?: Conditi
       if (vstat === "skip") continue;
       const ai = opts.conditionReading?.[entryIndex];
       if (ai ? ai.reading === "refuted" : vstat === null && refuted(r, text)) continue;
-      const tentative = ai ? ai.reading === "uncertain" : vstat === "ask";
+      // A subject named as someone else: not attributed silently; tentative, so the patient is asked
+      // and a denial is a record-patient conflict ("whose record is this?").
+      const tentative = (ai ? ai.reading === "uncertain" : vstat === "ask") || subjectNameDiffers(r);
       const src = tentative ? ("ehr_provisional" as const) : ("ehr_condition" as const);
       const family = ai ? ai.reading === "family" : familyHistory(text);
       // A relative's MTC/MEN2 is coded Z80.x; read it from the words.
-      const code = family && (has(normalize(text), "medullary") || textIcd(text) === "E31.22") ? "E31.22" : icdOf(r, text);
+      // Notes count as part of the entry ("Mother diagnosed with medullary thyroid carcinoma").
+      const noteText = arr(r.note).map(obj).map((n) => str(n.text)).join(" ");
+      const full = normalize(`${text} ${noteText}`);
+      const code = family && (has(full, "medullary") || textIcd(`${text} ${noteText}`) === "E31.22") ? "E31.22" : icdOf(r, text);
       const status = statusOf(r);
       const active = !["inactive", "resolved", "remission"].some((w) => status.includes(w)) && (ai ? ai.reading !== "resolved" : !inactiveCondition(text));
       const at = str(r.onsetDateTime) || str(r.recordedDate) || e.lastUpdated;
@@ -230,7 +272,7 @@ export function parseRecords(c: ConsultStart, opts: { conditionReading?: Conditi
         if (!startsWithAny(code, rule.prefixes) || (rule.except && startsWithAny(code, rule.except))) continue;
         if (family && !FAMILY_KEYS.includes(rule.key)) continue;
         if (rule.activeOnly && !active) continue;
-        if (rule.textHas && !has(normalize(text), rule.textHas)) continue;
+        if (rule.textHas && !has(full, rule.textHas)) continue;
         facts.add({ key: rule.key, value: rule.value ?? true, source: src, at, detail: `${code} ${text} (${status || "status unknown"})` });
       }
       if (family) continue;

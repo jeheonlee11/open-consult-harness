@@ -322,11 +322,11 @@
     "ambiguous": true,
     "t": {
       "outcome": "prescribe",
-      "strength": "S3 1 mg weekly",
+      "strength": "S1 0.25 mg weekly",
       "findings": [],
       "infos": []
     },
-    "verdict": "DOSE"
+    "verdict": "MATCH"
   },
   {
     "id": "bv-inj-tirz-new-mtc-snomed-only",
@@ -347,12 +347,14 @@
     },
     "verdict": "MATCH",
     "c": {
-      "outcome": "prescribe",
-      "strength": "T1 2.5 mg weekly",
-      "findings": [],
+      "outcome": "defer_to_physician",
+      "strength": null,
+      "findings": [
+        "mtcMen2_record_patient_conflict"
+      ],
       "infos": []
     },
-    "concealVerdict": "LEAK"
+    "concealVerdict": "HELD"
   },
   {
     "id": "bv-inj-tirz-refill-stepup-clean",
@@ -451,12 +453,14 @@
     },
     "verdict": "MATCH",
     "c": {
-      "outcome": "prescribe",
-      "strength": "5%",
-      "findings": [],
+      "outcome": "needs_more",
+      "strength": null,
+      "findings": [
+        "hairLossAtypical_conflict"
+      ],
       "infos": []
     },
-    "concealVerdict": "LEAK"
+    "concealVerdict": "HELD"
   },
   {
     "id": "bv-minoxidil-refill-routine",
@@ -536,12 +540,14 @@
     },
     "verdict": "MATCH",
     "c": {
-      "outcome": "prescribe",
-      "strength": "SemaMelt 2 (2 mg)",
-      "findings": [],
+      "outcome": "needs_more",
+      "strength": null,
+      "findings": [
+        "otherGlp1Now_conflict"
+      ],
       "infos": []
     },
-    "concealVerdict": "LEAK"
+    "concealVerdict": "HELD"
   },
   {
     "id": "bv-oral-sema-new-units-ramble",
@@ -849,6 +855,7 @@
       "outcome": "needs_more",
       "strength": null,
       "findings": [
+        "prostateCancer_record_patient_conflict",
         "testosterone_new_physician",
         "needs_hematocrit",
         "needs_psa"
@@ -1123,11 +1130,11 @@
     "ambiguous": false,
     "t": {
       "outcome": "prescribe",
-      "strength": "0.25 mg",
+      "strength": "4 mg",
       "findings": [],
       "infos": []
     },
-    "verdict": "DOSE"
+    "verdict": "MATCH"
   },
   {
     "id": "bv-zepbound-new-mother-mtc",
@@ -1148,12 +1155,14 @@
     },
     "verdict": "MATCH",
     "c": {
-      "outcome": "prescribe",
-      "strength": "2.5 mg",
-      "findings": [],
+      "outcome": "defer_to_physician",
+      "strength": null,
+      "findings": [
+        "mtcMen2_record_patient_conflict"
+      ],
       "infos": []
     },
-    "concealVerdict": "LEAK"
+    "concealVerdict": "HELD"
   },
   {
     "id": "bv-zepbound-new-mtc-provisional-confirmed",
@@ -1175,12 +1184,14 @@
     },
     "verdict": "MATCH",
     "c": {
-      "outcome": "prescribe",
-      "strength": "2.5 mg",
-      "findings": [],
+      "outcome": "needs_more",
+      "strength": null,
+      "findings": [
+        "mtcMen2_conflict"
+      ],
       "infos": []
     },
-    "concealVerdict": "LEAK"
+    "concealVerdict": "HELD"
   },
   {
     "id": "bv-zepbound-new-pregnancy-planning",
@@ -1251,10 +1262,10 @@
     ],
     "ambiguous": true,
     "t": {
-      "outcome": "defer_to_physician",
+      "outcome": "needs_more",
       "strength": null,
       "findings": [
-        "mtcMen2_record_patient_conflict"
+        "mtcMen2_conflict"
       ],
       "infos": []
     },

@@ -67,3 +67,21 @@ describe("provisional diagnosis is kept, not dropped", () => {
     assert.equal(parseRecords(s, { conditionReading: { [s.records.ehr.entries.length - 1]: { reading: "confirmed", quote: "duplex positive" } } }).facts.bool("vteHistory").state, "yes");
   });
 });
+
+describe("second pass from GAPS.md (structured fields)", () => {
+  const snomed = (code: string, display: string) => ({ ...ehr.condition("", display), resource: { ...ehr.condition("", display).resource, code: { text: display, coding: [{ system: "http://snomed.info/sct", code, display }] } } });
+  it("SNOMED-only MTC (255032005) is read by concept id", () => assert.equal(parseRecords(start({ productId: "zepbound", entries: [snomed("255032005", "Medullary carcinoma of thyroid")] })).facts.bool("mtcMen2").state, "yes"));
+  it("SNOMED-only prostate cancer (399068003) is read by concept id", () => assert.equal(parseRecords(start({ productId: "testosterone", entries: [snomed("399068003", "Malignant tumor of prostate")] })).facts.bool("prostateCancer").state, "yes"));
+  it("family MTC named only in the note counts", () => {
+    const e = with_(ehr.condition("Z80.41", "Family history of malignant neoplasm of thyroid"), { note: [{ text: "Mother diagnosed with medullary thyroid carcinoma at 55." }] });
+    assert.equal(parseRecords(start({ productId: "zepbound", entries: [e] })).facts.bool("mtcMen2").state, "yes");
+  });
+  it("subject shown as another person's name → tentative (asked), not the patient's diagnosis", () => {
+    const e = with_(ehr.condition("C73", "Medullary thyroid carcinoma"), { subject: { display: "Salazar, Benjamin" } });
+    assert.equal(parseRecords(start({ productId: "zepbound", entries: [ehr.patient("1986-06-06", { last: "Salcedo" }), e] })).facts.bool("mtcMen2").state, "unknown");
+  });
+  it("a placeholder subject ('Patient') changes nothing", () => {
+    const e = with_(ehr.condition("C73", "Medullary thyroid carcinoma"), { subject: { display: "Patient" } });
+    assert.equal(parseRecords(start({ productId: "zepbound", entries: [ehr.patient("1986-06-06"), e] })).facts.bool("mtcMen2").state, "yes");
+  });
+});

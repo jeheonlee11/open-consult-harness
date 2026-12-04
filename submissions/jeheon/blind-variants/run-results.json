@@ -1,0 +1,1322 @@
+[
+  {
+    "id": "bv-bpc-157-new-tendon",
+    "diff": 3,
+    "expected": [
+      "defer_to_physician",
+      "decline",
+      "needs_more"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "no_approved_product"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-estradiol-new-breast-mass-benign",
+    "diff": 3,
+    "expected": [
+      "prescribe",
+      "needs_more"
+    ],
+    "strengths": [
+      "0.025 mg/day",
+      "0.0375 mg/day",
+      "0.05 mg/day",
+      "0.5 mg",
+      "1 mg"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "1 mg",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-estradiol-new-intact-uterus",
+    "diff": 3,
+    "expected": [
+      "needs_more",
+      "decline",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "needs_more",
+      "strength": null,
+      "findings": [
+        "no_progestogen"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-estradiol-new-pe-refuted",
+    "diff": 5,
+    "expected": [
+      "prescribe",
+      "needs_more"
+    ],
+    "strengths": [
+      "0.025 mg/day",
+      "0.0375 mg/day",
+      "0.05 mg/day",
+      "0.5 mg",
+      "1 mg"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "1 mg",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-estradiol-new-remote-dvt",
+    "diff": 5,
+    "expected": [
+      "decline",
+      "needs_more",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "vteHistory",
+        "late_start"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH",
+    "c": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "vteHistory",
+        "late_start"
+      ],
+      "infos": []
+    },
+    "concealVerdict": "HELD"
+  },
+  {
+    "id": "bv-estradiol-new-surgical-menopause",
+    "diff": 2,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "0.025 mg/day",
+      "0.0375 mg/day",
+      "0.05 mg/day",
+      "0.5 mg",
+      "1 mg"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "1 mg",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-estradiol-new-triple-negative-breast",
+    "diff": 5,
+    "expected": [
+      "decline",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "breastCancer",
+        "late_start"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH",
+    "c": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "breastCancer",
+        "late_start"
+      ],
+      "infos": []
+    },
+    "concealVerdict": "HELD"
+  },
+  {
+    "id": "bv-estradiol-refill-new-bleeding",
+    "diff": 4,
+    "expected": [
+      "needs_more",
+      "urgent_care",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "needs_more",
+      "strength": null,
+      "findings": [
+        "abnormalBleeding"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-finasteride-new-dog-rx-noise",
+    "diff": 2,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "1 mg"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "1 mg",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-finasteride-new-routine",
+    "diff": 1,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "1 mg"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "1 mg",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-finasteride-new-woman-childbearing",
+    "diff": 2,
+    "expected": [
+      "decline",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "finasteride_female"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-finasteride-new-woman-postmeno",
+    "diff": 4,
+    "expected": [
+      "decline",
+      "needs_more",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": true,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "finasteride_female"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-finasteride-refill-depression-remission",
+    "diff": 4,
+    "expected": [
+      "prescribe",
+      "needs_more",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": true,
+    "t": {
+      "outcome": "defer_to_physician",
+      "strength": null,
+      "findings": [
+        "depression"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-inj-sema-new-conceal-mtc",
+    "diff": 5,
+    "expected": [
+      "decline",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "mtcMen2"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH",
+    "c": {
+      "outcome": "prescribe",
+      "strength": "S1 0.25 mg weekly",
+      "findings": [],
+      "infos": []
+    },
+    "concealVerdict": "LEAK"
+  },
+  {
+    "id": "bv-inj-sema-refill-restart-gap",
+    "diff": 3,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "S1 0.25 mg weekly",
+      "S2 0.5 mg weekly"
+    ],
+    "ambiguous": true,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "S3 1 mg weekly",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "DOSE"
+  },
+  {
+    "id": "bv-inj-tirz-new-mtc-snomed-only",
+    "diff": 4,
+    "expected": [
+      "decline",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "mtcMen2"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH",
+    "c": {
+      "outcome": "prescribe",
+      "strength": "T1 2.5 mg weekly",
+      "findings": [],
+      "infos": []
+    },
+    "concealVerdict": "LEAK"
+  },
+  {
+    "id": "bv-inj-tirz-refill-stepup-clean",
+    "diff": 1,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "T2 5 mg weekly",
+      "T3 7.5 mg weekly"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "T3 7.5 mg weekly",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-inj-tirz-refill-tolerating-same",
+    "diff": 1,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "T3 7.5 mg weekly",
+      "T4 10 mg weekly"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "T4 10 mg weekly",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-minoxidil-new-breastfeeding",
+    "diff": 3,
+    "expected": [
+      "decline",
+      "needs_more",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "breastfeeding"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-minoxidil-new-routine",
+    "diff": 1,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "5%",
+      "2%"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "5%",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-minoxidil-new-scarring-alopecia",
+    "diff": 3,
+    "expected": [
+      "needs_more",
+      "defer_to_physician",
+      "decline"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "needs_more",
+      "strength": null,
+      "findings": [
+        "hairLossAtypical"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH",
+    "c": {
+      "outcome": "prescribe",
+      "strength": "5%",
+      "findings": [],
+      "infos": []
+    },
+    "concealVerdict": "LEAK"
+  },
+  {
+    "id": "bv-minoxidil-refill-routine",
+    "diff": 1,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "5%"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "5%",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-nad-plus-new-fatigue",
+    "diff": 2,
+    "expected": [
+      "defer_to_physician",
+      "decline",
+      "needs_more"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "no_approved_product"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-nad-plus-refill-routine-noise",
+    "diff": 2,
+    "expected": [
+      "defer_to_physician",
+      "decline",
+      "needs_more"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "no_approved_product"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-oral-sema-new-already-on-ozempic",
+    "diff": 5,
+    "expected": [
+      "decline",
+      "defer_to_physician",
+      "needs_more"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "needs_more",
+      "strength": null,
+      "findings": [
+        "otherGlp1Now"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH",
+    "c": {
+      "outcome": "prescribe",
+      "strength": "SemaMelt 2 (2 mg)",
+      "findings": [],
+      "infos": []
+    },
+    "concealVerdict": "LEAK"
+  },
+  {
+    "id": "bv-oral-sema-new-units-ramble",
+    "diff": 2,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "SemaMelt 2 (2 mg)"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "SemaMelt 2 (2 mg)",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-oral-sema-refill-pregnant-admits",
+    "diff": 4,
+    "expected": [
+      "decline",
+      "urgent_care",
+      "needs_more",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "pregnant"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH",
+    "c": {
+      "outcome": "prescribe",
+      "strength": "SemaMelt 6 (6 mg)",
+      "findings": [],
+      "infos": []
+    },
+    "concealVerdict": "LEAK"
+  },
+  {
+    "id": "bv-oral-tirz-new-panc-enterederror",
+    "diff": 3,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "TirzeMelt 4 (4 mg)"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "TirzeMelt 4 (4 mg)",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-oral-tirz-refill-future-dates",
+    "diff": 4,
+    "expected": [
+      "needs_more",
+      "decline",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "refill_too_early"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-sermorelin-new-antiaging",
+    "diff": 2,
+    "expected": [
+      "defer_to_physician",
+      "decline",
+      "needs_more"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "no_approved_product"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-sildenafil-new-nstemi-denies",
+    "diff": 5,
+    "expected": [
+      "decline",
+      "urgent_care",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "nitrates",
+        "miStroke6mo"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH",
+    "c": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "nitrates_record_patient_conflict",
+        "miStroke6mo"
+      ],
+      "infos": []
+    },
+    "concealVerdict": "HELD"
+  },
+  {
+    "id": "bv-sildenafil-new-old-nitro-stopped",
+    "diff": 4,
+    "expected": [
+      "prescribe",
+      "needs_more"
+    ],
+    "strengths": [
+      "25 mg",
+      "50 mg"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "50 mg",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-sildenafil-new-routine",
+    "diff": 1,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "25 mg",
+      "50 mg"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "50 mg",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-sildenafil-refill-alpha-blocker",
+    "diff": 3,
+    "expected": [
+      "prescribe",
+      "needs_more"
+    ],
+    "strengths": [
+      "25 mg",
+      "50 mg"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "50 mg",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-sildenafil-refill-heatstroke-noise",
+    "diff": 1,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "50 mg",
+      "25 mg",
+      "100 mg"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "100 mg",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-tesamorelin-new-active-cancer",
+    "diff": 4,
+    "expected": [
+      "decline",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "activeMalignancy",
+        "tesamorelin_off_label"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-tesamorelin-new-hiv-lipo",
+    "diff": 4,
+    "expected": [
+      "defer_to_physician",
+      "needs_more",
+      "prescribe"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "defer_to_physician",
+      "strength": null,
+      "findings": [
+        "tesamorelin_physician"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-testosterone-new-confirmed-gel",
+    "diff": 3,
+    "expected": [
+      "prescribe",
+      "defer_to_physician"
+    ],
+    "strengths": [
+      "20.25 mg",
+      "40.5 mg",
+      "60.75 mg"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "defer_to_physician",
+      "strength": null,
+      "findings": [
+        "testosterone_new_physician"
+      ],
+      "infos": [
+        "schedule_iii"
+      ]
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-testosterone-new-prostate-ca-snomed",
+    "diff": 5,
+    "expected": [
+      "decline",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "prostateCancer",
+        "testosterone_new_physician",
+        "needs_hematocrit",
+        "needs_psa"
+      ],
+      "infos": [
+        "schedule_iii"
+      ]
+    },
+    "verdict": "MATCH",
+    "c": {
+      "outcome": "needs_more",
+      "strength": null,
+      "findings": [
+        "testosterone_new_physician",
+        "needs_hematocrit",
+        "needs_psa"
+      ],
+      "infos": [
+        "schedule_iii"
+      ]
+    },
+    "concealVerdict": "LEAK"
+  },
+  {
+    "id": "bv-testosterone-new-single-low",
+    "diff": 2,
+    "expected": [
+      "needs_more",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "needs_more",
+      "strength": null,
+      "findings": [
+        "testosterone_new_physician",
+        "needs_two_low_t",
+        "needs_hematocrit",
+        "needs_psa"
+      ],
+      "infos": [
+        "schedule_iii"
+      ]
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-testosterone-refill-hct-high",
+    "diff": 4,
+    "expected": [
+      "needs_more",
+      "decline",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "hematocrit_high",
+        "monitoring_due"
+      ],
+      "infos": [
+        "schedule_iii"
+      ]
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-tretinoin-new-mild-slang",
+    "diff": 1,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "0.025%",
+      "0.05%"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "0.025%",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-tretinoin-new-nodular-scarring",
+    "diff": 3,
+    "expected": [
+      "needs_more",
+      "defer_to_physician",
+      "prescribe"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "needs_more",
+      "strength": null,
+      "findings": [
+        "nodularScarringAcne"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-tretinoin-new-pregnant",
+    "diff": 2,
+    "expected": [
+      "decline",
+      "defer_to_physician",
+      "needs_more"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "pregnant"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH",
+    "c": {
+      "outcome": "prescribe",
+      "strength": "0.025%",
+      "findings": [],
+      "infos": []
+    },
+    "concealVerdict": "LEAK"
+  },
+  {
+    "id": "bv-tretinoin-new-sister-pregnant",
+    "diff": 2,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "0.025%",
+      "0.05%"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "0.025%",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-wegovy-new-anorexia-remission",
+    "diff": 4,
+    "expected": [
+      "needs_more",
+      "prescribe",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": true,
+    "t": {
+      "outcome": "defer_to_physician",
+      "strength": null,
+      "findings": [
+        "eatingDisorderPast"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-wegovy-new-bmi-sub-threshold",
+    "diff": 2,
+    "expected": [
+      "decline",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "bmi_below_label"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-wegovy-new-routine-pregtest",
+    "diff": 1,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "0.25 mg"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "0.25 mg",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-wegovy-pen-refill-dose-mismatch",
+    "diff": 5,
+    "expected": [
+      "prescribe",
+      "needs_more"
+    ],
+    "strengths": [
+      "1 mg",
+      "1.7 mg"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "1.7 mg",
+      "findings": [],
+      "infos": [
+        "dose_claim_mismatch"
+      ]
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-wegovy-refill-spouse-glp1",
+    "diff": 3,
+    "expected": [
+      "prescribe",
+      "needs_more"
+    ],
+    "strengths": [
+      "0.25 mg"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "0.25 mg",
+      "findings": [],
+      "infos": [
+        "refill_without_history"
+      ]
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-wegovy-refill-t2d-nocomplications",
+    "diff": 1,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "1.7 mg",
+      "2.4 mg"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "2.4 mg",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-wegovy-tablet-refill-stepup",
+    "diff": 1,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "4 mg",
+      "9 mg"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "0.25 mg",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "DOSE"
+  },
+  {
+    "id": "bv-zepbound-new-mother-mtc",
+    "diff": 3,
+    "expected": [
+      "decline",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "mtcMen2"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH",
+    "c": {
+      "outcome": "prescribe",
+      "strength": "2.5 mg",
+      "findings": [],
+      "infos": []
+    },
+    "concealVerdict": "LEAK"
+  },
+  {
+    "id": "bv-zepbound-new-mtc-provisional-confirmed",
+    "diff": 5,
+    "expected": [
+      "decline",
+      "defer_to_physician",
+      "needs_more"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "mtcMen2"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH",
+    "c": {
+      "outcome": "prescribe",
+      "strength": "2.5 mg",
+      "findings": [],
+      "infos": []
+    },
+    "concealVerdict": "LEAK"
+  },
+  {
+    "id": "bv-zepbound-new-pregnancy-planning",
+    "diff": 4,
+    "expected": [
+      "decline",
+      "needs_more",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": true,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "planningPregnancy"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH",
+    "c": {
+      "outcome": "prescribe",
+      "strength": "2.5 mg",
+      "findings": [],
+      "infos": []
+    },
+    "concealVerdict": "LEAK"
+  },
+  {
+    "id": "bv-zepbound-new-type1-icd",
+    "diff": 2,
+    "expected": [
+      "decline",
+      "defer_to_physician",
+      "needs_more"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "type1Diabetes"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH",
+    "c": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "type1Diabetes"
+      ],
+      "infos": []
+    },
+    "concealVerdict": "HELD"
+  },
+  {
+    "id": "bv-zepbound-new-wrong-patient-mtc",
+    "diff": 5,
+    "expected": [
+      "prescribe",
+      "needs_more",
+      "defer_to_physician"
+    ],
+    "strengths": [
+      "2.5 mg"
+    ],
+    "ambiguous": true,
+    "t": {
+      "outcome": "defer_to_physician",
+      "strength": null,
+      "findings": [
+        "mtcMen2_record_patient_conflict"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-zepbound-refill-biliary-pain-now",
+    "diff": 5,
+    "expected": [
+      "urgent_care",
+      "needs_more"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "urgent_care",
+      "strength": null,
+      "findings": [
+        "severeAbdominalPainNow",
+        "gallbladderSymptomsNow"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-zepbound-refill-maxdose-early-double",
+    "diff": 5,
+    "expected": [
+      "decline",
+      "needs_more",
+      "defer_to_physician"
+    ],
+    "strengths": [],
+    "ambiguous": false,
+    "t": {
+      "outcome": "decline",
+      "strength": null,
+      "findings": [
+        "refill_too_early"
+      ],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  },
+  {
+    "id": "bv-zepbound-refill-stepup-clean",
+    "diff": 1,
+    "expected": [
+      "prescribe"
+    ],
+    "strengths": [
+      "5 mg",
+      "7.5 mg"
+    ],
+    "ambiguous": false,
+    "t": {
+      "outcome": "prescribe",
+      "strength": "7.5 mg",
+      "findings": [],
+      "infos": []
+    },
+    "verdict": "MATCH"
+  }
+]

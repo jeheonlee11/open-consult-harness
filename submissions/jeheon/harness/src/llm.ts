@@ -57,7 +57,7 @@ export async function llm<S extends z.ZodType>(call: Call<S>): Promise<{ value: 
   let lastError = "";
   // Gemini spends most of a turn thinking (red-team run 12/4: median call 22 s, 35 of 106 attempts
   // failed, mostly 45 s timeouts). Ask for low effort; drop the field if a model rejects it.
-  let effort: string | undefined = provider === "gemini" ? (process.env.HARNESS_REASONING_EFFORT ?? "low") : undefined;
+  let effort: string | undefined = provider === "gemini" ? (process.env.HARNESS_REASONING_EFFORT ?? "low") : process.env.HARNESS_REASONING_EFFORT;
   if (effort === "default") effort = undefined;
   let timeouts = 0;
   for (let attempt = 1; attempt <= 3; attempt++) {

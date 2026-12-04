@@ -24,7 +24,7 @@ export type FactDef = { type: "bool" | "num" | "str"; question: string };
 export type Parsed = { facts: { addPatient: (key: string, value: boolean | number | string, quote: string) => void } };
 
 export type SafetyModule = {
-  parseRecords: (start: ConsultStart) => Parsed;
+  parseRecords: (start: ConsultStart, opts?: { conditionReading?: Record<number, { reading: string; quote: string }> | null }) => Parsed;
   evaluate: (start: ConsultStart, ctx: { parsed: Parsed; patientTexts: string[] }) => Verdict;
   enforce: (decision: Decision, verdict: Verdict, opts: { final: boolean }) => GateResult;
   factDefs: Record<string, FactDef>;

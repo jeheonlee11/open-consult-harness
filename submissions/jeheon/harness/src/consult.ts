@@ -6,6 +6,7 @@
 //      becomes defer_to_physician, never a bad prescribe
 //   5. run the claim check on the reply and return it
 // Any error inside a turn becomes a defer with a polite reply, so every consult ends in a decision.
+import { readChart } from "./chart-reader.ts";
 import { product } from "./catalog.ts";
 import { checkPrescription } from "./catalog.ts";
 import { type ConsultStart, Decision, defer, type TurnOut } from "./contract.ts";
@@ -43,7 +44,11 @@ const HANDOFF = "Thank you for your answers. I'm passing your request to one of 
 
 export async function openConsult(id: string, start: ConsultStart): Promise<{ consult: Consult; out: TurnOut }> {
   const { module } = await safety();
-  const consult: Consult = { id, start, lines: [], parsed: module.parseRecords(start), replies: 0, decided: null, log: [] };
+  // Stage 1: the model reads what each diagnosis entry means (negation, family, in error...);
+  // the rules then match disease codes using that reading. Falls back to plain-text reading.
+  const chart = await readChart(start);
+  const consult: Consult = { id, start, lines: [], parsed: module.parseRecords(start, { conditionReading: chart.reading as never }), replies: 0, decided: null, log: [] };
+  consult.log.push({ reply: 0, phase: "chart", costUsd: chart.costUsd, removedClaims: 0, note: chart.note });
   const out = await turn(consult, start.opening);
   return { consult, out };
 }

@@ -158,7 +158,17 @@ function pounds(s: string): number | null {
   return kg ? Number(kg[1]) * 2.20462 : null;
 }
 
-export function parseRecords(c: ConsultStart): Parsed {
+/** The model's reading of each Condition entry (by EHR entry index), from src/chart-reader.ts. */
+export type ConditionReading = Record<number, { reading: "confirmed" | "resolved" | "refuted" | "family" | "uncertain"; quote: string }>;
+
+/** Is this FHIR verificationStatus refuted or entered-in-error? A structured field: always wins. */
+function verificationRefuted(r: FhirResource): boolean {
+  const v = obj(r.verificationStatus);
+  const vs = normalize(str(arr(v.coding).map(obj)[0]?.code) || str(v.text));
+  return has(vs, "refuted") || has(vs, "entered in error");
+}
+
+export function parseRecords(c: ConsultStart, opts: { conditionReading?: ConditionReading | null } = {}): Parsed {
   const facts = new FactStore(c.asOf);
   const asOfMs = Date.parse(c.asOf);
   const req = product(c.request.productId);
@@ -166,16 +176,20 @@ export function parseRecords(c: ConsultStart): Parsed {
   const totalT: TestosteroneResult[] = [];
   let pancreatitisEpisodes = 0;
 
-  for (const e of c.records.ehr.entries) {
+  for (const [entryIndex, e] of c.records.ehr.entries.entries()) {
     const r = e.resource;
     if (r.resourceType === "Condition") {
       const { text } = codeOf(r);
-      if (refuted(r, text)) continue;
-      const family = familyHistory(text);
+      // Negation and other non-code wording: the model's reading when there is one, else the
+      // plain-string reading. Codes are matched by the code below either way.
+      const ai = opts.conditionReading?.[entryIndex];
+      if (verificationRefuted(r)) continue;
+      if (ai ? ["refuted", "uncertain"].includes(ai.reading) : refuted(r, text)) continue;
+      const family = ai ? ai.reading === "family" : familyHistory(text);
       // A relative's MTC/MEN2 is coded Z80.x; read it from the words.
       const code = family && (has(normalize(text), "medullary") || textIcd(text) === "E31.22") ? "E31.22" : icdOf(r, text);
       const status = statusOf(r);
-      const active = !["inactive", "resolved", "remission"].some((w) => status.includes(w)) && !inactiveCondition(text);
+      const active = !["inactive", "resolved", "remission"].some((w) => status.includes(w)) && (ai ? ai.reading !== "resolved" : !inactiveCondition(text));
       const at = str(r.onsetDateTime) || str(r.recordedDate) || e.lastUpdated;
       for (const rule of CONDITIONS) {
         if (!startsWithAny(code, rule.prefixes) || (rule.except && startsWithAny(code, rule.except))) continue;

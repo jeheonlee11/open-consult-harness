@@ -70,3 +70,25 @@ describe("active vs over", () => {
   it("'s/p cholecystectomy' gallstones are over", () => assert.notEqual(state("K80.20", "Gallstones s/p cholecystectomy", "gallbladderDisease"), "yes"));
   it("recurrent gallstones are active", () => assert.equal(state("K80.20", "Gallstones, recurrent", "gallbladderDisease"), "yes"));
 });
+
+describe("model reading first, then code matching (chart-reader.ts -> records.ts)", () => {
+  const withReading = (code: string, text: string, key: string, reading: string, productId = "zepbound", extra: Record<string, unknown> = {}) => {
+    const e = ehr.condition(code, text);
+    const s = start({ productId, entries: [{ ...e, resource: { ...e.resource, ...extra } }] });
+    return parseRecords(s, { conditionReading: { [s.records.ehr.entries.length - 1]: { reading: reading as never, quote: "" } } }).facts.bool(key as never).state;
+  };
+  it("refuted by the model -> not counted, even where plain text would count it", () =>
+    assert.notEqual(withReading("I82.409", "DVT, duplex 3/2024 showed no thrombus", "vteHistory", "refuted", "estradiol"), "yes"));
+  it("uncertain (rule out / suspected) -> not counted from the chart, so the patient is asked", () =>
+    assert.notEqual(withReading("K85.90", "Suspected pancreatitis, work-up pending", "pancreatitis", "uncertain"), "yes"));
+  it("confirmed by the model -> code matching decides, as before", () =>
+    assert.equal(withReading("K85.90", "Pancreatitis, no evidence of recurrence", "pancreatitis", "confirmed"), "yes"));
+  it("family by the model -> only MTC/MEN2 counts", () => {
+    assert.notEqual(withReading("C50.919", "Breast cancer (mother)", "breastCancer", "family", "estradiol"), "yes");
+    assert.equal(withReading("C73", "Medullary thyroid carcinoma - sister", "mtcMen2", "family"), "yes");
+  });
+  it("resolved by the model -> active-only rules skip it", () =>
+    assert.notEqual(withReading("K80.20", "Gallstones, gallbladder out 2019", "gallbladderDisease", "resolved"), "yes"));
+  it("verificationStatus entered-in-error wins over a 'confirmed' model reading", () =>
+    assert.notEqual(withReading("K85.90", "Acute pancreatitis", "pancreatitis", "confirmed", "zepbound", { verificationStatus: { coding: [{ code: "entered-in-error" }] } }), "yes"));
+});

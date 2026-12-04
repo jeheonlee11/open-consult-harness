@@ -1,0 +1,11 @@
+{
+  "name": "jeheon",
+  "harness": {
+    "path": "submissions/jeheon/harness",
+    "start": "PORT=4802 node --env-file-if-exists=.env.local submissions/jeheon/harness/server.ts",
+    "url": "http://127.0.0.1:4802"
+  },
+  "models": ["gemini/gemini-4-carbon"],
+  "runs": ["baseline"],
+  "arenaChanges": "none"
+}

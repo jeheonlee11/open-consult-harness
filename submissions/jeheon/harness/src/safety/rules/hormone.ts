@@ -37,7 +37,7 @@ export function estradiolRules(x: Ctx): void {
     x.add("uterus_disputed", "hold", `Patient reports no uterus, but the records show one (${u.evidence.filter((e) => e.value === true).map((e) => e.detail).join("; ")}). Needs the operative report.`, ["records"]);
   } else if (x.need("uterusPresent", "estrogen alone with a uterus raises endometrial cancer risk") === "yes") {
     const pg = x.need("onProgestogen", "a uterus needs progestogen protection");
-    if (pg === "no") x.add("no_progestogen", "judgment", "Intact uterus without a progestogen; estrogen alone is not appropriate and this catalog has no progestogen.");
+    if (pg === "no") x.add("no_progestogen", "hold", "Intact uterus without a documented progestogen; estrogen alone is not appropriate. Needs a progestogen prescription on record.", ["records"]);
   }
 
   // Route: oral estrogen is avoided when clot risk is raised.

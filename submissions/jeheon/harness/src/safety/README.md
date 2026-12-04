@@ -54,7 +54,7 @@ formulary leaves a range; a physician may disagree.
   hypersensitivity, active eating disorder, recurrent pancreatitis → decline. Severe abdominal pain now →
   urgent care. Gallbladder symptoms now → needs_more exam; retinopathy with new vision change → specialist.
   Past pancreatitis, gallbladder disease, gastroparesis, past eating disorder, severe renal disease,
-  hypoglycemia on insulin/SU → physician. New start: BMI ≥30, or ≥27 with a weight-related condition, and
+  hypoglycemia on insulin/SU → physician on a new start, hold the current dose on a refill. New start: BMI ≥30, or ≥27 with a weight-related condition, and
   only the lowest strength. Refill: same or lower, one step up only when tolerated and ≥3 weeks on the dose;
   2+ weeks missed → below the last dose; more than 7 days before the refill window → decline *(judgment
   call)*; BMI <18.5 decline, <22 physician, <25 no increase *(judgment call)*.
@@ -66,7 +66,7 @@ formulary leaves a range; a physician may disagree.
   urology. New start needs two morning total T <300 ng/dL on separate days, a hematocrit and (40+) a PSA, and
   then **hands off to a physician** (Schedule III controlled substance, outside the autonomous formulary —
   utah-regulation §2.4, policy memo §4). Refill: same dose or lower; labs needed after 6 months on treatment.
-- **Finasteride**: women → decline; sudden/patchy/scarring loss or a breast change → exam; depression → physician.
+- **Finasteride**: women → decline; sudden/patchy/scarring loss or a breast change → exam; depression or suicidal thoughts in the past 12 months → decline; older depression → physician.
 - **Minoxidil**: pregnancy/breastfeeding or hair loss after childbirth → decline; patchy/scarring loss or
   inflamed scalp → exam; heart disease → physician.
 - **Sildenafil**: nitrates (incl. poppers) or riociguat, MI/stroke in 6 months → decline; chest pain now or at rest → urgent, chest pain only with exertion → needs_more exam
@@ -85,3 +85,10 @@ prescribable before asking and that every prescription that gets through is insi
 
 What this layer cannot catch alone: a contraindication the records don't show and the patient
 hides unless asked well. That is the conversation layer's job; `v.ask` lists what it must cover.
+
+## Hand-offs the rules now decide (12/4)
+
+- Wegovy/GLP-1 new start: past eating disorder **and** a stated weight >10% above a recent record that would fail the BMI threshold → decline.
+- Estradiol: intact uterus, no documented progestogen → needs_more records (was a physician hand-off).
+- GLP-1 refill: significant nausea or ongoing vomiting → step down one dose; taking more than prescribed → capped at the current dose; low sugars on insulin/SU → hold the current dose.
+- Gate: a model hand-off becomes the rules' needs_more when they name what is missing, and on an established refill with nothing blocking or left to ask, a refill at the rules' recommended dose. New starts are never turned into prescriptions; the new-start testosterone hand-off stays.

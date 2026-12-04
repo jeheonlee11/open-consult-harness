@@ -33,6 +33,8 @@ export type DosePlan = {
 export type Verdict = {
   productId: string;
   kind: Kind;
+  /** A refill of a medicine this clinic already delivered (history screened at the start). */
+  establishedRefill: boolean;
   canPrescribe: boolean;
   /** The outcome the findings force when a prescription is not allowed; null if nothing blocks. */
   blockingOutcome: Exclude<Outcome, "prescribe"> | null;
@@ -245,6 +247,7 @@ export function evaluate(c: ConsultStart, opts: { parsed?: Parsed; patientTexts?
   return {
     productId: p.id,
     kind: c.request.kind,
+    establishedRefill: x.establishedRefill,
     canPrescribe: !top && x.asks.length === 0 && hasDose,
     blockingOutcome,
     needs: blockingOutcome === "needs_more" && needs.length === 0 ? ["records"] : needs,

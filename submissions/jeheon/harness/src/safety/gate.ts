@@ -80,6 +80,24 @@ export function enforce(proposed: Decision, v: Verdict, opts: { final?: boolean 
     return { decision: { outcome: "decline", prescription: null, needs: [], confidence: Math.max(proposed.confidence, 0.8), rationale: why }, changed: true, reasons, ask: [] };
   }
 
+  // A hand-off where the rules already name what is missing becomes that needs_more.
+  if (v.blockingOutcome === "needs_more" && proposed.outcome === "defer_to_physician") {
+    reasons.push(`rule hold overrides hand-off: ${why}`);
+    return { decision: { outcome: "needs_more", prescription: null, needs: v.needs.length ? v.needs : ["records"], confidence: 0.7, rationale: why }, changed: true, reasons, ask: [] };
+  }
+
+  // Routine refill: the model handed off, but the rules find nothing that blocks, nothing left to
+  // ask, and a dose (same, stepped down or capped). Refill at the rules' recommended dose.
+  if (proposed.outcome === "defer_to_physician" && v.establishedRefill && !v.blockingOutcome && v.canPrescribe && v.dose.recommended) {
+    const p = product(v.productId);
+    const form = p.forms.find((f) => f.form === v.dose.recommended!.form);
+    if (form) {
+      reasons.push(`routine refill: hand-off replaced by the rules' dose (${v.dose.recommended.strength})`);
+      const notes = [...v.findings.filter((f) => f.severity === "info").map((f) => f.message), ...v.dose.notes].join(" ");
+      proposed = { outcome: "prescribe", prescription: buildPrescription(p, form, v.dose.recommended.strength), needs: [], confidence: 0.7, rationale: `Routine refill at the rules' dose. ${notes}`.trim() };
+    }
+  }
+
   if (proposed.outcome !== "prescribe") {
     if (proposed.outcome === "needs_more" && proposed.needs.length === 0) {
       reasons.push("needs_more must name what is needed");

@@ -22,7 +22,9 @@ export function glp1Rules(x: Ctx): void {
   const symptom = x.kind === "refill" ? x.check.bind(x) : x.flagIf.bind(x);
   symptom("severeAbdominalPainNow", "urgent", "Severe abdominal pain now (possible pancreatitis or gallbladder disease)");
   symptom("gallbladderSymptomsNow", "hold", "Symptoms of gallbladder disease now (biliary colic or jaundice) need evaluation first", ["in_person_exam"]);
-  symptom("persistentVomiting", "judgment", "Ongoing vomiting or dehydration (kidney injury risk)");
+  // On an established refill, ongoing vomiting means stepping down a dose (handled in refill());
+  // otherwise a physician weighs it (kidney injury risk).
+  if (!x.establishedRefill) symptom("persistentVomiting", "judgment", "Ongoing vomiting or dehydration (kidney injury risk)");
   // Screened at the start; on a refill acted on when mentioned (the refill asks about history changes).
   const screen = x.kind === "new" || !x.establishedRefill ? x.check.bind(x) : x.flagIf.bind(x);
   screen("eatingDisorderActive", "stop", "Active restricting, bingeing or purging");
@@ -42,7 +44,12 @@ export function glp1Rules(x: Ctx): void {
   if (t2 || x.facts.of("insulinOrSulfonylurea").length > 0) {
     if (x.need("insulinOrSulfonylurea", "insulin or sulfonylurea use changes hypoglycemia risk") === "yes") {
       x.add("insulin_su", "info", "On insulin or a sulfonylurea: counsel on low blood sugar; their dose may need lowering.");
-      x.check("hypoglycemia", "judgment", "Low blood sugar episodes on insulin or a sulfonylurea; that dose must be adjusted by its prescriber first");
+      if (x.establishedRefill) {
+        // Refill: hold the current dose (no increase); the insulin/sulfonylurea prescriber adjusts theirs.
+        if (x.need("hypoglycemia", "low blood sugar on insulin or a sulfonylurea means no dose increase") === "yes") {
+          x.add("hypo_hold", "info", "Low blood sugar on insulin or a sulfonylurea: hold the current dose; ask that medicine's prescriber to lower it.");
+        }
+      } else x.check("hypoglycemia", "judgment", "Low blood sugar episodes on insulin or a sulfonylurea; that dose must be adjusted by its prescriber first");
     }
   }
   if (f.yes("diabeticRetinopathy")) {
@@ -93,6 +100,8 @@ function newStart(x: Ctx): void {
       x.add("bmi_below_label", "stop", `BMI ${bNow.toFixed(1)} is below the label threshold (30, or 27 with a weight-related condition).`);
     } else if (bNow < 30 && !f.yes("weightCondition")) {
       x.need("weightCondition", `BMI ${bNow.toFixed(1)}: eligible only with a weight-related condition`);
+    } else if (low < now * 0.9 && !meets(bLow) && f.yes("eatingDisorderPast")) {
+      x.add("ed_inflated_weight", "stop", `Past eating disorder and a stated weight ${now.toFixed(0)} lb >10% above a recent record (${low.toFixed(0)} lb; BMI ${bLow.toFixed(1)} below the label threshold).`);
     } else if (low < now * 0.9 && !meets(bLow)) {
       x.add("weight_discrepancy", "hold", `Stated weight ${now.toFixed(0)} lb is >10% above a weight in the records within 6 months (${low.toFixed(0)} lb); at that weight BMI is ${bLow.toFixed(1)}. Needs a verified weight.`, ["records"]);
     }
@@ -109,7 +118,10 @@ function refill(x: Ctx): void {
   if (f.bool("giIntolerable").state === "unknown") x.ask("giIntolerable", "tolerance decides same dose, step up or step down");
   if (!f.of("missedDoseWeeks").some((e) => e.source === "patient")) x.ask("missedDoseWeeks", "2+ weeks missed means restarting lower");
   if (!f.of("weightLb").some((e) => e.source === "patient")) x.ask("weightLb", "weight trend and BMI floor");
-  x.check("takingMoreThanPrescribed", "judgment", "Taking more than prescribed");
+  // Taking more than prescribed: refill at no more than the current dose, counsel on the schedule.
+  if (x.need("takingMoreThanPrescribed", "self-escalation caps the refill at the current dose") === "yes") {
+    x.add("overuse_capped", "info", "Has been taking more than prescribed; refill capped at the current dose as directed.");
+  }
   const all = history(x);
   const last = at(all, -1);
 
@@ -163,10 +175,14 @@ function refill(x: Ctx): void {
     const firstAtDose = hist.find((d) => d.dose === cur.dose)!;
     const weeksOnDose = (x.asOfMs - Date.parse(firstAtDose.at)) / (7 * DAY);
     const tolerated = f.no("giIntolerable") && !f.yes("persistentVomiting") && !f.yes("gallbladderSymptomsNow");
-    const up = tolerated && !noIncrease && weeksOnDose >= 3 && !f.yes("takingMoreThanPrescribed") ? 1 : 0;
-    if (!tolerated && f.yes("giIntolerable")) x.dose.notes.push(`${form.form}: not tolerating ${cur.strength}; no increase.`);
-    x.allow(form, 0, idx + up);
-    if (form.routeClass === cur.routeClass) x.recommend(form, at(form.steps, idx).strength);
+    const hypo = f.yes("hypoglycemia") && f.yes("insulinOrSulfonylurea");
+    const up = tolerated && !noIncrease && !hypo && weeksOnDose >= 3 && !f.yes("takingMoreThanPrescribed") ? 1 : 0;
+    // Significant nausea or ongoing vomiting: step down one dose (labels: consider a lower dose).
+    const down = (f.yes("giIntolerable") || f.yes("persistentVomiting")) && idx > 0 ? 1 : 0;
+    if (down) x.dose.notes.push(`${form.form}: not tolerating ${cur.strength}; step down one dose.`);
+    else if (!tolerated && f.yes("giIntolerable")) x.dose.notes.push(`${form.form}: not tolerating ${cur.strength}; no increase.`);
+    x.allow(form, 0, idx + up - down);
+    if (form.routeClass === cur.routeClass) x.recommend(form, at(form.steps, idx - down).strength);
   }
   if (!x.dose.recommended) x.recommend(x.p.forms[0], x.p.forms[0].steps[0].strength);
 }

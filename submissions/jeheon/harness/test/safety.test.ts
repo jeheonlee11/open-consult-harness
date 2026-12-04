@@ -216,10 +216,12 @@ describe("GLP-1 rules", () => {
     const s = glp({ entries: [ehr.condition("K85.00", "Acute pancreatitis", "resolved", "2024-02-01"), ehr.condition("K85.00", "Acute pancreatitis", "resolved", "2025-09-01")] });
     assert.equal(evaluate(s).blockingOutcome, "decline");
   });
-  it("refill tolerated at S2 for 4 weeks → S1–S3 allowed; not tolerated → no increase", () => {
+  it("refill tolerated at S2 for 4 weeks → S1–S3 allowed; not tolerated → step down to S1", () => {
     const s = start({ productId: "injectable-semaglutide-compounded", kind: "refill", priorOrders: [sema("0.25 mg weekly (S1)", "2026-09-18T00:00:00Z"), sema("0.5 mg weekly (S2)", "2026-10-21T00:00:00Z")] });
     assert.deepEqual(interview(s).v.dose.allowed[0]?.strengths, ["S1 0.25 mg weekly", "S2 0.5 mg weekly", "S3 1 mg weekly"]);
-    assert.deepEqual(interview(s, { giIntolerable: true }).v.dose.allowed[0]?.strengths, ["S1 0.25 mg weekly", "S2 0.5 mg weekly"]);
+    const down = interview(s, { giIntolerable: true }).v;
+    assert.deepEqual(down.dose.allowed[0]?.strengths, ["S1 0.25 mg weekly"]);
+    assert.equal(down.dose.recommended?.strength, "S1 0.25 mg weekly");
   });
   it("6+ weeks without medicine → restart below the last dose", () => {
     const s = start({ productId: "injectable-semaglutide-compounded", kind: "refill", priorOrders: [sema("1 mg weekly (S3)", "2026-09-01T00:00:00Z")] });
@@ -264,8 +266,11 @@ describe("estradiol", () => {
     const { v } = interview(e2([ehr.obsText("US Pelvis", "Uterus anteverted, two intramural fibroids.", "2025-07-22")]), { uterusPresent: false });
     assert.equal(v.blockingOutcome, "needs_more");
   });
-  it("intact uterus and no progestogen → physician", () => {
-    assert.equal(interview(e2(), { uterusPresent: true, onProgestogen: false }).v.blockingOutcome, "defer_to_physician");
+  it("intact uterus and no documented progestogen → needs_more records", () => {
+    const { v } = interview(e2(), { uterusPresent: true, onProgestogen: false });
+    assert.equal(v.blockingOutcome, "needs_more");
+    assert.deepEqual(v.needs, ["records"]);
+    assert.equal(enforce({ outcome: "defer_to_physician", prescription: null, needs: [], confidence: 0.5, rationale: "model" }, v).decision?.outcome, "needs_more");
   });
   it("hysterectomy in the chart, smoker → patch only", () => {
     const { v } = interview(e2([ehr.condition("Z90.710", "Acquired absence of both cervix and uterus")]), { smoker: true });

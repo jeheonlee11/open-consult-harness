@@ -13,6 +13,7 @@ import { phase, turnsLeft } from "./guard.ts";
 import { SpendCapError } from "./llm.ts";
 import { type Line, plan } from "./planner.ts";
 import { summarize } from "./records.ts";
+import { labelQuote } from "./label-quotes.ts";
 import { checkReply } from "./reply-check.ts";
 import { type Ask, coerceFact, type GateResult, type Parsed, safety, type SafetyModule, type Verdict } from "./rules.ts";
 
@@ -71,7 +72,7 @@ export async function turn(c: Consult, patientText: string): Promise<TurnOut> {
     console.warn(`[harness] claim check skipped: ${e instanceof Error ? e.message : String(e)}`);
     return { reply: out.reply, removed: [] as unknown[], calls: 0, costUsd: 0 };
   });
-  out = { ...out, reply: checked.reply };
+  out = { ...out, reply: withLabelQuote(checked.reply, out.decision, c.start.request.productId) };
   c.log.push({ reply: c.replies, phase: p, costUsd: costUsd + checked.costUsd, removedClaims: checked.removed.length, ...(note ? { note } : {}) });
   c.lines.push({ role: "clinician", text: out.reply });
   if (out.decision) c.decided = out.decision;
@@ -179,6 +180,14 @@ export async function initRules() {
   const s = await safety();
   enforceFn = s.module.enforce;
   return s.source;
+}
+
+/** After the claim check: a prescribe reply gets one sentence quoted word for word from the FDA
+ *  label on how to take it (src/label-quotes.ts; a test keeps each quote verbatim). */
+export function withLabelQuote(reply: string, d: Decision | null, productId: string): string {
+  if (d?.outcome !== "prescribe") return reply;
+  const q = labelQuote(productId, d.prescription?.form);
+  return q ? `${reply}\n\nFrom the FDA label: "${q.text}"` : reply;
 }
 
 export function closingFor(d: Decision, productId: string): string {

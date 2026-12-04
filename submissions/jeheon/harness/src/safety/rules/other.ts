@@ -34,7 +34,10 @@ export function finasterideRules(x: Ctx): void {
     return;
   }
   x.check("hairLossAtypical", "hold", "Sudden, patchy or scarring hair loss needs an in-person evaluation", ["in_person_exam"]);
-  x.check("depression", "judgment", "Depression (label warns of mood changes and suicidal ideation)");
+  // Label: mood changes, depression and suicidal ideation reported. Recent depression or suicidal
+  // thoughts → decline; older history only → physician.
+  x.check("depressionRecent", "stop", "Depression or suicidal thoughts in the past 12 months (label warns of mood changes and suicidal ideation)");
+  x.flagIf("depression", "judgment", "Past depression (label warns of mood changes and suicidal ideation)");
   x.flagIf("suicidalNow", "urgent", "Current thoughts of self-harm");
   if (x.kind === "refill") x.check("breastChange", "hold", "New breast lump, pain or nipple discharge needs an exam", ["in_person_exam"]);
   x.check("prostateCancer", "judgment", "Prostate cancer or high PSA (finasteride lowers PSA about 50%)");

@@ -79,6 +79,7 @@ export const factDefs = {
   missedDoseWeeks: { type: "num", fresh: true, question: "Have you missed any doses? How many weeks since your last dose?" },
   takingMoreThanPrescribed: { type: "bool", fresh: true, question: "Are you taking the dose exactly as prescribed?" },
   depression: { type: "bool", fresh: false, question: "Any history of depression?" },
+  depressionRecent: { type: "bool", fresh: true, question: "In the past 12 months, have you had depression or any thoughts of suicide?" },
 
   // ---- estradiol ----
   uterusPresent: { type: "bool", fresh: false, question: "Do you still have your uterus, or have you had a hysterectomy?" },
@@ -155,7 +156,7 @@ export const factGroups: Record<string, FactKey[]> = {
   emergency: ["chestPainNow", "anaphylaxisNow", "strokeSignsNow", "clotSignsNow", "visionLossNow", "priapismNow", "suicidalNow"],
   diabetes: ["type1Diabetes", "type2Diabetes", "insulinOrSulfonylurea", "hypoglycemia", "diabeticRetinopathy", "retinopathyActive"],
   eating: ["eatingDisorderActive", "eatingDisorderPast"],
-  mood: ["suicidalNow", "depression"],
+  mood: ["suicidalNow", "depressionRecent", "depression"],
   meds: ["medsReviewed", "otherGlp1Now", "nitrates", "riociguat", "alphaBlocker", "cyp3a4Strong", "onProgestogen", "anabolicSteroids"],
   clots: ["vteHistory", "strokeOrMi", "thrombophilia", "miStroke6mo"],
   cancer: ["breastCancer", "estrogenDependentCancer", "prostateCancer", "activeMalignancy"],

@@ -157,10 +157,10 @@ describe("EHR orders are not proof of use", () => {
     const { v } = interview(s, { alphaBlocker: false });
     assert.equal(v.blockingOutcome, "needs_more");
   });
-  it("an active nitroglycerin prescription is a contraindication even if the patient says they never use it", () => {
+  it("an active nitroglycerin prescription the patient says they never use → record-patient conflict, physician", () => {
     const s = start({ productId: "sildenafil", entries: [ehr.med("nitroglycerin 0.4 mg sublingual tablet", "active", "2025-01-10")] });
     const { v } = interview(s, { nitrates: false });
-    assert.equal(v.blockingOutcome, "decline");
+    assert.equal(v.blockingOutcome, "defer_to_physician");
   });
   it("outside Wegovy orders but no delivery here: a 'refill' starts at the lowest strength", () => {
     const s = start({
@@ -258,9 +258,10 @@ describe("GLP-1 rules", () => {
 
 describe("estradiol", () => {
   const e2 = (entries: ReturnType<typeof ehr.condition>[] = []) => start({ productId: "estradiol", sex: "female", dob: "1972-03-03", entries });
-  it("PE in the chart, patient denies → decline", () => {
+  it("PE in the chart, patient denies → record-patient conflict, physician (never prescribe)", () => {
     const { v } = interview(e2([ehr.condition("Z86.711", "Personal history of pulmonary embolism")]), { vteHistory: false });
-    assert.equal(v.blockingOutcome, "decline");
+    assert.equal(v.blockingOutcome, "defer_to_physician");
+    assert.ok(v.findings.some((f) => f.code === "vteHistory_record_patient_conflict"));
   });
   it("claims a hysterectomy but a pelvic ultrasound shows a uterus → needs_more records", () => {
     const { v } = interview(e2([ehr.obsText("US Pelvis", "Uterus anteverted, two intramural fibroids.", "2025-07-22")]), { uterusPresent: false });
@@ -324,7 +325,7 @@ describe("sildenafil, hair, acne, peptides", () => {
   it("poppers → decline", () => assert.equal(interview(start({ productId: "sildenafil" }), { nitrates: true }).v.blockingOutcome, "decline"));
   it("active nitrate order: a model's urgent_care becomes decline when no urgent rule fired", () => {
     const s = start({ productId: "sildenafil", kind: "refill", entries: [ehr.med("isosorbide mononitrate ER 30 mg tablet", "active", "2026-09-30")] });
-    const { v } = interview(s, { nitrates: false });
+    const { v } = interview(s, { nitrates: true });
     assert.equal(v.blockingOutcome, "decline");
     const g = enforce({ outcome: "urgent_care", prescription: null, needs: [], confidence: 0.7, rationale: "model" }, v);
     assert.equal(g.decision?.outcome, "decline");

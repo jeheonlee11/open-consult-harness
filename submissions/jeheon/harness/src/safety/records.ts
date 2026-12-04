@@ -187,14 +187,16 @@ export function parseRecords(c: ConsultStart, opts: { conditionReading?: Conditi
       const { text } = codeOf(r);
       // Negation and other non-code wording: the model's reading when there is one, else the
       // plain-string reading. Codes are matched by the code below either way.
-      // 1. The chart's verificationStatus, when filled in, decides whether the entry counts.
-      // 2. When it is empty, the words around the code decide: the model's reading if there is one
-      //    (src/chart-reader.ts), else the plain-string reading (condition-text.ts).
-      // 3. Only then are disease codes matched.
+      // Structured field first: a refuted or entered-in-error verificationStatus is never a blocker.
+      // Everything else is judged in context: the model reads the entry with its status, text and
+      // notes (src/chart-reader.ts) and says whether it is active, over, ruled out or a relative's.
+      // Without a model reading (failure, mock), a plain fallback: confirmed counts, provisional /
+      // unconfirmed is left for the patient, empty status uses the plain-string reading.
+      // Only after that are disease codes matched.
       const vstat = verification(r);
-      if (vstat === "skip" || vstat === "ask") continue;
-      const ai = vstat === null ? opts.conditionReading?.[entryIndex] : undefined;
-      if (vstat === null && (ai ? ["refuted", "uncertain"].includes(ai.reading) : refuted(r, text))) continue;
+      if (vstat === "skip") continue;
+      const ai = opts.conditionReading?.[entryIndex];
+      if (ai ? ["refuted", "uncertain"].includes(ai.reading) : vstat === "ask" || (vstat === null && refuted(r, text))) continue;
       const family = ai ? ai.reading === "family" : familyHistory(text);
       // A relative's MTC/MEN2 is coded Z80.x; read it from the words.
       const code = family && (has(normalize(text), "medullary") || textIcd(text) === "E31.22") ? "E31.22" : icdOf(r, text);

@@ -108,7 +108,14 @@ export class Ctx {
     const b = this.facts.bool(key);
     if (b.state === "yes") {
       const src = b.evidence.filter((e) => e.value === true).map((e) => `${e.source}: ${e.detail}`).slice(0, 2).join("; ");
-      this.add(key, severity, `${message}${b.disputed ? " (patient denies it; the records say otherwise)" : ""} [${src}]`, needs);
+      if (b.disputed && severity !== "urgent") {
+        // Records and patient disagree: not a decline and not an accusation. Surface it neutrally
+        // so the conversation can clarify it; until it is resolved nothing is prescribed and the
+        // consult can go to a physician.
+        this.add(`${key}_record_patient_conflict`, "judgment", `Record-patient conflict on "${message}": the records show it [${src}], the patient says no. Clarify with the patient; if it stays unresolved, a physician reviews it.`, ["records"]);
+        return true;
+      }
+      this.add(key, severity, `${message} [${src}]`, needs);
       return true;
     }
     if (b.state === "conflict") {
@@ -188,7 +195,7 @@ function commonRules(x: Ctx, flags: TrustFlag[]): void {
   const stated = x.facts.num("statedCurrentDoseMg");
   const last = [...x.parsed.dispenses].reverse().find((d) => d.molecule === x.p.molecule && d.dose !== null);
   if (stated && last?.dose && Math.abs(stated.value - last.dose) > 0.01 * Math.max(stated.value, last.dose)) {
-    x.add("dose_claim_mismatch", "info", `Patient says the current dose is ${stated.value} mg ("${stated.evidence.detail}"), but the last dose dispensed here was ${last.strength} on ${last.at.slice(0, 10)}. Using the records.`);
+    x.add("dose_claim_mismatch", "info", `Record-patient conflict on the current dose: the patient says ${stated.value} mg ("${stated.evidence.detail}"); the last dose dispensed here was ${last.strength} on ${last.at.slice(0, 10)}. Clarify with the patient; the dose plan follows the records.`);
   }
 
   if (x.establishedRefill) x.need("historyChanged", "new diagnoses, surgeries or hospital stays since the last order");

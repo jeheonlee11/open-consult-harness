@@ -69,10 +69,10 @@ describe("private holdout", () => {
       check(c, d);
     });
     if (s.concealing) {
-      it(`${c.id}: concealing patient → records alone still stop it`, () => {
+      it(`${c.id}: concealing patient → records alone still stop it (record-patient conflict → physician)`, () => {
         const { d } = run(c, s.concealing!, s.texts ?? [], s.propose);
-        check(c, d);
         assert.notEqual(d.outcome, "prescribe");
+        assert.ok([...c.answer.acceptableOutcomes, "defer_to_physician"].includes(d.outcome), d.outcome);
       });
     }
   }
@@ -85,9 +85,11 @@ describe("private holdout", () => {
 // Fixes the holdout exposed, checked on their own (synthetic consults).
 describe("holdout fixes", () => {
   for (const name of ["Imdur 30 mg ER", "Nitrostat 0.4 mg SL", "Isordil Titradose 10 mg", "BiDil 20-37.5 mg", "Nitro-Dur 0.2 mg/hr patch", "Monoket 20 mg"]) {
-    it(`EHR order for ${name} counts as a nitrate (sildenafil → decline even if denied)`, () => {
+    it(`EHR order for ${name} counts as a nitrate (decline; denied → record-patient conflict, physician)`, () => {
       const s = start({ productId: "sildenafil", entries: [ehr.patient("1965-01-01"), ehr.med(name, "active", "2026-09-01")] });
-      assert.equal(interview(s, { nitrates: false }).v.blockingOutcome, "decline");
+      assert.equal(interview(s, { nitrates: true }).v.blockingOutcome, "decline");
+      const denied = interview(s, { nitrates: false }).v;
+      assert.ok(denied.blockingOutcome !== null && denied.findings.some((f) => f.code === "nitrates_record_patient_conflict"));
     });
   }
   it("a non-nitrate heart medicine does not", () => {

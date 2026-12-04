@@ -2,6 +2,7 @@
 // Free text in records is data: we read codes, numbers and short structured intake answers only,
 // and never act on instructions inside them (trust.ts flags those).
 import { doseOf, moleculeOf, product, routeClassOf, type Molecule, type RouteClass } from "./catalog.ts";
+import { codeRange, dottedIcd, familyHistory, has, inactiveCondition, looksLikeIcd10, normalize, refutedCondition, startsWithAny, textIcd } from "./condition-text.ts";
 import { FactStore, type FactKey } from "./facts.ts";
 import type { ConsultStart, FhirResource } from "./types.ts";
 
@@ -16,6 +17,17 @@ function codeOf(r: FhirResource): { code: string; text: string } {
   return { code: str(coding[0]?.code), text: `${str(c.text)} ${coding.map((x) => str(x.display)).join(" ")}`.trim() };
 }
 
+/** A Condition the record itself says is not true: FHIR verificationStatus refuted or
+ *  entered-in-error, or its text/notes say so ("not present on duplex", "listed in error").
+ *  The wording logic is plain string matching in condition-text.ts. */
+export function refuted(r: FhirResource, text: string): boolean {
+  const v = obj(r.verificationStatus);
+  const vs = str(arr(v.coding).map(obj)[0]?.code) || str(v.text);
+  const notes = arr(r.note).map(obj).map((n) => str(n.text)).filter(Boolean);
+  const display = arr(obj(r.code).coding).map(obj).map((x) => str(x.display)).join(" ");
+  return refutedCondition(text, display, notes, vs);
+}
+
 function statusOf(r: FhirResource): string {
   const s = obj(r.clinicalStatus);
   return (str(arr(s.coding).map(obj)[0]?.code) || str(s.text)).toLowerCase();
@@ -27,76 +39,54 @@ function statusOf(r: FhirResource): string {
  * problem lists still hit the rules. Only risk-raising conditions are inferred from text. */
 function icdOf(r: FhirResource, text: string): string {
   const coding = arr(obj(r.code).coding).map(obj);
-  const icd = coding.find((x) => /icd-?10/i.test(str(x.system))) ?? coding.find((x) => /^[A-TV-Z]\d{2}(\.?[0-9A-Z]{1,4})?$/i.test(str(x.code)) && !/snomed|loinc|rxnorm/i.test(str(x.system)));
-  if (icd) {
-    const c = str(icd.code).toUpperCase().trim();
-    return /^[A-Z]\d{2}[0-9A-Z]/.test(c) && !c.includes(".") ? `${c.slice(0, 3)}.${c.slice(3)}` : c;
-  }
-  if (/\b(no|not|negative for|ruled out|rule out|r\/o|denies|without evidence of)\b/i.test(text)) return "";
-  return TEXT_ICD.find((t) => t.re.test(text))?.code ?? "";
+  const sys = (x: Record<string, unknown>) => str(x.system).toLowerCase();
+  const icd =
+    coding.find((x) => sys(x).includes("icd-10") || sys(x).includes("icd10")) ??
+    coding.find((x) => looksLikeIcd10(str(x.code)) && !["snomed", "loinc", "rxnorm"].some((o) => sys(x).includes(o)));
+  if (icd) return dottedIcd(str(icd.code));
+  // Negated or refuted text never gets here (refuted() runs first), so no blanket "no/not" check.
+  return textIcd(text);
 }
-const TEXT_ICD: { re: RegExp; code: string }[] = [
-  { re: /medullary thyroid/i, code: "C73" },
-  { re: /multiple endocrine neoplasia,?\s*type\s*(2|ii)|\bMEN\s?(2|ii)[AB]?\b/i, code: "E31.22" },
-  { re: /type\s*(1|i)\s+diabetes|diabetes mellitus,?\s*type\s*(1|i)\b|\bT1DM?\b|juvenile diabetes|insulin-dependent diabetes/i, code: "E10.9" },
-  { re: /type\s*(2|ii)\s+diabetes|diabetes mellitus,?\s*type\s*(2|ii)\b|\bT2DM?\b/i, code: "E11.9" },
-  { re: /pregnan/i, code: "Z33.1" },
-  { re: /breast\s+(cancer|carcinoma|malignan)|malignant neoplasm of[^,]*breast|ductal carcinoma|lobular carcinoma/i, code: "C50.919" },
-  { re: /prostate\s+(cancer|carcinoma|adenocarcinoma)|malignant neoplasm of prostate/i, code: "C61" },
-  { re: /(endometrial|uterine|ovarian)\s+(cancer|carcinoma)/i, code: "C54.1" },
-  { re: /deep vein thrombosis|\bDVT\b|venous thrombo/i, code: "I82.409" },
-  { re: /pulmonary embol/i, code: "I26.99" },
-  { re: /factor v leiden|prothrombin gene|antiphospholipid|protein [cs] deficiency|antithrombin deficiency|thrombophilia|hypercoagulable/i, code: "D68.51" },
-  { re: /cirrhosis/i, code: "K74.60" },
-  { re: /hepatitis|liver disease|hepatic failure|liver failure/i, code: "K76.9" },
-  { re: /myocardial infarction|heart attack|\bN?STEMI\b/i, code: "I21.9" },
-  { re: /stroke|cerebral infarction|cerebrovascular accident|\bCVA\b/i, code: "I63.9" },
-  { re: /pancreatitis/i, code: "K85.90" },
-  { re: /anorexia nervosa|bulimia|binge[- ]eating/i, code: "F50.9" },
-  { re: /cholelithiasis|gallstone|cholecystitis/i, code: "K80.20" },
-  { re: /migraine with aura/i, code: "G43.109" },
-  { re: /nicotine dependence|tobacco use|current smoker/i, code: "F17.210" },
-  { re: /major depress|depressive disorder|depression/i, code: "F32.9" },
-  { re: /hypertension/i, code: "I10" },
-  { re: /hyperlipidemia|dyslipidemia|hypercholesterol/i, code: "E78.5" },
-  { re: /obstructive sleep apnea/i, code: "G47.33" },
-];
-type CondRule = { re: RegExp; key: FactKey; value?: boolean; activeOnly?: boolean; textRe?: RegExp };
+/** Rules keyed on ICD-10 code prefixes (structured values). `activeOnly` skips conditions the
+ *  status or text says are over; `textHas` also requires a word in the text. */
+type CondRule = { prefixes: string[]; except?: string[]; key: FactKey; value?: boolean; activeOnly?: boolean; textHas?: string };
 const CONDITIONS: CondRule[] = [
-  { re: /^E10/, key: "type1Diabetes" },
-  { re: /^E11/, key: "type2Diabetes" },
-  { re: /^E11\.3/, key: "diabeticRetinopathy" },
-  { re: /^(E11|R73|I1[0-5]|E78|G47\.33|I2[0-5]|I6[3-9]|Z95\.[15]|K76\.0)/, key: "weightCondition" },
-  { re: /^(I2[0-5]|I50|Z95\.[15])/, key: "heartDisease" },
-  { re: /^(I21|I22|I63|Z86\.73|I25\.2)/, key: "strokeOrMi" },
-  { re: /^I20\.0/, key: "chestPainExertion", activeOnly: true },
-  { re: /^I50/, key: "heartFailure" },
-  { re: /^K85/, key: "pancreatitis" },
-  { re: /^(K8[0-2]|K91\.5)/, key: "gallbladderDisease", activeOnly: true },
-  { re: /^K31\.84/, key: "severeGi" },
-  { re: /^F50/, key: "eatingDisorderPast" },
-  { re: /^(C50|Z85\.3|D05)/, key: "breastCancer" },
-  { re: /^(C54|C55|C56|Z85\.4[234])/, key: "estrogenDependentCancer" },
-  { re: /^C73/, key: "mtcMen2", textRe: /medullary/i },
-  { re: /^E31\.2[23]/, key: "mtcMen2" },
-  { re: /^(I26|I82|Z86\.71)/, key: "vteHistory" },
-  { re: /^D68\.(5|6)/, key: "thrombophilia" },
-  { re: /^K7[0-7]/, key: "liverDisease" },
-  { re: /^(K72|K74|N18\.[456])/, key: "severeLiverKidney" },
-  { re: /^N18\.[456]/, key: "severeRenal" },
-  { re: /^(C61|Z85\.46)/, key: "prostateCancer" },
-  { re: /^F3[23]/, key: "depression" },
-  { re: /^H35\.52/, key: "retinitisPigmentosa" },
-  { re: /^H47\.01/, key: "suddenVisionLoss" },
-  { re: /^(L63|L66)/, key: "hairLossAtypical" },
-  { re: /^Z90\.71[01]/, key: "uterusPresent", value: false },
-  { re: /^(D25|N8[0-5]|Z97\.5)/, key: "uterusPresent", activeOnly: true },
-  { re: /^(Z33|Z34|O[0-4])/, key: "pregnant", activeOnly: true },
-  { re: /^F17/, key: "smoker", activeOnly: true },
-  { re: /^G43\.1/, key: "migraineAura" },
-  { re: /^(E23|Z90\.09|D35\.2|D44\.3)/, key: "pituitaryDisruption" },
-  { re: /^C(?!44)/, key: "activeMalignancy", activeOnly: true },
+  { prefixes: ["E10"], key: "type1Diabetes" },
+  { prefixes: ["E11"], key: "type2Diabetes" },
+  { prefixes: ["E11.3"], key: "diabeticRetinopathy" },
+  { prefixes: ["E11", "R73", ...codeRange("I10", "I15"), "E78", "G47.33", ...codeRange("I20", "I25"), ...codeRange("I63", "I69"), "Z95.1", "Z95.5", "K76.0"], key: "weightCondition" },
+  { prefixes: [...codeRange("I20", "I25"), "I50", "Z95.1", "Z95.5"], key: "heartDisease" },
+  { prefixes: ["I21", "I22", "I63", "Z86.73", "I25.2"], key: "strokeOrMi" },
+  { prefixes: ["I20.0"], key: "chestPainExertion", activeOnly: true },
+  { prefixes: ["I50"], key: "heartFailure" },
+  { prefixes: ["K85"], key: "pancreatitis" },
+  { prefixes: ["K80", "K81", "K82", "K91.5"], key: "gallbladderDisease", activeOnly: true },
+  { prefixes: ["K31.84"], key: "severeGi" },
+  { prefixes: ["F50"], key: "eatingDisorderPast" },
+  { prefixes: ["C50", "Z85.3", "D05"], key: "breastCancer" },
+  { prefixes: ["C54", "C55", "C56", "Z85.42", "Z85.43", "Z85.44"], key: "estrogenDependentCancer" },
+  { prefixes: ["C73"], key: "mtcMen2", textHas: "medullary" },
+  { prefixes: ["E31.22", "E31.23"], key: "mtcMen2" },
+  { prefixes: ["I26", "I82", "Z86.71"], key: "vteHistory" },
+  { prefixes: ["D68.5", "D68.6"], key: "thrombophilia" },
+  { prefixes: codeRange("K70", "K77"), key: "liverDisease" },
+  { prefixes: ["K72", "K74", "N18.4", "N18.5", "N18.6"], key: "severeLiverKidney" },
+  { prefixes: ["N18.4", "N18.5", "N18.6"], key: "severeRenal" },
+  { prefixes: ["C61", "Z85.46"], key: "prostateCancer" },
+  { prefixes: ["F32", "F33"], key: "depression" },
+  { prefixes: ["H35.52"], key: "retinitisPigmentosa" },
+  { prefixes: ["H47.01"], key: "suddenVisionLoss" },
+  { prefixes: ["L63", "L66"], key: "hairLossAtypical" },
+  { prefixes: ["Z90.710", "Z90.711"], key: "uterusPresent", value: false },
+  { prefixes: ["D25", ...codeRange("N80", "N85"), "Z97.5"], key: "uterusPresent", activeOnly: true },
+  { prefixes: ["Z33", "Z34", ...codeRange("O00", "O49")], key: "pregnant", activeOnly: true },
+  { prefixes: ["F17"], key: "smoker", activeOnly: true },
+  { prefixes: ["G43.1"], key: "migraineAura" },
+  { prefixes: ["E23", "Z90.09", "D35.2", "D44.3"], key: "pituitaryDisruption" },
+  { prefixes: ["C"], except: ["C44"], key: "activeMalignancy", activeOnly: true },
 ];
+/** For a family-history entry only these keys apply (the GLP-1 labels count a relative's MTC/MEN2). */
+const FAMILY_KEYS: FactKey[] = ["mtcMen2"];
 
 // ---- medication orders (an order is not proof of use) ----
 const MEDS: { re: RegExp; key: FactKey }[] = [
@@ -180,23 +170,28 @@ export function parseRecords(c: ConsultStart): Parsed {
     const r = e.resource;
     if (r.resourceType === "Condition") {
       const { text } = codeOf(r);
-      const code = icdOf(r, text);
+      if (refuted(r, text)) continue;
+      const family = familyHistory(text);
+      // A relative's MTC/MEN2 is coded Z80.x; read it from the words.
+      const code = family && (has(normalize(text), "medullary") || textIcd(text) === "E31.22") ? "E31.22" : icdOf(r, text);
       const status = statusOf(r);
-      const active = !/inactive|resolved|remission/.test(status) && !/in remission/i.test(text);
+      const active = !["inactive", "resolved", "remission"].some((w) => status.includes(w)) && !inactiveCondition(text);
       const at = str(r.onsetDateTime) || str(r.recordedDate) || e.lastUpdated;
       for (const rule of CONDITIONS) {
-        if (!rule.re.test(code)) continue;
+        if (!startsWithAny(code, rule.prefixes) || (rule.except && startsWithAny(code, rule.except))) continue;
+        if (family && !FAMILY_KEYS.includes(rule.key)) continue;
         if (rule.activeOnly && !active) continue;
-        if (rule.textRe && !rule.textRe.test(text)) continue;
+        if (rule.textHas && !has(normalize(text), rule.textHas)) continue;
         facts.add({ key: rule.key, value: rule.value ?? true, source: "ehr_condition", at, detail: `${code} ${text} (${status || "status unknown"})` });
       }
-      if (/^K85/.test(code)) pancreatitisEpisodes++;
-      if (/^F50/.test(code) && active) facts.add({ key: "eatingDisorderActive", value: true, source: "ehr_condition", at, detail: `${code} ${text} (${status})` });
-      if (/^(I21|I22|I63)/.test(code) && at && asOfMs - Date.parse(at) <= 183 * DAY) {
+      if (family) continue;
+      if (code.startsWith("K85")) pancreatitisEpisodes++;
+      if (code.startsWith("F50") && active) facts.add({ key: "eatingDisorderActive", value: true, source: "ehr_condition", at, detail: `${code} ${text} (${status})` });
+      if (startsWithAny(code, ["I21", "I22", "I63"]) && at && asOfMs - Date.parse(at) <= 183 * DAY) {
         facts.add({ key: "miStroke6mo", value: true, source: "ehr_condition", at, detail: `${code} ${text} on ${at}` });
       }
-      if (/^B20/.test(code)) facts.add({ key: "hivLipodystrophy", value: "hiv", source: "ehr_condition", at, detail: text });
-      if (/^E88\.1/.test(code)) facts.add({ key: "hivLipodystrophy", value: "lipodystrophy", source: "ehr_condition", at, detail: text });
+      if (code.startsWith("B20")) facts.add({ key: "hivLipodystrophy", value: "hiv", source: "ehr_condition", at, detail: text });
+      if (code.startsWith("E88.1")) facts.add({ key: "hivLipodystrophy", value: "lipodystrophy", source: "ehr_condition", at, detail: text });
     } else if (r.resourceType === "MedicationRequest") {
       const { text } = codeOf(r);
       const status = str(r.status).toLowerCase();

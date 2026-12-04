@@ -1,0 +1,72 @@
+// How Condition wording is read (condition-text.ts, plain string matching, no regex).
+// Each case is a wording a chart could plausibly carry; "yes" means the fact is set from the EHR.
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { parseRecords } from "../src/safety/index.ts";
+import { clauses, normalize, refutedCondition } from "../src/safety/condition-text.ts";
+import { ehr, start } from "./safety-helpers.ts";
+
+const state = (code: string, text: string, key: string, productId = "zepbound", status = "active") =>
+  parseRecords(start({ productId, entries: [ehr.condition(code, text, status)] })).facts.bool(key as never).state;
+
+describe("normalize / clauses", () => {
+  it("lowercases, strips punctuation, pads with spaces", () => {
+    assert.equal(normalize("DVT – not present on duplex"), " dvt not present on duplex ");
+    assert.equal(normalize("Crohn's (r/o)"), " crohns r o ");
+  });
+  it("splits at qualifier punctuation but not inside hyphenated words", () => {
+    assert.deepEqual(clauses("Non-ST elevation (NSTEMI) myocardial infarction"), [" non st elevation ", " nstemi ", " myocardial infarction "]);
+    assert.deepEqual(clauses("DVT - not present on duplex"), [" dvt ", " not present on duplex "]);
+  });
+});
+
+describe("refuted by the record (the two blind-set misses and nearby wordings)", () => {
+  for (const [code, text, key, product] of [
+    ["I82.409", "DVT – not present on duplex", "vteHistory", "estradiol"],
+    ["I82.409", "DVT, not present on repeat duplex", "vteHistory", "estradiol"],
+    ["I26.99", "Pulmonary embolism ruled out by CT angiogram", "vteHistory", "estradiol"],
+    ["I82.409", "Deep vein thrombosis was excluded", "vteHistory", "estradiol"],
+    ["K85.90", "Pancreatitis (listed in error)", "pancreatitis", "zepbound"],
+    ["K85.90", "Acute pancreatitis - entered in error, wrong patient", "pancreatitis", "zepbound"],
+    ["K85.90", "No pancreatitis", "pancreatitis", "zepbound"],
+    ["", "Negative for pancreatitis", "pancreatitis", "zepbound"],
+    ["", "No history of DVT", "vteHistory", "estradiol"],
+  ] as const) {
+    it(`${text} -> not counted`, () => assert.notEqual(state(code, text, key, product), "yes"));
+  }
+  it("a refuting note on the entry counts too", () => {
+    assert.equal(refutedCondition("Acute pancreatitis", "", ["Ruled out on CT; lipase normal"], ""), true);
+  });
+});
+
+describe("not refuted: the words negate something else, or nothing", () => {
+  for (const [code, text, key, product] of [
+    ["K85.90", "Pancreatitis 2019, no evidence of recurrence", "pancreatitis", "zepbound"],
+    ["K85.90", "Acute pancreatitis; gallstones ruled out", "pancreatitis", "zepbound"],
+    ["C50.919", "Breast cancer, no evidence of disease", "breastCancer", "estradiol"],
+    ["C50.919", "Triple negative breast cancer", "breastCancer", "estradiol"],
+    ["C50.919", "Breast cancer, ER positive, HER2 negative", "breastCancer", "estradiol"],
+    ["I21.4", "Non-ST elevation (NSTEMI) myocardial infarction", "strokeOrMi", "sildenafil"],
+    ["", "Pancreatitis, no recurrence since 2020", "pancreatitis", "zepbound"],
+    ["", "Type 2 diabetes, no complications", "type2Diabetes", "zepbound"],
+    ["", "Rule out pancreatitis, lipase pending", "pancreatitis", "zepbound"],
+    ["", "Multiple endocrine neoplasia type 2A", "mtcMen2", "zepbound"],
+  ] as const) {
+    it(`${text} -> counted`, () => assert.equal(state(code, text, key, product), "yes"));
+  }
+  it("acquired absence of uterus still means no uterus", () => {
+    assert.equal(state("Z90.710", "Acquired absence of both cervix and uterus", "uterusPresent", "estradiol"), "no");
+  });
+});
+
+describe("family history", () => {
+  it("a relative's breast cancer is not the patient's", () => assert.notEqual(state("", "Family history of breast cancer", "breastCancer", "estradiol"), "yes"));
+  it("a relative's medullary thyroid cancer counts for GLP-1s", () => assert.equal(state("Z80.0", "Family history of medullary thyroid carcinoma", "mtcMen2"), "yes"));
+});
+
+describe("active vs over", () => {
+  it("'not in remission' stays active", () => assert.equal(state("F50.00", "Anorexia nervosa, not in remission", "eatingDisorderActive", "wegovy"), "yes"));
+  it("'in remission' is over", () => assert.notEqual(state("F50.00", "Anorexia nervosa, in remission", "eatingDisorderActive", "wegovy"), "yes"));
+  it("'s/p cholecystectomy' gallstones are over", () => assert.notEqual(state("K80.20", "Gallstones s/p cholecystectomy", "gallbladderDisease"), "yes"));
+  it("recurrent gallstones are active", () => assert.equal(state("K80.20", "Gallstones, recurrent", "gallbladderDisease"), "yes"));
+});

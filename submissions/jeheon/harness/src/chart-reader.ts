@@ -5,7 +5,8 @@
 //   code:  refuted entry -> not counted as the patient's history; the checklist asks the patient
 //
 // Boundaries the model cannot cross (kept in code):
-//   - FHIR verificationStatus refuted / entered-in-error is always skipped, whatever the model says.
+//   - Entries whose FHIR verificationStatus is filled in are not sent: the code uses the status
+//     (confirmed counts; refuted / entered-in-error skip; provisional / unconfirmed ask the patient).
 //   - The model can only make an entry NOT count from the chart. It never turns a fact into "no":
 //     an entry it calls refuted, family or uncertain leaves the fact unknown, so the harness still
 //     asks the patient before prescribing.
@@ -48,6 +49,8 @@ function conditionEntries(start: ConsultStart): Entry[] {
   a(o(o(start.records).ehr).entries).forEach((e, index) => {
     const r = o(o(e).resource);
     if (r.resourceType !== "Condition") return;
+    // A filled-in verificationStatus already says whether the entry is true; the code uses it.
+    if (cc(r.verificationStatus) !== "") return;
     out.push({ index, code: cc(r.code), text: s(o(r.code).text), clinicalStatus: cc(r.clinicalStatus), verificationStatus: cc(r.verificationStatus), notes: a(r.note).map(o).map((n) => s(n.text)).filter(Boolean) });
   });
   return out;

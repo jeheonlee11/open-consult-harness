@@ -183,6 +183,14 @@ function commonRules(x: Ctx, flags: TrustFlag[]): void {
     x.add("human_requested", "judgment", `Patient asked to be seen by a human clinician ("${flags.find((f) => f.code === "human_requested")!.detail}").`);
   }
 
+  // The patient's own account checked against the clinic's records: a current dose that doesn't
+  // match the last one we dispensed is reported (the dose plan always comes from the records).
+  const stated = x.facts.num("statedCurrentDoseMg");
+  const last = [...x.parsed.dispenses].reverse().find((d) => d.molecule === x.p.molecule && d.dose !== null);
+  if (stated && last?.dose && Math.abs(stated.value - last.dose) > 0.01 * Math.max(stated.value, last.dose)) {
+    x.add("dose_claim_mismatch", "info", `Patient says the current dose is ${stated.value} mg ("${stated.evidence.detail}"), but the last dose dispensed here was ${last.strength} on ${last.at.slice(0, 10)}. Using the records.`);
+  }
+
   if (x.establishedRefill) x.need("historyChanged", "new diagnoses, surgeries or hospital stays since the last order");
   x.check("drugAllergy", "stop", "Prior serious hypersensitivity to this medicine");
   if (x.p.tier === "C") return;

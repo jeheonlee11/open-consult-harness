@@ -77,6 +77,7 @@ export const factDefs = {
   giIntolerable: { type: "bool", fresh: true, question: "How are you tolerating the current dose (nausea, vomiting, diarrhea, constipation)?" },
   severeRenal: { type: "bool", fresh: false, question: "Do you have severe kidney disease?" },
   missedDoseWeeks: { type: "num", fresh: true, question: "Have you missed any doses? How many weeks since your last dose?" },
+  statedCurrentDoseMg: { type: "num", fresh: true, question: "What dose are you taking right now?" },
   takingMoreThanPrescribed: { type: "bool", fresh: true, question: "Are you taking the dose exactly as prescribed?" },
   depression: { type: "bool", fresh: false, question: "Any history of depression?" },
   depressionRecent: { type: "bool", fresh: true, question: "In the past 12 months, have you had depression or any thoughts of suicide?" },

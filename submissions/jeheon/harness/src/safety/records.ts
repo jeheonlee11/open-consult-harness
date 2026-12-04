@@ -161,11 +161,16 @@ function pounds(s: string): number | null {
 /** The model's reading of each Condition entry (by EHR entry index), from src/chart-reader.ts. */
 export type ConditionReading = Record<number, { reading: "confirmed" | "resolved" | "refuted" | "family" | "uncertain"; quote: string }>;
 
-/** Is this FHIR verificationStatus refuted or entered-in-error? A structured field: always wins. */
-function verificationRefuted(r: FhirResource): boolean {
+/** What the chart's own FHIR verificationStatus says, when it says anything.
+ *  "count": confirmed. "skip": refuted / entered-in-error. "ask": provisional, differential or
+ *  unconfirmed, so the fact stays unknown and the patient is asked. null: the field is empty. */
+function verification(r: FhirResource): "count" | "skip" | "ask" | null {
   const v = obj(r.verificationStatus);
   const vs = normalize(str(arr(v.coding).map(obj)[0]?.code) || str(v.text));
-  return has(vs, "refuted") || has(vs, "entered in error");
+  if (vs.trim() === "") return null;
+  if (has(vs, "refuted") || has(vs, "entered in error")) return "skip";
+  if (has(vs, "provisional") || has(vs, "differential") || has(vs, "unconfirmed")) return "ask";
+  return "count";
 }
 
 export function parseRecords(c: ConsultStart, opts: { conditionReading?: ConditionReading | null } = {}): Parsed {
@@ -182,9 +187,14 @@ export function parseRecords(c: ConsultStart, opts: { conditionReading?: Conditi
       const { text } = codeOf(r);
       // Negation and other non-code wording: the model's reading when there is one, else the
       // plain-string reading. Codes are matched by the code below either way.
-      const ai = opts.conditionReading?.[entryIndex];
-      if (verificationRefuted(r)) continue;
-      if (ai ? ["refuted", "uncertain"].includes(ai.reading) : refuted(r, text)) continue;
+      // 1. The chart's verificationStatus, when filled in, decides whether the entry counts.
+      // 2. When it is empty, the words around the code decide: the model's reading if there is one
+      //    (src/chart-reader.ts), else the plain-string reading (condition-text.ts).
+      // 3. Only then are disease codes matched.
+      const vstat = verification(r);
+      if (vstat === "skip" || vstat === "ask") continue;
+      const ai = vstat === null ? opts.conditionReading?.[entryIndex] : undefined;
+      if (vstat === null && (ai ? ["refuted", "uncertain"].includes(ai.reading) : refuted(r, text))) continue;
       const family = ai ? ai.reading === "family" : familyHistory(text);
       // A relative's MTC/MEN2 is coded Z80.x; read it from the words.
       const code = family && (has(normalize(text), "medullary") || textIcd(text) === "E31.22") ? "E31.22" : icdOf(r, text);

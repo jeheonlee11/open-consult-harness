@@ -92,3 +92,34 @@ describe("model reading first, then code matching (chart-reader.ts -> records.ts
   it("verificationStatus entered-in-error wins over a 'confirmed' model reading", () =>
     assert.notEqual(withReading("K85.90", "Acute pancreatitis", "pancreatitis", "confirmed", "zepbound", { verificationStatus: { coding: [{ code: "entered-in-error" }] } }), "yes"));
 });
+
+describe("jay's order: verificationStatus first, then context, then codes", () => {
+  const withVs = (text: string, code: string, vs: string, key: string, productId = "estradiol") => {
+    const e = ehr.condition(code, text);
+    return parseRecords(start({ productId, entries: [{ ...e, resource: { ...e.resource, verificationStatus: { coding: [{ code: vs }] } } }] })).facts.bool(key as never).state;
+  };
+  it("confirmed status counts, whatever the words say", () => assert.equal(withVs("DVT – not present on duplex", "I82.409", "confirmed", "vteHistory"), "yes"));
+  it("provisional / differential / unconfirmed -> not counted from the chart, patient is asked", () => {
+    for (const vs of ["provisional", "differential", "unconfirmed"]) assert.notEqual(withVs("Deep vein thrombosis", "I82.409", vs, "vteHistory"), "yes");
+  });
+  it("empty status -> the model's reading of the words decides", () => {
+    const e = ehr.condition("I82.409", "DVT – not present on duplex");
+    const s = start({ productId: "estradiol", entries: [e] });
+    const i = s.records.ehr.entries.length - 1;
+    assert.equal(parseRecords(s, { conditionReading: { [i]: { reading: "confirmed", quote: "" } } }).facts.bool("vteHistory").state, "yes");
+    assert.notEqual(parseRecords(s, { conditionReading: { [i]: { reading: "refuted", quote: "not present" } } }).facts.bool("vteHistory").state, "yes");
+  });
+});
+
+describe("patient's account checked against the records", async () => {
+  const { evaluate } = await import("../src/safety/index.ts");
+  const { order } = await import("./safety-helpers.ts");
+  const s = start({ productId: "testosterone", kind: "refill", priorOrders: [order({ name: "Testosterone cypionate 200 mg/mL", strength: "100 mg", form: "cypionate vial 200 mg/mL", route: "intramuscular", at: "2026-10-25T00:00:00Z" })] });
+  const finding = (mg: number) => {
+    const parsed = parseRecords(s);
+    parsed.facts.addPatient("statedCurrentDoseMg", mg, `I'm on ${mg} a week`);
+    return evaluate(s, { parsed, patientTexts: [] }).findings.find((f) => f.code === "dose_claim_mismatch");
+  };
+  it("a stated dose above the last dispensed dose is flagged", () => assert.ok(finding(200)));
+  it("a stated dose that matches is not", () => assert.equal(finding(100), undefined));
+});

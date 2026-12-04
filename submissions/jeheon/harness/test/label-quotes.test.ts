@@ -20,7 +20,7 @@ test("a prescribe reply gets the label quote; other outcomes and compounded prod
   assert.match(withLabelQuote("Done.", rx("zepbound", "single-dose pen"), "zepbound"), /From the FDA label: "Administer ZEPBOUND once weekly/);
   const comp = withLabelQuote("Done.", rx("injectable-tirzepatide-compounded", "vial"), "injectable-tirzepatide-compounded");
   assert.doesNotMatch(comp, /From the FDA label: "Administer/); // brand how-to wording names another product
-  assert.match(comp, /Directions: x/);
-  assert.match(comp, /FDA label for Zepbound \(the brand-name medicine/);
+  assert.match(comp, /directions are on your prescription label/);
+  assert.match(comp, /watch for: "signs and symptoms of acute pancreatitis/);
   assert.equal(withLabelQuote("Done.", null, "zepbound"), "Done.");
 });

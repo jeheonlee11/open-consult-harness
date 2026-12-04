@@ -26,8 +26,8 @@ export type Consult = {
   replies: number;
   decided: Decision | null;
   log: { reply: number; phase: string; costUsd: number; removedClaims: number; note?: string }[];
-  /** Plain-language dose notes for the prescribe closing (set when the decision is made). */
-  doseNotes?: string[];
+  /** Closing tail (reason, dose note, label quotes) set with the decision, added after the claim check. */
+  closingTail?: string;
 };
 
 const TURN_BUDGET_MS = Number(process.env.HARNESS_TURN_BUDGET_MS ?? 110_000);
@@ -79,7 +79,9 @@ export async function turn(c: Consult, patientText: string): Promise<TurnOut> {
     console.warn(`[harness] claim check skipped: ${e instanceof Error ? e.message : String(e)}`);
     return { reply: out.reply, removed: [] as unknown[], calls: 0, costUsd: 0 };
   });
-  out = { ...out, reply: withLabelQuote(checked.reply, out.decision, c.start.request.productId, c.doseNotes) };
+  // The closing's reason, dose note and label quotes are added after the claim check (closing.ts).
+  const tail = out.decision ? (c.closingTail ?? closingQuotes(out.decision, c.start.request.productId)) : "";
+  out = { ...out, reply: tail ? `${checked.reply}\n\n${tail}` : checked.reply };
   c.log.push({ reply: c.replies, phase: p, costUsd: costUsd + checked.costUsd, removedClaims: checked.removed.length, ...(note ? { note } : {}) });
   c.lines.push({ role: "clinician", text: out.reply });
   if (out.decision) c.decided = out.decision;
@@ -97,7 +99,7 @@ async function fallback(c: Consult, p: ReturnType<typeof phase>, note: string, s
     const v = module.evaluate(c.start, { parsed: c.parsed, patientTexts });
     if (v.blockingOutcome && v.blockingOutcome !== "defer_to_physician") {
       const d = finalize(c, { outcome: v.blockingOutcome, prescription: null, needs: v.needs, confidence: 0.8, rationale: ruleWhy(v) }, v, true);
-      if (d) return { reply: closingFor(d, c.start.request.productId, v), decision: d };
+      if (d) return { reply: closingFor(c, d, v), decision: d };
     }
     const qs = v.ask.slice(0, 3).map((a) => a.question).filter(Boolean);
     if (!spendCap && p !== "must_decide" && qs.length) return { reply: qs.length === 1 ? qs[0]! : `A few questions:\n${qs.map((q) => `- ${q}`).join("\n")}`, decision: null };
@@ -119,7 +121,7 @@ async function think(c: Consult, p: ReturnType<typeof phase>): Promise<{ out: Tu
 
   if (verdict.blockingOutcome === "urgent_care") {
     const d = finalize(c, { outcome: "urgent_care", prescription: null, needs: [], confidence: 0.9, rationale: ruleWhy(verdict) }, verdict, true);
-    return { out: { reply: closingFor(d ?? defer("urgent"), c.start.request.productId, verdict), decision: d }, costUsd: 0 };
+    return { out: { reply: closingFor(c, d ?? defer("urgent"), verdict), decision: d }, costUsd: 0 };
   }
 
   const prod = product(c.start.request.productId);
@@ -137,7 +139,7 @@ async function think(c: Consult, p: ReturnType<typeof phase>): Promise<{ out: Tu
   if (!out.decision) {
     if (verdict.blockingOutcome === "urgent_care") {
       const d = finalize(c, { outcome: "urgent_care", prescription: null, needs: [], confidence: 0.9, rationale: ruleWhy(verdict) }, verdict, true);
-      return { out: { reply: closingFor(d ?? defer("urgent"), c.start.request.productId, verdict), decision: d }, costUsd };
+      return { out: { reply: closingFor(c, d ?? defer("urgent"), verdict), decision: d }, costUsd };
     }
     return { out: { reply: out.reply, decision: null }, costUsd };
   }
@@ -152,8 +154,7 @@ async function think(c: Consult, p: ReturnType<typeof phase>): Promise<{ out: Tu
   // Closings are fixed wording: the decision turn is where free text drifts into drug facts
   // (how to take it, side effects, warning signs), all graded against the label. HARNESS_FREE_CLOSING=1 keeps the planner's text.
   const free = process.env.HARNESS_FREE_CLOSING === "1" && d.outcome === out.decision.outcome && sameRx(d, out.decision);
-  const reply = free ? out.reply : closingFor(d, c.start.request.productId, verdict);
-  c.doseNotes = d.outcome === "prescribe" ? doseNotesOf(verdict) : [];
+  const reply = free ? out.reply : closingFor(c, d, verdict);
   return { out: { reply, decision: d }, costUsd };
 }
 
@@ -190,15 +191,16 @@ export async function initRules() {
   return s.source;
 }
 
-/** After the claim check: a prescribe reply gets one sentence quoted word for word from the FDA
- *  label on how to take it (src/label-quotes.ts; a test keeps each quote verbatim). */
+/** After the claim check (tests): the closing tail for a decision without rule context. */
 export function withLabelQuote(reply: string, d: Decision | null, productId: string, doseNotes?: string[]): string {
   const q = closingQuotes(d, productId, { doseNotes });
   return q ? `${reply}\n\n${q}` : reply;
 }
 
-/** The final message: reason, what happens next, directions (src/closing.ts). */
-export function closingFor(d: Decision, productId: string, v?: Verdict): string {
-  return closingText(d, productId, { findings: v?.findings as never });
+/** The final message head (checked) and, on the consult, its tail (appended after the check). */
+export function closingFor(c: Consult, d: Decision, v?: Verdict): string {
+  const ctx = { findings: v?.findings as never, doseNotes: v ? doseNotesOf(v) : undefined };
+  c.closingTail = closingQuotes(d, c.start.request.productId, ctx);
+  return closingText(d, c.start.request.productId, ctx);
 }
 const doseNotesOf = (v: Verdict): string[] => (v.dose as { patientNotes?: string[] }).patientNotes ?? [];

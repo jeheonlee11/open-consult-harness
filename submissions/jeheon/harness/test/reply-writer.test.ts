@@ -1,8 +1,8 @@
 // Offline checks for the reply writer's claim discipline (criterion 1).
 process.env.LLM_MODE = "mock";
+import { closingText } from "../src/closing.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { closingFor } from "../src/consult.ts";
 import { checkReply } from "../src/label-check.ts";
 import { labelBlock } from "../src/planner.ts";
 
@@ -16,12 +16,12 @@ const decisions = [
 
 test("fixed closings carry no drug facts the label check would strip", async () => {
   for (const d of decisions) {
-    const text = closingFor(d, "zepbound");
+    const text = closingText(d, "zepbound");
     const r = await checkReply(text, "zepbound", { mock: true });
     assert.equal(r.removed.length, 0, `${d.outcome}: ${text}`);
     assert.equal(r.reply, text);
   }
-  assert.match(closingFor(decisions[0]!, "zepbound"), /Zepbound \(tirzepatide\) 2\.5 mg/);
+  assert.match(closingText(decisions[0]!, "zepbound"), /Zepbound \(tirzepatide\) 2\.5 mg/);
 });
 
 test("label excerpts are offered only when the patient asks something", () => {

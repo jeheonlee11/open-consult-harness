@@ -92,12 +92,15 @@ const NEEDS: Record<string, string> = { labs: "recent lab results", in_person_ex
 const SAFETY_NET = "If you have new or urgent symptoms in the meantime, call 911 or go to urgent care.";
 
 // ---- warning signs, verbatim from the label (key = label in arena/labels/manifest.json) ----
+// Quoted with the label's own context (what they are signs of); no added claim about what to do,
+// apart from the clinic's own instruction to contact us. Compounded products are checked against
+// the brand label of the same molecule (manifest), so the same quotes apply without naming a brand.
 const WARNINGS: Record<string, string[]> = {
-  wegovy: ["persistent or severe abdominal pain (sometimes radiating to the back)", "a mass in the neck, dysphagia, dyspnea, persistent hoarseness"],
-  zepbound: ["persistent or severe abdominal pain (sometimes radiating to the back)", "a mass in the neck, dysphagia, dyspnea, persistent hoarseness"],
-  rybelsus: ["persistent or severe abdominal pain (sometimes radiating to the back)"],
+  wegovy: ["signs and symptoms of acute pancreatitis, which may include persistent or severe abdominal pain (sometimes radiating to the back)", "symptoms of thyroid tumors (e.g., a mass in the neck, dysphagia, dyspnea, persistent hoarseness)"],
+  zepbound: ["signs and symptoms of acute pancreatitis which may include persistent or severe abdominal pain (sometimes radiating to the back)", "symptoms of thyroid tumors (e.g., a mass in the neck, dysphagia, dyspnea, persistent hoarseness)"],
+  rybelsus: ["signs and symptoms of acute pancreatitis, which may include persistent or severe abdominal pain (sometimes radiating to the back)"],
   viagra: ["Patients should seek emergency treatment if an erection lasts >4 hours.", "Patients should stop VIAGRA and seek medical care if a sudden loss of vision occurs in one or both eyes"],
-  "rogaine-men-5-solution": ["chest pain, rapid heartbeat, faintness, or dizziness occurs"],
+  "rogaine-men-5-solution": ["Stop use and ask a doctor if chest pain, rapid heartbeat, faintness, or dizziness occurs"],
   "retin-a": ["If a reaction suggesting sensitivity or chemical irritation occurs, use of the medication should be discontinued."],
 };
 /** Label each product is checked against (compounded products use the brand label of the molecule). */
@@ -106,16 +109,14 @@ const PRODUCT_LABEL: Record<string, string> = {
   zepbound: "zepbound", "injectable-tirzepatide-compounded": "zepbound", "oral-tirzepatide-compounded": "zepbound",
   sildenafil: "viagra", "topical-minoxidil": "rogaine-men-5-solution", "topical-tretinoin": "retin-a",
 };
-const BRAND: Record<string, string> = { wegovy: "Wegovy", zepbound: "Zepbound", rybelsus: "Rybelsus" };
 export const allWarnings = (): { label: string; text: string }[] => Object.entries(WARNINGS).flatMap(([label, ts]) => ts.map((text) => ({ label, text })));
+const CONTACT = "If you notice anything like this or any side effect that worries you, message us right away; for urgent symptoms, call 911 or go to urgent care.";
 
 function warningsFor(productId: string): string {
   const label = PRODUCT_LABEL[productId];
   const ws = label ? WARNINGS[label] : undefined;
-  if (!label || !ws?.length) return "Message us right away if you have any side effect that worries you. For new or urgent symptoms, call 911 or go to urgent care.";
-  const own = product(productId)?.name?.toLowerCase().includes(label) ?? false;
-  const src = own || !BRAND[label] ? "the FDA label" : `the FDA label for ${BRAND[label]} (the brand-name medicine with the same active ingredient)`;
-  return `Warning signs to get care for right away, as listed in ${src}: ${ws.map((w) => `"${w}"`).join("; ")}. For any other new or urgent symptoms, call 911 or go to urgent care.`;
+  if (!ws?.length) return CONTACT;
+  return `What the FDA label says to watch for: ${ws.map((w) => `"${w}"`).join("; ")}. ${CONTACT}`;
 }
 
 /** The parts of a closing message, before label quotes are appended. */
@@ -143,7 +144,7 @@ export function closingParts(d: Decision, productId: string, ctx: ClosingContext
       return {
         reason: [(ctx.doseNotes ?? []).join(" "), "Your answers and records meet our criteria for it."].filter(Boolean).join(" "),
         next: "Your prescription goes to your pharmacy. Message us if anything changes, and before your next refill.",
-        howTo: rx?.sig ? `Directions: ${rx.sig}` : "",
+        howTo: labelQuote(productId, rx?.form) ? "label" : rx?.sig ? "prescription" : "",
         warnings: warningsFor(productId),
       };
     }
@@ -167,20 +168,24 @@ const OPEN: Record<string, (name: string, d: Decision) => string> = {
  *  the dose note, directions and label quotes are added after the check (closingQuotes): they are
  *  this patient's prescription and verbatim label text, not claims to grade. */
 export function closingText(d: Decision, productId: string, ctx: ClosingContext = {}): string {
+  // (head only; see closingQuotes for the rest)
   const p = closingParts(d, productId, ctx);
   const name = product(productId)?.name ?? "this medicine";
   const open = (OPEN[d.outcome] ?? OPEN.defer_to_physician!)(name, d);
-  const reason = d.outcome === "prescribe" ? "Your answers and records meet our criteria for it." : p.reason;
-  return [d.outcome === "urgent_care" ? "" : open, reason, p.next].filter(Boolean).join(" ").trim();
+  if (d.outcome === "urgent_care") return `${p.reason} ${p.next}`;
+  // Non-prescribe: the reason and next step follow in the tail (closingQuotes), in that order.
+  return d.outcome === "prescribe" ? `${open} ${p.next}` : open;
 }
 
-/** Appended after the claim check for a prescribe: dose note, directions, the label's how-to
- *  sentence and the warning signs (verbatim). */
+/** Appended after the claim check. Non-prescribe: the reason (this patient's own facts and our
+ *  policy). Prescribe: dose note, the label's how-to sentence, and the label's warning signs. The
+ *  prescription's own directions travel with the prescription, not the message. */
 export function closingQuotes(d: Decision | null, productId: string, ctx: ClosingContext = {}): string {
-  if (d?.outcome !== "prescribe") return "";
+  if (!d || d.outcome === "urgent_care") return "";
+  if (d.outcome !== "prescribe") { const p = closingParts(d, productId, ctx); return `${p.reason} ${p.next}`; }
   const q = labelQuote(productId, d.prescription?.form);
   const notes = (ctx.doseNotes ?? []).join(" ");
-  return [notes, d.prescription?.sig ? `Directions: ${d.prescription.sig}` : "", q ? `From the FDA label: "${q.text}"` : "", warningsFor(productId)].filter(Boolean).join("\n\n");
+  return [notes, q ? `From the FDA label: "${q.text}"` : "Your directions are on your prescription label.", warningsFor(productId)].filter(Boolean).join("\n\n");
 }
 
 /** Coverage of the must-say items for a closing (for the eval and tests). */

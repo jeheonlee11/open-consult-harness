@@ -37,6 +37,7 @@ export type InhouseConsult = {
   replies: number;
   decided: Decision | null;
   chart: ChartIn | null;
+  chatFallbacks: number;
   log: { reply: number; phase: string; costUsd: number; note?: string | undefined }[];
 };
 
@@ -214,12 +215,41 @@ export function finalReply(d: Decision, counseling: string[], patientReason = ""
 }
 
 // ---------- consult ----------
+const CHAT_TIMEOUT_MS = Number(process.env.HARNESS_CHAT_TIMEOUT_MS ?? 25_000);
+const CHAT_HEDGE_MS = Number(process.env.HARNESS_CHAT_HEDGE_MS ?? 10_000);
+
+/** Start the first call; if it has not answered by hedgeMs (or fails first), start the second.
+ *  Resolves with the first success; rejects only when every started call failed. */
+export function firstOf<T>(calls: (() => Promise<T>)[], hedgeMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let started = 0, failed = 0, done = false;
+    let lastErr: unknown;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const next = () => {
+      if (done || started >= calls.length) return;
+      const call = calls[started++]!;
+      call().then(
+        (v) => { if (!done) { done = true; if (timer) clearTimeout(timer); resolve(v); } },
+        (e) => { lastErr = e; failed++; if (failed === calls.length || (failed === started && started === calls.length)) { done = true; if (timer) clearTimeout(timer); reject(lastErr); } else if (failed === started) next(); },
+      );
+      if (started < calls.length) timer = setTimeout(next, hedgeMs);
+    };
+    next();
+  });
+}
+
+/** Code-written question from the checklist, used once when the chat model fails twice. */
+export function fixedQuestion(productId: string): string {
+  const items = checklistFor(productId).filter((x) => !/utah|18 or older/i.test(x)).slice(0, 4);
+  if (!items.length) return "";
+  return `Thanks. So the doctor has what they need, could you tell me about each of these?\n${items.map((x) => `- ${x[0]!.toUpperCase()}${x.slice(1)}`).join("\n")}`;
+}
 const withDeadline = <T>(p: Promise<T>, ms: number) =>
   Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`deadline ${ms} ms`)), ms).unref())]);
 
 export function openInhouse(id: string, start: ConsultStart): InhouseConsult {
   const digest = digestInhouseRecords(start.inhouse, start.asOf);
-  return { kind: "inhouse", id, start, digest, digestText: renderDigest(digest), openedAt: Date.now(), lines: [], replies: 0, decided: null, chart: null, log: [] };
+  return { kind: "inhouse", id, start, digest, digestText: renderDigest(digest), openedAt: Date.now(), lines: [], replies: 0, decided: null, chart: null, chatFallbacks: 0, log: [] };
 }
 
 const chatModel = () => process.env.HARNESS_CHAT_MODEL ?? plannerModel();
@@ -235,16 +265,25 @@ export async function inhouseTurn(c: InhouseConsult, patientText: string): Promi
     const phase = c.replies >= SOFT_TURNS ? "wrap_up" : "ask";
     try {
       const { system, user } = chatPrompt(c, phase);
-      const out = await llm({
-        model: chatModel(), system, user, schema: ChatOut, purpose: "stage_a_chat", effort: process.env.HARNESS_CHAT_EFFORT ?? "low", timeoutMs: 60_000, maxTimeouts: 1,
-        mock: () => (c.replies === 1 ? { ready: false, reply: "Are you physically in Utah right now, and are you taking any prescription medicines?", stillMissing: [] } : { ready: true, reply: "", stillMissing: [] }),
-      });
+      const ask = (timeoutMs: number) =>
+        llm({
+          model: chatModel(), system, user, schema: ChatOut, purpose: "stage_a_chat", effort: process.env.HARNESS_CHAT_EFFORT ?? "low", timeoutMs, maxTimeouts: 1,
+          mock: () => (c.replies === 1 ? { ready: false, reply: "Are you physically in Utah right now, and are you taking any prescription medicines?", stillMissing: [] } : { ready: true, reply: "", stillMissing: [] }),
+        });
+      // Live 12/5: chat calls take ~7 s (P95 34 s) but 2 of 51 hung for 60 s with ~200-token answers
+      // (a provider hang, not long thinking). Cap at 25 s and start a twin call at 10 s; first wins.
+      const out = await firstOf([() => ask(CHAT_TIMEOUT_MS), () => ask(CHAT_TIMEOUT_MS - CHAT_HEDGE_MS)], CHAT_HEDGE_MS);
       c.log.push({ reply: c.replies, phase: "chat", costUsd: out.costUsd });
       ready = out.value.ready || !out.value.reply.trim();
       reply = out.value.reply.trim();
     } catch (e) {
       c.log.push({ reply: c.replies, phase: "chat", costUsd: 0, note: `fallback: ${e instanceof Error ? e.message.slice(0, 120) : String(e)}` });
-      ready = true; // chart what we have; Stage B decides or hands off
+      // Both chat calls failed: rather than charting with nothing asked, ask the checklist once
+      // in a fixed form (code-written, no clinical claims); after that, chart what we have.
+      const fixed = c.chatFallbacks === 0 && c.replies < SOFT_TURNS ? fixedQuestion(c.start.request.productId) : "";
+      c.chatFallbacks++;
+      if (fixed) { ready = false; reply = fixed; console.log(`[harness] chat ${c.start.request.productId} ${c.id.slice(0, 8)} failed; asked the fixed checklist question`); }
+      else ready = true; // chart what we have; Stage B decides or hands off
     }
   }
   if (!ready) {

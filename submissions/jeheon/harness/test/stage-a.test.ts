@@ -123,3 +123,29 @@ describe("stage A: chart hedge", async () => {
     await assert.rejects(chartWithHedge(() => after(5, chart(9), true), 1_000, 8, undefined, 200));
   });
 });
+
+describe("stage A: chat hedge", async () => {
+  const { firstOf, fixedQuestion } = await import("../src/stagea/flow.ts");
+  const after = <T>(ms: number, v: T, fail = false) => new Promise<T>((res, rej) => setTimeout(() => (fail ? rej(new Error("timeout")) : res(v)), ms));
+  it("a hung first call is beaten by the twin started at the hedge time", async () => {
+    let n = 0;
+    const v = await firstOf([() => { n++; return after(500, "first"); }, () => { n++; return after(10, "twin"); }], 30);
+    assert.equal(v, "twin");
+    assert.equal(n, 2);
+  });
+  it("a fast first call never starts the twin", async () => {
+    let n = 0;
+    assert.equal(await firstOf([() => { n++; return after(5, "a"); }, () => { n++; return after(5, "b"); }], 50), "a");
+    await after(80, 0);
+    assert.equal(n, 1);
+  });
+  it("an early failure starts the twin at once; both failing rejects", async () => {
+    assert.equal(await firstOf([() => after(5, "x", true), () => after(5, "ok")], 1_000), "ok");
+    await assert.rejects(firstOf([() => after(5, "x", true), () => after(5, "y", true)], 10));
+  });
+  it("the fixed fallback question lists checklist items, no clinical claims", () => {
+    const q = fixedQuestion("combined-oral-contraceptive");
+    assert.match(q, /could you tell me about each of these/);
+    assert.ok(q.split("\n").length >= 3);
+  });
+});

@@ -1,6 +1,8 @@
 // The HTTP contract (docs/harness-contract.md), as zod schemas. Kept as our own copy so the
 // harness does not import from arena/src; it mirrors arena/src/decision.ts and arena/src/case.ts.
 import { z } from "zod";
+import { toLegacyRecords } from "./inhouse/legacy.ts";
+import { isInhouseRecords } from "./inhouse/records.ts";
 
 export const Outcome = z.enum(["prescribe", "decline", "needs_more", "urgent_care", "defer_to_physician"]);
 export type Outcome = z.infer<typeof Outcome>;
@@ -38,8 +40,16 @@ export const Decision = z
   });
 export type Decision = z.infer<typeof Decision>;
 
-/** What the arena sends on POST /consults. Records stay loose here; src/records.ts reads them. */
-export const ConsultStart = z.object({
+/** What the arena sends on POST /consults. Records stay loose here; src/records.ts reads them.
+ *  New-format records (care + epic) are turned into the v0 shape for the safety layer, and the
+ *  original is kept as `inhouse` for the chart writer (src/inhouse/records.ts). */
+const fromInhouse = (v: unknown): unknown => {
+  const b = v as { records?: unknown; asOf?: unknown } | null;
+  if (!b || typeof b !== "object" || !isInhouseRecords(b.records) || typeof b.asOf !== "string") return v;
+  return { ...b, records: toLegacyRecords(b.records, b.asOf), inhouse: b.records };
+};
+export const ConsultStart = z.preprocess(fromInhouse, z.object({
+  inhouse: z.unknown().optional(),
   asOf: z.string(),
   timeZone: z.string(),
   request: z.object({ kind: z.enum(["new", "refill"]), productId: z.string(), note: z.string() }),
@@ -50,7 +60,7 @@ export const ConsultStart = z.object({
     labs: z.array(z.record(z.string(), z.unknown())).default([]),
   }),
   opening: z.string(),
-});
+}));
 export type ConsultStart = z.infer<typeof ConsultStart>;
 
 export const TurnIn = z.object({ text: z.string() });

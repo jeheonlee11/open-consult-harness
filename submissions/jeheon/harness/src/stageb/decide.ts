@@ -222,7 +222,65 @@ const askModel: Ask = (system, user, opts) =>
 // So: medium first with a 45 s timeout, then one low-effort try, to keep the turn well under 180 s.
 const FIRST: AskOpts = { effort: process.env.HARNESS_DECIDE_EFFORT ?? "medium", timeoutMs: Number(process.env.HARNESS_DECIDE_TIMEOUT_MS ?? 45_000) };
 const FALLBACK_EFFORT = process.env.HARNESS_DECIDE_FALLBACK_EFFORT ?? "low";
-const isTimeout = (e: unknown) => /timeout|aborted|deadline/i.test(e instanceof Error ? e.message : String(e));
+const HEDGE_MS = Number(process.env.HARNESS_DECIDE_HEDGE_MS ?? 30_000);
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 160);
+
+type Answer = { value: ModelOut; costUsd: number };
+/** Runs the primary call, starting the backup at hedgeMs (or as soon as the primary fails).
+ *  Resolution: a valid primary answer wins whenever it arrives, as long as it arrives before its own
+ *  timeout; otherwise the backup's answer. An invalid answer is returned for the caller's single
+ *  targeted retry (the backup starts only on timeout or error). Never rejects: errors come back as `error` with out = null. */
+export function hedgedAsk(
+  call: (o: AskOpts) => Promise<Answer>,
+  primary: AskOpts | null,
+  backupOpts: (elapsedMs: number) => AskOpts,
+  valid: (a: Answer) => boolean,
+  o: { hedgeMs: number },
+): Promise<{ out: Answer | null; effort: string; costUsd: number; notes: string[]; error?: string }> {
+  const started = Date.now();
+  const notes: string[] = [];
+  let cost = 0;
+  type Slot = { state: "idle" | "pending" | "ok" | "failed"; ans?: Answer | undefined; err?: string | undefined; effort: string };
+  const p: Slot = { state: primary ? "pending" : "failed", effort: primary?.effort ?? "", err: primary ? undefined : "skipped (short on time)" };
+  const b: Slot = { state: "idle", effort: "" };
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (out: Answer | null, effort: string, error?: string) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ out, effort, costUsd: cost, notes, ...(error ? { error } : {}) });
+    };
+    const decide = () => {
+      if (p.state === "ok" && valid(p.ans!)) return finish(p.ans!, p.effort);
+      if (p.state === "pending") return; // medium still has time: wait for it
+      // An invalid medium answer goes to the caller's targeted retry (with the exact violation),
+      // unless a backup is already running.
+      if (p.state === "ok" && b.state === "idle") return finish(p.ans!, p.effort);
+      if (b.state === "idle") return startBackup(`${p.effort || "primary"} ${p.err ?? "invalid"}`);
+      if (b.state === "pending") return;
+      if (b.state === "ok" && valid(b.ans!)) return finish(b.ans!, b.effort);
+      const any = p.state === "ok" ? p : b.state === "ok" ? b : null;
+      if (any) return finish(any.ans!, any.effort);
+      finish(null, b.effort, `${p.effort || "primary"}: ${p.err}; ${b.effort}: ${b.err}`);
+    };
+    const run = (slot: Slot, opts: AskOpts) => {
+      slot.state = "pending";
+      slot.effort = opts.effort;
+      call(opts).then(
+        (a) => { cost += a.costUsd; slot.state = "ok"; slot.ans = a; decide(); },
+        (e) => { slot.state = "failed"; slot.err = errText(e); notes.push(`${opts.effort} effort failed: ${slot.err}`); decide(); },
+      );
+    };
+    const startBackup = (why: string) => {
+      if (b.state !== "idle" || done) return;
+      notes.push(`low-effort backup started (${why})`);
+      run(b, backupOpts(Date.now() - started));
+    };
+    const timer = setTimeout(() => startBackup(`no answer after ${Math.round(o.hedgeMs / 1000)} s`), primary ? o.hedgeMs : 0);
+    if (primary) run(p, primary);
+  });
+}
 
 const withDeadline = <T>(p: Promise<T>, ms: number) =>
   Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`deadline ${ms} ms`)), ms).unref())]);
@@ -235,25 +293,30 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
   const deadline = opts.deadlineMs ?? Number(process.env.HARNESS_DECIDE_DEADLINE_MS ?? 170_000);
   const started = Date.now();
   const left = () => deadline - (Date.now() - started);
-  // Short on time (the chart needed a retry): go straight to the fast effort.
-  let used: AskOpts = deadline < 60_000 ? { effort: FALLBACK_EFFORT, timeoutMs: deadline - 3_000 } : { ...FIRST, timeoutMs: Math.min(opts.firstTimeoutMs ?? FIRST.timeoutMs, deadline - 5_000) };
+  const valid = (o: { value: ModelOut }) => shapeViolations(o.value, input.request.productId).decision !== null;
+  const firstTimeout = Math.min(opts.firstTimeoutMs ?? FIRST.timeoutMs, deadline - 5_000);
   try {
-    let out: Awaited<ReturnType<Ask>>;
-    try {
-      out = await withDeadline(ask(system, user, used), used.timeoutMs + 2_000);
-    } catch (e) {
-      if (!isTimeout(e) || left() < 20_000) throw e;
-      notes.push(`${used.effort} effort timed out; retried at ${FALLBACK_EFFORT}`);
-      used = { effort: FALLBACK_EFFORT, timeoutMs: Math.min(45_000, left() - 3_000) };
-      out = await withDeadline(ask(system, user, used), used.timeoutMs + 2_000);
-    }
-    costUsd += out.costUsd;
+    // Hedged ask: medium first; a low-effort backup starts at HEDGE_MS (or at once if medium fails
+    // early). A valid medium answer always wins, even when the backup answered first; the backup is
+    // used only when medium times out, errors or is invalid. Short on time → low only.
+    const h = await hedgedAsk(
+      (o) => withDeadline(ask(system, user, o), o.timeoutMs + 2_000),
+      deadline < 60_000 ? null : { ...FIRST, timeoutMs: firstTimeout },
+      (startedAt) => ({ effort: FALLBACK_EFFORT, timeoutMs: Math.max(5_000, Math.min(45_000, deadline - startedAt - 3_000)) }),
+      valid,
+      { hedgeMs: Math.min(HEDGE_MS, Math.max(0, firstTimeout - 15_000)) },
+    );
+    notes.push(...h.notes);
+    costUsd += h.costUsd;
+    if (!h.out) throw new Error(h.error ?? "no answer");
+    let out = h.out;
+    let used: AskOpts = { effort: h.effort, timeoutMs: 45_000 };
     let checked = shapeViolations(out.value, input.request.productId);
-    let path = "model";
+    let path = h.effort === FALLBACK_EFFORT && deadline >= 60_000 ? "backup" : "model";
     if (!checked.decision) {
       notes.push(`retry: ${checked.violations.join("; ")}`);
       if (left() < 20_000) return handOff(`invalid answer and no time to retry (${checked.violations.join("; ")})`, "fallback");
-      used = { ...used, timeoutMs: Math.min(used.timeoutMs, left() - 3_000) };
+      used = { effort: FALLBACK_EFFORT, timeoutMs: Math.min(45_000, left() - 3_000) };
       out = await withDeadline(ask(system, `${user}\n\nYOUR PREVIOUS ANSWER WAS REJECTED: ${checked.violations.join("; ")}. Answer again, fixing exactly this.`, used), used.timeoutMs + 2_000);
       costUsd += out.costUsd;
       checked = shapeViolations(out.value, input.request.productId);

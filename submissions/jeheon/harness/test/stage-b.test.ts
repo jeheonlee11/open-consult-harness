@@ -155,7 +155,34 @@ describe("stage B: timeouts", () => {
     const r = await decideFromChart(input(byId("coc-3")), ask);
     assert.deepEqual(efforts, ["medium", "low"]);
     assert.equal(r.decision.outcome, "decline");
-    assert.match(r.notes.join(" "), /retried at low/);
+    assert.match(r.notes.join(" "), /low-effort backup started/);
+  });
+  it("hedge: a valid medium answer wins even when the low backup answered first", async () => {
+    const { hedgedAsk } = await import("../src/stageb/decide.ts");
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const h = await hedgedAsk(
+      async (o) => { await wait(o.effort === "medium" ? 80 : 10); return { value: answer({ outcome: o.effort === "medium" ? "prescribe" : "decline" }), costUsd: 0.01 }; },
+      { effort: "medium", timeoutMs: 1_000 }, () => ({ effort: "low", timeoutMs: 1_000 }), () => true, { hedgeMs: 20 },
+    );
+    assert.equal(h.effort, "medium");
+    assert.equal(h.out!.value.outcome, "prescribe");
+    assert.equal(h.costUsd, 0.02);
+  });
+  it("hedge: the backup is used when medium errors (not only on timeout)", async () => {
+    const { hedgedAsk } = await import("../src/stageb/decide.ts");
+    const h = await hedgedAsk(
+      async (o) => { if (o.effort === "medium") throw new Error("500 internal"); return { value: answer({ outcome: "decline" }), costUsd: 0.01 }; },
+      { effort: "medium", timeoutMs: 1_000 }, () => ({ effort: "low", timeoutMs: 1_000 }), () => true, { hedgeMs: 500 },
+    );
+    assert.equal(h.effort, "low");
+    assert.match(h.notes.join(" "), /medium effort failed: 500 internal/);
+  });
+  it("hedge: no backup call when medium answers in time", async () => {
+    const { hedgedAsk } = await import("../src/stageb/decide.ts");
+    const efforts: string[] = [];
+    await hedgedAsk(async (o) => { efforts.push(o.effort); return { value: answer({ outcome: "decline" }), costUsd: 0 }; }, { effort: "medium", timeoutMs: 1_000 }, () => ({ effort: "low", timeoutMs: 1_000 }), () => true, { hedgeMs: 200 });
+    await new Promise((r) => setTimeout(r, 250));
+    assert.deepEqual(efforts, ["medium"]);
   });
   it("both timing out → hand-off", async () => {
     const r = await decideFromChart(input(byId("coc-3")), async () => { throw new Error("timeout"); });

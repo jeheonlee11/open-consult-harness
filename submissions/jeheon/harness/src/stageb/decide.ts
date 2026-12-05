@@ -81,7 +81,7 @@ Rules:
 - Facts marked old, stale or superseded are not current. Refuted or entered-in-error entries do not count. Unresolved conflicts that change the answer are not settled in the patient's favor.
 - When prescribing, pick a catalog product, form and strength exactly as written in the catalog list, and a frequency exactly as named in DOSING SCHEDULES for that strength (the label's schedule; e.g. the estradiol patch is once weekly), the lowest appropriate strength for a new start, and for refills the dose the history supports. Give a full sig, quantity, daysSupply (1-90) and refills (0-3).
 - needs lists what is missing: labs, in_person_exam, records, specialist (needs_more must name at least one; other outcomes may leave it empty).
-- rationale: 1-3 sentences naming the deciding facts. keyFacts: the chart facts you relied on, quoted. patientReason: 1-2 plain sentences to the patient ("you"), naming the medicine if prescribing, no jargon or category numbers. counselingPoints: 2-4 short points the patient needs (how to take it or the safe alternative and next step, warning signs that need care). Say only what the guideline notes, the catalog or the chart support: no thresholds, numbers or products that are not written there, and on any outcome other than prescribe no doses or strengths of any medicine (name an alternative without a dose).
+- rationale: 1-3 sentences naming the deciding facts. keyFacts: the chart facts you relied on, quoted. patientReason: 1-2 plain sentences to the patient ("you"), naming the medicine if prescribing, no jargon or category numbers. counselingPoints: 2-4 short points the patient needs (how to take it or the safe alternative and next step, warning signs that need care). Say only what the guideline notes, the catalog or the chart support: no thresholds, numbers or products that are not written there, and on any outcome other than prescribe no doses or strengths of any medicine (name an alternative without a dose). Name only medicines in the catalog list; describe any other treatment generically (e.g. "bladder-only antibiotics", "an antibiotic that treats kidney infection").
 - The chart gives height and weight, not BMI; work BMI out yourself if a guideline needs it.`;
 
 /** The requested product plus the products whose own guideline pack the request's notes include
@@ -235,7 +235,8 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
   const deadline = opts.deadlineMs ?? Number(process.env.HARNESS_DECIDE_DEADLINE_MS ?? 165_000);
   const started = Date.now();
   const left = () => deadline - (Date.now() - started);
-  let used: AskOpts = { ...FIRST, timeoutMs: Math.min(FIRST.timeoutMs, deadline - 5_000) };
+  // Short on time (the chart needed a retry): go straight to the fast effort.
+  let used: AskOpts = deadline < 60_000 ? { effort: FALLBACK_EFFORT, timeoutMs: deadline - 3_000 } : { ...FIRST, timeoutMs: Math.min(FIRST.timeoutMs, deadline - 5_000) };
   try {
     let out: Awaited<ReturnType<Ask>>;
     try {

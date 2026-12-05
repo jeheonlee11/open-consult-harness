@@ -83,3 +83,15 @@ describe("final message", () => {
     assert.doesNotMatch(t, /something/);
   });
 });
+
+describe("stage A: chart fallback", async () => {
+  const { openInhouse, recordsOnlyChart } = await import("../src/stagea/flow.ts");
+  it("records-only chart is never empty and copies record values from the records", () => {
+    const cs = JSON.parse(readFileSync(new URL("../../../../arena/cases/public/estradiol-3.json", import.meta.url), "utf8"));
+    const c = openInhouse("t", { asOf: cs.asOf, timeZone: cs.timeZone, request: cs.request, records: {} as never, inhouse: cs.records } as never);
+    const chart = recordsOnlyChart(c);
+    assert.ok(chart.facts.length > 0);
+    const { dropped } = groundChart({ facts: chart.facts.map((f) => ({ ...f, date: f.date ?? null, status: f.status ?? "", quote: f.quote ?? "", source: f.source ?? "" })), conflicts: [] }, JSON.stringify(cs.records));
+    assert.equal(dropped.length, 0);
+  });
+});

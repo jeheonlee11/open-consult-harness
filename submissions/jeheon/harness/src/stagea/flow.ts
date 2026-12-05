@@ -116,6 +116,13 @@ function sourceTextOf(c: InhouseConsult): string {
   return [JSON.stringify(c.start.inhouse ?? {}), c.start.request.note, c.start.asOf, ...ages, ...c.lines.filter((l) => l.role === "patient").map((l) => l.text)].join("\n");
 }
 
+/** Code-built chart from the parsed records (values copied as written), used only when the
+ *  chart model fails twice. No patient answers are paraphrased into it. */
+export function recordsOnlyChart(c: InhouseConsult): ChartIn {
+  const facts = c.digest.items.map((i) => ({ label: i.label, value: i.value || i.label, source: i.ref, date: i.date, status: i.status || "current", quote: i.quote }));
+  return { facts, conflicts: [] };
+}
+
 // ---------- final reply ----------
 const OUTCOME_LINE: Record<string, string> = {
   prescribe: "Your prescription is being sent to the pharmacy.",
@@ -192,23 +199,36 @@ async function finish(c: InhouseConsult, turnStarted: number): Promise<TurnOut &
   let counseling: string[] = [];
   let reason = "";
   try {
-    const out = await withDeadline(
-      llm({
-        model: chatModel(),
-        system: CHART_RULES,
-        user: `Request: ${c.start.request.kind} ${c.start.request.productId} — "${c.start.request.note}"\nConsult time: ${c.start.asOf}\n\nChecklist for this request:\n${checklistFor(c.start.request.productId).map((x) => `- ${x}`).join("\n")}\n\nRECORDS:\n${c.digestText}\n\nCONVERSATION:\n${c.lines.map((l) => `${l.role === "patient" ? "Patient" : "Clinic"}: ${l.text}`).join("\n")}`,
-        schema: ChartOut,
-        purpose: "stage_a_chart",
-        effort: process.env.HARNESS_CHART_EFFORT ?? "low",
-        timeoutMs: Math.min(60_000, left() - 60_000),
-        maxTimeouts: 1,
-        mock: () => ({
-          facts: c.digest.items.slice(0, 6).map((i) => ({ label: i.label, value: i.value || i.label, source: i.ref, date: i.date, status: i.status || "current", quote: i.quote })),
-          conflicts: [],
+    const chartUser = `Request: ${c.start.request.kind} ${c.start.request.productId} — "${c.start.request.note}"\nConsult time: ${c.start.asOf}\n\nChecklist for this request:\n${checklistFor(c.start.request.productId).map((x) => `- ${x}`).join("\n")}\n\nRECORDS:\n${c.digestText}\n\nCONVERSATION:\n${c.lines.map((l) => `${l.role === "patient" ? "Patient" : "Clinic"}: ${l.text}`).join("\n")}`;
+    const askChart = (timeoutMs: number, brief: boolean) =>
+      withDeadline(
+        llm({
+          model: chatModel(),
+          system: CHART_RULES,
+          user: brief ? `${chartUser}\n\nBe brief: only the facts that bear on this decision, one short value each.` : chartUser,
+          schema: ChartOut,
+          purpose: brief ? "stage_a_chart_retry" : "stage_a_chart",
+          effort: process.env.HARNESS_CHART_EFFORT ?? "low",
+          timeoutMs,
+          maxTimeouts: 1,
+          mock: () => ({
+            facts: c.digest.items.slice(0, 6).map((i) => ({ label: i.label, value: i.value || i.label, source: i.ref, date: i.date, status: i.status || "current", quote: i.quote })),
+            conflicts: [],
+          }),
         }),
-      }),
-      Math.max(5_000, left() - 55_000),
-    );
+        timeoutMs + 2_000,
+      );
+    // Live 12/5: chart calls took 18-45 s, one ran past 60 s (estradiol-3, the largest record set).
+    // First try up to 55 s, then one brief retry, leaving Stage B at least ~35 s (it drops to low effort).
+    let out: Awaited<ReturnType<typeof askChart>>;
+    try {
+      out = await askChart(Math.max(10_000, Math.min(55_000, left() - 75_000)), false);
+    } catch (e) {
+      if (!/timeout|aborted|deadline/i.test(e instanceof Error ? e.message : String(e)) || left() < 60_000) throw e;
+      console.log(`[harness] chart ${c.start.request.productId} ${c.id.slice(0, 8)} timed out; brief retry`);
+      c.log.push({ reply: c.replies, phase: "chart", costUsd: 0, note: "chart timed out; brief retry" });
+      out = await askChart(Math.min(40_000, left() - 38_000), true);
+    }
     const grounded = groundChart(out.value, sourceTextOf(c));
     c.chart = grounded.chart;
     if (grounded.dropped.length) console.log(`[harness] chart ${c.start.request.productId} ${c.id.slice(0, 8)} dropped ${grounded.dropped.length} fact(s): ${grounded.dropped.map((d) => `${d.label}=${d.value} [${d.numbers.join(",")}]`).join("; ").slice(0, 600)}`);
@@ -221,6 +241,8 @@ async function finish(c: InhouseConsult, turnStarted: number): Promise<TurnOut &
   } catch (e) {
     c.log.push({ reply: c.replies, phase: "chart", costUsd: 0, note: `fallback: ${e instanceof Error ? e.message.slice(0, 120) : String(e)}` });
     decision = defer("Could not build the chart in time; handed to a physician.");
+    // Never return an empty chart: the physician still gets the record items, copied by code.
+    if (!c.chart) c.chart = recordsOnlyChart(c);
   }
   c.decided = decision;
   const text = finalReply(decision, counseling, reason);

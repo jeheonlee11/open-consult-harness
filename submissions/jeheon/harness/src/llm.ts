@@ -153,7 +153,7 @@ async function live<S extends z.ZodType>(call: Call<S>, ps: PurposeStats, finish
     const text = await res.text();
     s.ms += Date.now() - started;
     if (!res.ok) {
-      if (effort && res.status === 400 && /reasoning/i.test(text)) {
+      if (effort && res.status === 400 && /reasoning|thinking level/i.test(text)) {
         // Remember the rejection so later calls skip it; step up to the next named level rather
         // than dropping the field (no field can mean the provider's slower default thinking).
         rejectedEffort.add(`${call.model}|${effort}`);

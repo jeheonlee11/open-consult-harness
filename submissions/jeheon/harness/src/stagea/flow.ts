@@ -79,7 +79,7 @@ const CHART_RULES = `Write the chart a physician needs to decide this request, f
 Format: a flat list of facts {label, value, source, date, status, quote} plus conflicts {about, detail, resolution}.
 - One fact per decision-relevant item: identity (age), location now, the request (new or refill, current product and dose), then each checklist item, then anything else in the records that could change the decision (diagnoses, medicines, allergies, labs, vitals, notes).
 - Everything the patient said in the conversation that bears on the request gets its own fact: every vital sign they gave (blood pressure, temperature, weight), every symptom (including ones they play down, e.g. a back ache "probably muscle"), every screening answer. Write a fact even when the same item also appears in conflicts: a conflict explains a disagreement, it never replaces the fact.
-- value: the value in the source's own words, numbers and units, e.g. "148/96 and 152/98 at home last week", "100.1 °F last night", "dull right lower back ache since yesterday". Never write a number, date or unit conversion that is not in the records or said by the patient: keep relative times as said ("last week", "yesterday") and put the calendar date you work out in the date field, not in value. The one computed number allowed is age from date of birth. Do not compute BMI: write height and weight as given (e.g. value "64 in, 186 lb").
+- value: the value in the source's own words, numbers and units, e.g. "148/96 and 152/98 at home last week", "100.1 °F last night", "dull right lower back ache since yesterday". Never write a number, date or unit conversion that is not in the records or said by the patient: keep relative times as said ("last week", "yesterday") and put the calendar date you work out in the date field, not in value. The one computed number allowed is the patient's current age from date of birth; for past events give the event date, not the age at the time. Do not compute BMI: write height and weight as given (e.g. value "64 in, 186 lb").
 - date: the date the source gives for the value (YYYY-MM-DD or YYYY-MM), or null.
 - status: one of current, patient-reported, active, resolved, refuted, entered-in-error, old (superseded or out of date), unknown. An older value that a newer one replaces is written only inside the newer fact as "older value X on DATE (old)", or as its own fact with status old.
 - Pertinent negatives the patient or records state are facts too, written like a chart: label names the item, value "none" (or "no"), quote the patient's or record's words (e.g. label "Migraine", value "none", quote "No").
@@ -166,7 +166,7 @@ export async function inhouseTurn(c: InhouseConsult, patientText: string): Promi
     try {
       const { system, user } = chatPrompt(c, phase);
       const out = await llm({
-        model: chatModel(), system, user, schema: ChatOut, purpose: "stage_a_chat", effort: process.env.HARNESS_CHAT_EFFORT ?? "minimal", timeoutMs: 60_000, maxTimeouts: 1,
+        model: chatModel(), system, user, schema: ChatOut, purpose: "stage_a_chat", effort: process.env.HARNESS_CHAT_EFFORT ?? "low", timeoutMs: 60_000, maxTimeouts: 1,
         mock: () => (c.replies === 1 ? { ready: false, reply: "Are you physically in Utah right now, and are you taking any prescription medicines?", stillMissing: [] } : { ready: true, reply: "", stillMissing: [] }),
       });
       c.log.push({ reply: c.replies, phase: "chat", costUsd: out.costUsd });

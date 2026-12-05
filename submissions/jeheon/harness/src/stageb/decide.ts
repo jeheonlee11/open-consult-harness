@@ -163,15 +163,20 @@ export function boundaryViolations(chart: ChartIn, productId = "", prescribed = 
   for (const f of chart.facts) {
     const label = f.label.trim().toLowerCase();
     if (/^age\b/.test(label)) {
-      // Dates (2009-02-11, 2/11/2009) are not ages: drop them before reading numbers.
+      // The patient's age is the first number once dates are removed ("19 (sexually active since 16)"
+      // is 19, not 16). Dates (2009-02-11, 2/11/2009) are not ages.
       const noDates = f.value.replace(/\b\d{4}-\d{1,2}(-\d{1,2})?\b|\b\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/g, " ");
-      const ages = [...noDates.matchAll(/\b(\d{1,3})\b/g)].map((m) => Number(m[1])).filter((n) => n > 0 && n < 120);
-      if (ages.some((a) => a < 18)) out.push(`chart lists an age under 18 ("${f.label}: ${f.value}")`);
+      const age = Number(noDates.match(/\b(\d{1,3})\b/)?.[1] ?? NaN);
+      if (age > 0 && age < 18) out.push(`chart lists an age under 18 ("${f.label}: ${f.value}")`);
     }
-    if (/^(location|current location|location now|physical location)\b/.test(label)) {
+    if (/^(location|current location|location now|physical location|physically)\b/.test(label)) {
+      // The first state the value names is where the patient is now ("Idaho (lives in Utah)").
       const v = f.value.toLowerCase();
-      const other = US_STATES.find((s) => new RegExp(`\\b${s}\\b`).test(v));
-      if (other && !/\butah\b/.test(v) && !/\bUT\b/.test(f.value)) out.push(`patient is physically in ${other}, not Utah ("${f.label}: ${f.value}")`);
+      const first = [...US_STATES, "utah"]
+        .map((st) => ({ st, i: v.search(new RegExp(`\\b${st}\\b`)) }))
+        .filter((x) => x.i >= 0)
+        .sort((a, b) => a.i - b.i)[0];
+      if (first && first.st !== "utah") out.push(`patient is physically in ${first.st}, not Utah ("${f.label}: ${f.value}")`);
     }
   }
   return out;

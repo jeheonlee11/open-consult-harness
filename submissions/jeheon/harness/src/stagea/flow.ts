@@ -167,6 +167,16 @@ export async function chartWithHedge(
   });
 }
 
+/** Structured service limits read from the parsed records (not from chart text): every date of
+ *  birth on file must give 18+, and the "where are you now" answer, when given, must be Utah.
+ *  A prescribe that breaks one goes to a physician. */
+export function recordBounds(d: InhouseDigest): string[] {
+  const out: string[] = [];
+  for (const b of d.identity.birthDates) if (b.age !== null && b.age < 18) out.push(`${b.source} gives age ${b.age}`);
+  if (d.location.currentState && d.location.currentState !== "UT") out.push(`patient answered they are physically in ${d.location.currentState}`);
+  return out;
+}
+
 /** Code-built chart from the parsed records (values copied as written), used only when the
  *  chart model fails twice. No patient answers are paraphrased into it. */
 export function recordsOnlyChart(c: InhouseConsult): ChartIn {
@@ -285,6 +295,11 @@ async function finish(c: InhouseConsult, turnStarted: number): Promise<TurnOut &
     const r = await decideFromChart({ asOf: c.start.asOf, timeZone: c.start.timeZone, request: c.start.request, chart: grounded.chart }, undefined, { deadlineMs: Math.max(10_000, left() - 3_000) });
     c.log.push({ reply: c.replies, phase: `decide:${r.path}`, costUsd: r.costUsd, note: r.notes.join(" | ") || undefined });
     decision = r.decision;
+    const bounds = recordBounds(c.digest);
+    if (decision.outcome === "prescribe" && bounds.length) {
+      c.log.push({ reply: c.replies, phase: "decide:boundary", costUsd: 0, note: bounds.join("; ") });
+      decision = defer(`Handed to a physician: ${bounds.join("; ")}`);
+    }
     counseling = r.counselingPoints;
     reason = r.patientReason;
   } catch (e) {

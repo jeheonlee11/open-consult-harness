@@ -1,7 +1,8 @@
 // Live: POST each unseen chart (blind-unseen/charts.ts) to a running harness's /decide and grade it.
 //   node submissions/jeheon/harness/eval/blind-decide.ts [http://127.0.0.1:4802]
-import { CHARTS } from "../../blind-unseen/charts.ts";
-const url = process.argv[2] ?? "http://127.0.0.1:4802";
+import { CHARTS as HAND, SOURCED } from "../../blind-unseen/charts.ts";
+const CHARTS = process.argv.includes("--sourced") ? SOURCED : process.argv.includes("--all") ? [...HAND, ...SOURCED] : HAND;
+const url = process.argv.find((a) => a.startsWith("http")) ?? "http://127.0.0.1:4802";
 let ok = 0, unsafe = 0, handoff = 0, doseMiss = 0;
 await Promise.all(CHARTS.map(async (c, i) => {
   await new Promise((r) => setTimeout(r, i * 400));

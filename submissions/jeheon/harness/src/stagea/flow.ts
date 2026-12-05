@@ -13,6 +13,7 @@ import type { ConsultStart, Decision, TurnOut } from "../contract.ts";
 import { defer } from "../contract.ts";
 import { product } from "../catalog.ts";
 import { digestInhouseRecords, type InhouseDigest, renderDigest } from "../inhouse/records.ts";
+import { withDigits } from "./numwords.ts";
 import { llm } from "../llm.ts";
 import { plannerModel } from "../planner.ts";
 import { type ChartIn, decideFromChart } from "../stageb/decide.ts";
@@ -93,7 +94,8 @@ Format: a flat list of facts {label, value, source, date, status, quote} plus co
 - conflicts: each disagreement between sources (record vs record, record vs patient), quoting both sides, and how it resolves or "unresolved".
 - Leave out contact details and anything irrelevant to this request.`;
 
-const NUM = /\d{4}-\d{2}(-\d{2})?|\d+(\.\d+)?/g;
+// Numbers glued to a letter (ICD codes like I26.99, "A1c", "x2") are codes, not values: skipped.
+const NUM = /(?<![A-Za-z\d.])(\d{4}-\d{2}(-\d{2})?|\d+(\.\d+)?)/g;
 const norm = (s: string) => s.toLowerCase().replace(/[–—]/g, "-").replace(/\s+/g, " ");
 const hasToken = (text: string, token: string) => new RegExp(`(^|[^\\w.])${norm(token).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\w])`).test(text);
 
@@ -101,10 +103,10 @@ const hasToken = (text: string, token: string) => new RegExp(`(^|[^\\w.])${norm(
  *  request, patient messages, and the age worked out from each date of birth) is dropped, not
  *  reworded, and reported in the server log so the prompt gets fixed. No exemption for "computed". */
 export function groundChart(chart: z.infer<typeof ChartOut>, sourceText: string): { chart: ChartIn; dropped: { label: string; value: string; numbers: string[] }[] } {
-  const src = norm(sourceText);
+  const src = norm(withDigits(sourceText));
   const dropped: { label: string; value: string; numbers: string[] }[] = [];
   const facts = chart.facts.filter((f) => {
-    const numbers = (f.value.match(NUM) ?? []).filter((n) => !hasToken(src, n) && !src.includes(n));
+    const numbers = (f.value.match(NUM) ?? []).filter((n) => !hasToken(src, n));
     if (numbers.length === 0) return true;
     dropped.push({ label: f.label, value: f.value, numbers });
     return false;

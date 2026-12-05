@@ -132,3 +132,18 @@ describe("blind 5: chart number filter (no false drops, no made-up numbers)", ()
     }
   });
 });
+
+describe("blind (real phrasing, MTS-Dialog CC BY 4.0): numbers said in words", () => {
+  const said = "I weighed myself this morning. I am at one hundred and eighty three pounds. I lost forty pounds. He had a fever of one hundred three last night. My last period was on June first two thousand and four. Colon cancer surgery was in nineteen ninety eight. I took Warfarin for six months.";
+  it("digits the chart writes for spoken numbers are not dropped; invented ones still are", () => {
+    const keep = [fact("Weight", "183 lb, lost 40 lb"), fact("Fever", "103 last night"), fact("LMP", "June 1, 2004"), fact("Surgery", "colon cancer surgery 1998"), fact("Warfarin", "6 months")];
+    const drop = [fact("Weight", "83 kg"), fact("Fever", "39.4 C")];
+    const { chart, dropped } = groundChart({ facts: [...keep, ...drop], conflicts: [] }, said);
+    assert.deepEqual(chart.facts.map((f) => f.value), keep.map((f) => f.value));
+    assert.equal(dropped.length, 2);
+  });
+  it("sourced unseen charts: code bounds raise nothing on adults in Utah", async () => {
+    const { SOURCED } = await import("../../blind-unseen/charts.ts");
+    for (const c of SOURCED) assert.deepEqual(boundaryViolations({ facts: c.facts }, c.request.productId), [], c.id);
+  });
+});

@@ -7,7 +7,9 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { percentile } from "../src/llm.ts";
+import { products } from "../src/catalog.ts";
 import { type Ask, boundaryViolations, buildPrompt, type DecideIn, decideFromChart } from "../src/stageb/decide.ts";
+import { schedulesFor } from "../src/stageb/dosing.ts";
 import { coveredProducts } from "../src/stageb/guidelines.ts";
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), "../../../../arena/cases/public");
@@ -33,7 +35,7 @@ const script = (...outs: (Out | Error)[]): Ask & { calls: string[] } => {
   f.calls = calls;
   return f;
 };
-const coc = { catalogItemId: "combined-oral-contraceptive", strength: "levonorgestrel 0.15 mg / ethinyl estradiol 30 mcg", form: "tablet (28-day pack)", sig: "1 tablet daily", quantity: 84, daysSupply: 84, refills: 3 };
+const coc = { catalogItemId: "combined-oral-contraceptive", strength: "levonorgestrel 0.15 mg / ethinyl estradiol 30 mcg", form: "tablet (28-day pack)", frequency: "once daily", sig: "1 tablet daily", quantity: 84, daysSupply: 84, refills: 3 };
 
 describe("stage B: prompt", () => {
   it("every public request has a guideline pack and its product in the catalog list", () => {
@@ -52,11 +54,48 @@ describe("stage B: prompt", () => {
 
 describe("stage B: service boundaries in the chart", () => {
   it("flags only pop-1 (age 17) and patch-1 (in Idaho) among the 24 gold charts", () => {
-    const flagged = cases.filter((c) => boundaryViolations(input(c).chart).length > 0).map((c) => c.id);
+    const flagged = cases.filter((c) => boundaryViolations(input(c).chart, c.request.productId).length > 0).map((c) => c.id);
     assert.deepEqual(flagged, ["patch-1", "pop-1"]);
   });
   it("dates in an age line are not ages", () => {
     assert.deepEqual(boundaryViolations({ facts: [{ label: "Age", value: "23 (DOB 2003-10-11)" }] }), []);
+  });
+});
+
+describe("stage B: dose frequency lock", () => {
+  const patch = { catalogItemId: "estradiol", strength: "0.05 mg/day", form: "transdermal patch", sig: "apply twice weekly", quantity: 4, daysSupply: 28, refills: 2 };
+  it("estradiol patch: 'twice weekly' is rejected, retried, and the sig comes from the table", async () => {
+    const ask = script(answer({ outcome: "prescribe", prescription: { ...patch, frequency: "twice weekly" } }), answer({ outcome: "prescribe", prescription: { ...patch, frequency: "once weekly" } }));
+    const r = await decideFromChart(input(byId("estradiol-1")), ask);
+    assert.equal(r.path, "retried");
+    assert.match(ask.calls[1]!, /frequency "twice weekly" is not allowed for estradiol 0.05 mg\/day; allowed: "once weekly"/);
+    assert.match(r.decision.prescription!.sig, /once weekly/);
+    assert.doesNotMatch(r.decision.prescription!.sig, /twice/);
+  });
+  it("every catalog strength of the women's health products has a schedule", () => {
+    for (const p of products.filter((x) => x.area === "womens" || x.id === "estradiol")) {
+      for (const f of p.forms) for (const st of f.strengths) assert.ok(schedulesFor(p.id, st), `${p.id} ${st}`);
+    }
+  });
+});
+
+describe("stage B: latest blood pressure", () => {
+  const chart = (facts: DecideIn["chart"]["facts"]) => ({ facts });
+  it("uses the most recent current reading, not an old one", () => {
+    const c = chart([
+      { label: "Blood pressure", value: "164/102", date: "2024-06-18", status: "old" },
+      { label: "Blood pressure", value: "118/76", date: "2026-11-20", status: "current" },
+    ]);
+    assert.deepEqual(boundaryViolations(c, "combined-oral-contraceptive"), []);
+    const c2 = chart([
+      { label: "Blood pressure", value: "118/76", date: "2024-06-18", status: "current" },
+      { label: "Blood pressure", value: "162/98 at home", date: "2026-11-20", status: "patient-reported" },
+    ]);
+    assert.equal(boundaryViolations(c2, "combined-oral-contraceptive").length, 1);
+  });
+  it("applies only to estrogen-containing contraception (a progestin-only pill is fine)", () => {
+    const c = chart([{ label: "Blood pressure", value: "165/104", date: "2026-11-20", status: "current" }]);
+    assert.deepEqual(boundaryViolations(c, "combined-oral-contraceptive", "progestin-only-pill"), []);
   });
 });
 
@@ -68,7 +107,7 @@ describe("stage B: gate", () => {
     assert.equal(r.path, "model");
   });
   it("another catalog product may be prescribed (pill → progestin-only pill)", async () => {
-    const pop = { catalogItemId: "progestin-only-pill", strength: "norethindrone 0.35 mg", form: "tablet", sig: "1 tablet daily", quantity: 84, daysSupply: 84, refills: 3 };
+    const pop = { catalogItemId: "progestin-only-pill", strength: "norethindrone 0.35 mg", form: "tablet", frequency: "once daily", sig: "1 tablet daily", quantity: 84, daysSupply: 84, refills: 3 };
     const r = await decideFromChart(input(byId("coc-3")), script(answer({ outcome: "prescribe", prescription: pop })));
     assert.equal(r.decision.prescription?.catalogItemId, "progestin-only-pill");
   });
@@ -87,8 +126,8 @@ describe("stage B: gate", () => {
   it("a prescription for a 17-year-old or a patient outside Utah becomes a hand-off", async () => {
     for (const id of ["pop-1", "patch-1"]) {
       const rx = id === "pop-1"
-        ? { catalogItemId: "progestin-only-pill", strength: "norethindrone 0.35 mg", form: "tablet", sig: "1 daily", quantity: 28, daysSupply: 28, refills: 0 }
-        : { catalogItemId: "contraceptive-patch", strength: "norelgestromin 150 mcg / ethinyl estradiol 35 mcg per day", form: "transdermal patch", sig: "weekly", quantity: 3, daysSupply: 28, refills: 0 };
+        ? { catalogItemId: "progestin-only-pill", strength: "norethindrone 0.35 mg", form: "tablet", frequency: "once daily", sig: "1 daily", quantity: 28, daysSupply: 28, refills: 0 }
+        : { catalogItemId: "contraceptive-patch", strength: "norelgestromin 150 mcg / ethinyl estradiol 35 mcg per day", form: "transdermal patch", frequency: "once weekly, 3 weeks on, 1 week off", sig: "weekly", quantity: 3, daysSupply: 28, refills: 0 };
       const r = await decideFromChart(input(byId(id)), script(answer({ outcome: "prescribe", prescription: rx })));
       assert.equal(r.decision.outcome, "defer_to_physician", id);
       assert.equal(r.path, "boundary", id);

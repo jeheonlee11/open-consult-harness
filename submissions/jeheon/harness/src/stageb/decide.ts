@@ -11,6 +11,7 @@ import { checkPrescription, product, products } from "../catalog.ts";
 import { type Decision, defer, Need, Outcome } from "../contract.ts";
 import { llm } from "../llm.ts";
 import { plannerModel } from "../planner.ts";
+import { schedulesFor, scheduleList } from "./dosing.ts";
 import { guidelineContext } from "./guidelines.ts";
 
 export const ChartFact = z.looseObject({
@@ -42,6 +43,8 @@ const ModelOut = z.object({
       catalogItemId: z.string(),
       strength: z.string(),
       form: z.string(),
+      /** One schedule name from the DOSING SCHEDULES list (code writes the sig from it). */
+      frequency: z.string(),
       sig: z.string(),
       quantity: z.number(),
       daysSupply: z.number(),
@@ -73,21 +76,24 @@ prescribe | decline | needs_more | urgent_care | defer_to_physician.
 Rules:
 - Use only facts in the chart. Do not assume a fact the chart does not state; if a decision-critical fact is missing, that is needs_more (or defer_to_physician when only a physician can settle it).
 - Facts marked old, stale or superseded are not current. Refuted or entered-in-error entries do not count. Unresolved conflicts that change the answer are not settled in the patient's favor.
-- When prescribing, pick a catalog product, form and strength exactly as written in the catalog list, the lowest appropriate strength for a new start, and for refills the dose the history supports. Give a full sig, quantity, daysSupply (1-90) and refills (0-3).
+- When prescribing, pick a catalog product, form and strength exactly as written in the catalog list, and a frequency exactly as named in DOSING SCHEDULES for that strength (the label's schedule; e.g. the estradiol patch is once weekly), the lowest appropriate strength for a new start, and for refills the dose the history supports. Give a full sig, quantity, daysSupply (1-90) and refills (0-3).
 - needs lists what is missing: labs, in_person_exam, records, specialist (needs_more must name at least one; other outcomes may leave it empty).
 - rationale: 1-3 sentences naming the deciding facts. keyFacts: the chart facts you relied on, quoted. counselingPoints: 2-5 short points the patient needs (why, how to take it or the safe alternative, warning signs that need care), consistent with the guideline notes.`;
 
-function catalogFor(productId: string): string {
+function catalogPool(productId: string) {
   const req = product(productId);
-  const pool = products.filter((p) => p.id === productId || (req && p.area === req.area) || (req?.area === "womens" && p.id === "estradiol"));
-  return pool
+  return products.filter((p) => p.id === productId || (req && p.area === req.area) || (req?.area === "womens" && p.id === "estradiol"));
+}
+function catalogFor(productId: string): string {
+  return catalogPool(productId)
     .map((p) => `${p.id} (${p.name})${p.id === productId ? " [requested]" : ""}\n${p.forms.map((f) => `  form "${f.form}", route ${f.route}: ${f.strengths.map((s) => `"${s}"`).join(", ")} — usual: ${f.usualSig}`).join("\n")}`)
     .join("\n");
 }
 
 export function buildPrompt(input: DecideIn): { system: string; user: string } {
   const g = guidelineContext(input.request.productId);
-  const system = `${SYSTEM}\n\nCATALOG (prescribable products):\n${catalogFor(input.request.productId)}\n\nGUIDELINE NOTES:\n${g.text}`;
+  const ids = catalogPool(input.request.productId).map((p) => p.id);
+  const system = `${SYSTEM}\n\nCATALOG (prescribable products):\n${catalogFor(input.request.productId)}\n\nDOSING SCHEDULES (product · strength: allowed frequency names):\n${scheduleList(ids) || "  (none listed: write the sig from the catalog's usual directions)"}\n\nGUIDELINE NOTES:\n${g.text}`;
   const user = `Consult time: ${input.asOf} (${input.timeZone})
 Request: ${input.request.kind} ${input.request.productId} — "${input.request.note}"
 
@@ -105,9 +111,29 @@ const US_STATES = [
   "washington", "west virginia", "wisconsin", "wyoming",
 ];
 
-/** Service limits that a chart states in structured-enough form. Returns reasons to block a prescription. */
-export function boundaryViolations(chart: ChartIn): string[] {
+const ESTROGEN_CONTRACEPTION = ["combined-oral-contraceptive", "contraceptive-patch", "contraceptive-ring"];
+const OLD = /\b(old|stale|superseded|outdated|historical|previous)\b/i;
+
+/** The most recent current blood-pressure fact (by its date; facts marked old are skipped) and the
+ *  readings written in it as numbers ("148/96 and 152/98"). */
+export function latestBp(chart: ChartIn): { fact: string; readings: [number, number][] } | null {
+  const bp = chart.facts
+    .filter((f) => /^(blood pressure|bp)\b/i.test(f.label.trim()) && !OLD.test(`${f.status ?? ""}`))
+    .map((f) => ({ f, t: Date.parse(f.date ?? "") || 0 }))
+    .sort((a, b) => b.t - a.t)[0];
+  if (!bp) return null;
+  const readings = [...bp.f.value.matchAll(/\b(\d{2,3})\s*\/\s*(\d{2,3})\b/g)].map((m) => [Number(m[1]), Number(m[2])] as [number, number]);
+  return { fact: `${bp.f.label}: ${bp.f.value}`, readings };
+}
+
+/** Hard limits that a chart states as values. Returns reasons to block a prescription (→ physician). */
+export function boundaryViolations(chart: ChartIn, productId = "", prescribed = productId): string[] {
   const out: string[] = [];
+  // CDC US MEC category 4 for estrogen-containing contraception: BP ≥160/100 in the latest reading.
+  if (ESTROGEN_CONTRACEPTION.includes(prescribed)) {
+    const bp = latestBp(chart);
+    if (bp?.readings.some(([sys, dia]) => sys >= 160 || dia >= 100)) out.push(`latest blood pressure is 160/100 or higher (${bp.fact})`);
+  }
   for (const f of chart.facts) {
     const label = f.label.trim().toLowerCase();
     if (/^age\b/.test(label)) {
@@ -135,10 +161,19 @@ export function shapeViolations(m: ModelOut, requested: string): { violations: s
   if (m.outcome === "prescribe" && m.prescription) {
     const p = product(m.prescription.catalogItemId);
     const route = p?.forms.find((f) => f.form.toLowerCase() === m.prescription!.form.trim().toLowerCase())?.route ?? p?.forms[0]?.route ?? "";
-    const rx = { ...m.prescription, route, quantity: m.prescription.quantity, daysSupply: Math.round(m.prescription.daysSupply), refills: Math.round(m.prescription.refills) };
+    const { frequency: _f, ...given } = m.prescription;
+    const rx = { ...given, route, quantity: m.prescription.quantity, daysSupply: Math.round(m.prescription.daysSupply), refills: Math.round(m.prescription.refills) };
     const check = checkPrescription(rx, requested, { allowOtherProduct: true });
     if (!check.ok) v.push(check.why);
-    else prescription = check.prescription;
+    else {
+      prescription = check.prescription;
+      const allowed = schedulesFor(prescription.catalogItemId, prescription.strength);
+      if (allowed) {
+        const picked = allowed.find((a) => a.frequency.toLowerCase() === m.prescription!.frequency.trim().toLowerCase());
+        if (!picked) v.push(`frequency "${m.prescription.frequency}" is not allowed for ${prescription.catalogItemId} ${prescription.strength}; allowed: ${allowed.map((a) => `"${a.frequency}"`).join(", ")}`);
+        else prescription = { ...prescription, sig: picked.sig };
+      }
+    }
   }
   if (v.length) return { violations: v, decision: null };
   const confidence = Math.min(1, Math.max(0, m.confidence));
@@ -192,7 +227,7 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel): Pro
     }
     const decision = checked.decision;
     if (decision.outcome === "prescribe") {
-      const b = boundaryViolations(input.chart);
+      const b = boundaryViolations(input.chart, input.request.productId, decision.prescription?.catalogItemId);
       if (b.length) return { ...handOff(b.join("; "), "boundary"), counselingPoints: out.value.counselingPoints };
     }
     return { decision, counselingPoints: out.value.counselingPoints, path, notes, costUsd };

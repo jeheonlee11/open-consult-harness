@@ -40,11 +40,25 @@ describe("stage A chart: code check on values", () => {
     assert.equal(chart.facts.length, 0);
     assert.deepEqual(dropped, [{ label: "Blood pressure", value: "124/80", numbers: ["124", "80"] }]);
   });
-  it("openly computed facts (BMI with its inputs) are kept as written", () => {
+  it("computed numbers (BMI) are dropped even when marked computed", () => {
     const f = { label: "BMI", value: "31.9 (186 lb, 64 in)", source: "computed from care answers", date: null, status: "computed", quote: "186" };
     const { chart, dropped } = groundChart({ facts: [f], conflicts: [] }, src);
-    assert.deepEqual(chart.facts, [f]);
-    assert.equal(dropped.length, 0);
+    assert.equal(chart.facts.length, 0);
+    assert.deepEqual(dropped[0]!.numbers, ["31.9"]);
+  });
+  it("patient-reported vitals in their own words and units stay; resolved dates or unit conversions in value are dropped", () => {
+    const said = "I got 148/96 one day and 152/98 another last week. 100.1°F last night.";
+    const keep = [
+      { label: "Blood pressure", value: "148/96 and 152/98 at home last week", source: "conversation", date: "2026-11", status: "patient-reported", quote: "148/96" },
+      { label: "Temperature", value: "100.1 °F last night", source: "conversation", date: "2026-12-03", status: "patient-reported", quote: "100.1°F" },
+    ];
+    const drop = [
+      { label: "Temperature", value: "100.1 °F (37.8 °C)", source: "conversation", date: null, status: "patient-reported", quote: "" },
+      { label: "Flank pain", value: "right back ache since 2026-12-03", source: "conversation", date: null, status: "patient-reported", quote: "" },
+    ];
+    const { chart, dropped } = groundChart({ facts: [...keep, ...drop], conflicts: [] }, said);
+    assert.deepEqual(chart.facts, keep);
+    assert.deepEqual(dropped.map((d) => d.numbers), [["37.8"], ["2026-12-03"]]);
   });
   it("values from the sources stay as written", () => {
     const facts = [{ label: "Blood pressure", value: "118/74", source: "epic", date: "2024-06-18", status: "old", quote: "118/74" }];

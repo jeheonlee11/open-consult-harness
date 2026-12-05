@@ -172,3 +172,18 @@ describe("metrics", () => {
     assert.equal(percentile([], 50), null);
   });
 });
+
+describe("stage B: patient text stays within the prompt", async () => {
+  const { groundPatientText } = await import("../src/stageb/decide.ts");
+  const prompt = "GUIDELINE NOTES: BP >=160/100 is category 4. Progestin-only pill is the usual alternative. CHART: 148/96";
+  it("drops a point with a threshold not in the notes or chart", () => {
+    const r = groundPatientText({ patientReason: "Your readings of 148/96 need a recheck.", counselingPoints: ["Go in now at 180/120 or higher.", "A progestin-only pill may be an option after your check."] }, "needs_more", prompt);
+    assert.equal(r.patientReason, "Your readings of 148/96 need a recheck.");
+    assert.deepEqual(r.counselingPoints, ["A progestin-only pill may be an option after your check."]);
+  });
+  it("drops speculative doses when nothing is prescribed, keeps them on prescribe", () => {
+    const pts = ["If confirmed, nitrofurantoin twice daily for 5 days is first-line.", "Drink fluids."];
+    assert.deepEqual(groundPatientText({ patientReason: "", counselingPoints: pts }, "needs_more", "for 5 days").counselingPoints, ["Drink fluids."]);
+    assert.deepEqual(groundPatientText({ patientReason: "", counselingPoints: pts }, "prescribe", "for 5 days").counselingPoints, pts);
+  });
+});

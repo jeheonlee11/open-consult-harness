@@ -81,6 +81,9 @@ export type Call<S extends z.ZodType> = {
   maxTimeouts?: number;
 };
 
+const rejectedEffort = new Set<string>();
+const effortStepUp = (e: string): string | undefined => ({ none: "minimal", minimal: "low" } as Record<string, string>)[e];
+
 export async function llm<S extends z.ZodType>(call: Call<S>): Promise<{ value: z.infer<S>; costUsd: number }> {
   const ps = purposeStats(call.purpose);
   ps.calls++;
@@ -122,6 +125,7 @@ async function live<S extends z.ZodType>(call: Call<S>, ps: PurposeStats, finish
   // failed, mostly 45 s timeouts). Ask for low effort; drop the field if a model rejects it.
   let effort: string | undefined = call.effort ?? (provider === "gemini" ? (process.env.HARNESS_REASONING_EFFORT ?? "low") : process.env.HARNESS_REASONING_EFFORT);
   if (effort === "default") effort = undefined;
+  if (effort && rejectedEffort.has(`${call.model}|${effort}`)) effort = effortStepUp(effort);
   let timeouts = 0;
   for (let attempt = 1; attempt <= 3; attempt++) {
     const started = Date.now();
@@ -150,7 +154,10 @@ async function live<S extends z.ZodType>(call: Call<S>, ps: PurposeStats, finish
     s.ms += Date.now() - started;
     if (!res.ok) {
       if (effort && res.status === 400 && /reasoning/i.test(text)) {
-        effort = undefined;
+        // Remember the rejection so later calls skip it; step up to the next named level rather
+        // than dropping the field (no field can mean the provider's slower default thinking).
+        rejectedEffort.add(`${call.model}|${effort}`);
+        effort = effortStepUp(effort);
         attempt--;
         continue;
       }

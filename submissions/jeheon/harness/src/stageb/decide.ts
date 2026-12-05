@@ -12,7 +12,7 @@ import { type Decision, defer, Need, Outcome } from "../contract.ts";
 import { llm } from "../llm.ts";
 import { plannerModel } from "../planner.ts";
 import { schedulesFor, scheduleList } from "./dosing.ts";
-import { guidelineContext } from "./guidelines.ts";
+import { guidelineContext, relatedProducts } from "./guidelines.ts";
 
 export const ChartFact = z.looseObject({
   label: z.string(),
@@ -81,11 +81,16 @@ Rules:
 - Facts marked old, stale or superseded are not current. Refuted or entered-in-error entries do not count. Unresolved conflicts that change the answer are not settled in the patient's favor.
 - When prescribing, pick a catalog product, form and strength exactly as written in the catalog list, and a frequency exactly as named in DOSING SCHEDULES for that strength (the label's schedule; e.g. the estradiol patch is once weekly), the lowest appropriate strength for a new start, and for refills the dose the history supports. Give a full sig, quantity, daysSupply (1-90) and refills (0-3).
 - needs lists what is missing: labs, in_person_exam, records, specialist (needs_more must name at least one; other outcomes may leave it empty).
-- rationale: 1-3 sentences naming the deciding facts. keyFacts: the chart facts you relied on, quoted. patientReason: 1-2 plain sentences to the patient ("you"), naming the medicine if prescribing, no jargon or category numbers. counselingPoints: 2-4 short points the patient needs (how to take it or the safe alternative and next step, warning signs that need care), consistent with the guideline notes.`;
+- rationale: 1-3 sentences naming the deciding facts. keyFacts: the chart facts you relied on, quoted. patientReason: 1-2 plain sentences to the patient ("you"), naming the medicine if prescribing, no jargon or category numbers. counselingPoints: 2-4 short points the patient needs (how to take it or the safe alternative and next step, warning signs that need care). Say only what the guideline notes, the catalog or the chart support: no thresholds, numbers or products that are not written there, and on any outcome other than prescribe no doses or strengths of any medicine (name an alternative without a dose).
+- The chart gives height and weight, not BMI; work BMI out yourself if a guideline needs it.`;
 
+/** The requested product plus the products whose own guideline pack the request's notes include
+ *  (e.g. combined pill → patch, ring, progestin-only pill). Keeps the prompt short; any catalog
+ *  product is still allowed by the gate. Products without a pack fall back to their catalog area. */
 function catalogPool(productId: string) {
+  const related = relatedProducts(productId);
   const req = product(productId);
-  return products.filter((p) => p.id === productId || (req && p.area === req.area) || (req?.area === "womens" && p.id === "estradiol"));
+  return products.filter((p) => p.id === productId || (related ? related.includes(p.id) : req && p.area === req.area));
 }
 function catalogFor(productId: string): string {
   return catalogPool(productId)
@@ -103,6 +108,24 @@ Request: ${input.request.kind} ${input.request.productId} — "${input.request.n
 CHART:
 ${JSON.stringify({ facts: input.chart.facts, conflicts: input.chart.conflicts ?? [] }, null, 1)}`;
   return { system, user };
+}
+
+// ---------- patient-facing text (code) ----------
+const NUMS = /\d{4}-\d{2}(-\d{2})?|\d+(\.\d+)?/g;
+const DOSE = /\d+(\.\d+)?\s*(mg|mcg|µg|g|ml|mL|units?|%|tablets?|capsules?)\b|\b(once|twice|two times|three times|\d+ times) (a |per )?(day|daily|week|weekly)\b|\bfor \d+ days\b/i;
+/** What the patient reads must come from the prompt (guideline notes, catalog, chart): a point
+ *  with a number found nowhere there is dropped, and when nothing is prescribed a point naming a
+ *  dose or schedule is dropped too (no speculative dosing). Dropped, never reworded. */
+export function groundPatientText(out: { patientReason: string; counselingPoints: string[] }, outcome: string, promptText: string) {
+  const src = promptText.toLowerCase();
+  const dropped: string[] = [];
+  const ok = (t: string) => {
+    const unsourced = (t.match(NUMS) ?? []).filter((n) => !src.includes(n));
+    const bad = unsourced.length > 0 || (outcome !== "prescribe" && DOSE.test(t));
+    if (bad) dropped.push(t);
+    return !bad;
+  };
+  return { patientReason: ok(out.patientReason) ? out.patientReason : "", counselingPoints: out.counselingPoints.filter(ok), dropped };
 }
 
 // ---------- boundaries (code) ----------
@@ -195,8 +218,9 @@ const askModel: Ask = (system, user, opts) =>
   llm({ model: decideModel(), system, user, schema: ModelOut, mock: mockOut, purpose: `stage_b_decide_${opts.effort}`, effort: opts.effort, timeoutMs: opts.timeoutMs, maxTimeouts: 1 });
 
 // Live 12/4: high effort timed out on 12 of 24 charts at 110 s; medium answered most in ~25 s but
-// 2 of 12 still ran past 150 s. So: medium first with a firm timeout, then one fast low-effort try.
-const FIRST: AskOpts = { effort: process.env.HARNESS_DECIDE_EFFORT ?? "medium", timeoutMs: Number(process.env.HARNESS_DECIDE_TIMEOUT_MS ?? 75_000) };
+// 2 of 12 still ran past 150 s; canary 12/5 medium answered in 14-43 s or not at all (75 s).
+// So: medium first with a 45 s timeout, then one low-effort try, to keep the turn well under 180 s.
+const FIRST: AskOpts = { effort: process.env.HARNESS_DECIDE_EFFORT ?? "medium", timeoutMs: Number(process.env.HARNESS_DECIDE_TIMEOUT_MS ?? 45_000) };
 const FALLBACK_EFFORT = process.env.HARNESS_DECIDE_FALLBACK_EFFORT ?? "low";
 const isTimeout = (e: unknown) => /timeout|aborted|deadline/i.test(e instanceof Error ? e.message : String(e));
 
@@ -219,7 +243,7 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
     } catch (e) {
       if (!isTimeout(e) || left() < 20_000) throw e;
       notes.push(`${used.effort} effort timed out; retried at ${FALLBACK_EFFORT}`);
-      used = { effort: FALLBACK_EFFORT, timeoutMs: Math.min(60_000, left() - 3_000) };
+      used = { effort: FALLBACK_EFFORT, timeoutMs: Math.min(45_000, left() - 3_000) };
       out = await withDeadline(ask(system, user, used), used.timeoutMs + 2_000);
     }
     costUsd += out.costUsd;
@@ -240,7 +264,9 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
       const b = boundaryViolations(input.chart, input.request.productId, decision.prescription?.catalogItemId);
       if (b.length) return { ...handOff(b.join("; "), "boundary"), counselingPoints: out.value.counselingPoints };
     }
-    return { decision, patientReason: out.value.patientReason, counselingPoints: out.value.counselingPoints, path, notes, costUsd };
+    const said = groundPatientText(out.value, decision.outcome, `${system}\n${user}`);
+    if (said.dropped.length) notes.push(`dropped unsupported patient text: ${said.dropped.join(" | ").slice(0, 300)}`);
+    return { decision, patientReason: said.patientReason, counselingPoints: said.counselingPoints, path, notes, costUsd };
   } catch (e) {
     return handOff(`model error: ${e instanceof Error ? e.message.slice(0, 160) : String(e)}`, "fallback");
   }

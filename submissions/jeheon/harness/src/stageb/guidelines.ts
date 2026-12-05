@@ -97,3 +97,10 @@ export function guidelineContext(productId: string): { text: string; packs: numb
 }
 
 export const coveredProducts = Object.keys(BY_PRODUCT);
+
+/** Products whose own first pack is among the request's packs (null when the request has none). */
+export function relatedProducts(productId: string): string[] | null {
+  const packs = BY_PRODUCT[productId];
+  if (!packs) return null;
+  return Object.entries(BY_PRODUCT).filter(([, ps]) => packs.includes(ps[0]!)).map(([id]) => id);
+}

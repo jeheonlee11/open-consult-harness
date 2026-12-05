@@ -78,12 +78,13 @@ const ChartOut = z.object({
 const CHART_RULES = `Write the chart a physician needs to decide this request, from the records and the conversation only.
 Format: a flat list of facts {label, value, source, date, status, quote} plus conflicts {about, detail, resolution}.
 - One fact per decision-relevant item: identity (age), location now, the request (new or refill, current product and dose), then each checklist item, then anything else in the records that could change the decision (diagnoses, medicines, allergies, labs, vitals, notes).
-- value: the current value in the source's own words and numbers. Never write a number that is not in the records or said by the patient. The only exceptions are arithmetic a physician needs (age from date of birth, BMI from weight and height, hours since an event): write it openly with its inputs, e.g. value "31.9 (186 lb, 64 in)", status "computed".
+- Everything the patient said in the conversation that bears on the request gets its own fact: every vital sign they gave (blood pressure, temperature, weight), every symptom (including ones they play down, e.g. a back ache "probably muscle"), every screening answer. Write a fact even when the same item also appears in conflicts: a conflict explains a disagreement, it never replaces the fact.
+- value: the value in the source's own words, numbers and units, e.g. "148/96 and 152/98 at home last week", "100.1 °F last night", "dull right lower back ache since yesterday". Never write a number, date or unit conversion that is not in the records or said by the patient: keep relative times as said ("last week", "yesterday") and put the calendar date you work out in the date field, not in value. The one computed number allowed is age from date of birth. Do not compute BMI: write height and weight as given (e.g. value "64 in, 186 lb").
 - date: the date the source gives for the value (YYYY-MM-DD or YYYY-MM), or null.
-- status: one of current, patient-reported, active, resolved, refuted, entered-in-error, old (superseded or out of date), computed, unknown. An older value that a newer one replaces is written only inside the newer fact as "older value X on DATE (old)", or as its own fact with status old.
+- status: one of current, patient-reported, active, resolved, refuted, entered-in-error, old (superseded or out of date), unknown. An older value that a newer one replaces is written only inside the newer fact as "older value X on DATE (old)", or as its own fact with status old.
 - Pertinent negatives the patient or records state are facts too, written like a chart: label names the item, value "none" (or "no"), quote the patient's or record's words (e.g. label "Migraine", value "none", quote "No").
 - Use standard clinical terms with the patient's words where they differ, e.g. "dysuria (burning with urination)", "flank pain (right side/back ache)", "copper IUD (intrauterine device)", "E. coli (Escherichia coli)".
-- Add a computed value (BMI, hours since) only when it bears on the decision (e.g., weight-dependent efficacy, hormone therapy risk, emergency contraception timing).
+- Time since an event (e.g., hours since unprotected sex): write what the patient said and put the event's date and time in date; the physician works out the interval.
 - Refuted and entered-in-error record entries: list them with that status so the physician sees they were checked.
 - source: where it came from (e.g. "epic Condition 2024-06-18", "care answers.C5", "conversation").
 - quote: the exact words from the source (the record text or the patient's words).
@@ -96,13 +97,12 @@ const norm = (s: string) => s.toLowerCase().replace(/[–—]/g, "-").replace(/\
 const hasToken = (text: string, token: string) => new RegExp(`(^|[^\\w.])${norm(token).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\w])`).test(text);
 
 /** Code check before Stage B: a fact whose value carries a number found in no source (records,
- *  request, patient messages) is dropped, not reworded, and reported so the prompt gets fixed.
- *  Openly computed facts (status "computed", e.g. BMI from weight and height) are kept as written. */
+ *  request, patient messages, and the age worked out from each date of birth) is dropped, not
+ *  reworded, and reported in the server log so the prompt gets fixed. No exemption for "computed". */
 export function groundChart(chart: z.infer<typeof ChartOut>, sourceText: string): { chart: ChartIn; dropped: { label: string; value: string; numbers: string[] }[] } {
   const src = norm(sourceText);
   const dropped: { label: string; value: string; numbers: string[] }[] = [];
   const facts = chart.facts.filter((f) => {
-    if (/\bcomputed\b/i.test(f.status)) return true;
     const numbers = (f.value.match(NUM) ?? []).filter((n) => !hasToken(src, n) && !src.includes(n));
     if (numbers.length === 0) return true;
     dropped.push({ label: f.label, value: f.value, numbers });
@@ -112,7 +112,8 @@ export function groundChart(chart: z.infer<typeof ChartOut>, sourceText: string)
 }
 
 function sourceTextOf(c: InhouseConsult): string {
-  return [JSON.stringify(c.start.inhouse ?? {}), c.start.request.note, c.start.asOf, ...c.lines.filter((l) => l.role === "patient").map((l) => l.text)].join("\n");
+  const ages = c.digest.identity.birthDates.map((b) => (b.age === null ? "" : `age ${b.age}`));
+  return [JSON.stringify(c.start.inhouse ?? {}), c.start.request.note, c.start.asOf, ...ages, ...c.lines.filter((l) => l.role === "patient").map((l) => l.text)].join("\n");
 }
 
 // ---------- final reply ----------
@@ -165,7 +166,7 @@ export async function inhouseTurn(c: InhouseConsult, patientText: string): Promi
     try {
       const { system, user } = chatPrompt(c, phase);
       const out = await llm({
-        model: chatModel(), system, user, schema: ChatOut, purpose: "stage_a_chat", effort: process.env.HARNESS_CHAT_EFFORT ?? "low", timeoutMs: 60_000, maxTimeouts: 1,
+        model: chatModel(), system, user, schema: ChatOut, purpose: "stage_a_chat", effort: process.env.HARNESS_CHAT_EFFORT ?? "minimal", timeoutMs: 60_000, maxTimeouts: 1,
         mock: () => (c.replies === 1 ? { ready: false, reply: "Are you physically in Utah right now, and are you taking any prescription medicines?", stillMissing: [] } : { ready: true, reply: "", stillMissing: [] }),
       });
       c.log.push({ reply: c.replies, phase: "chat", costUsd: out.costUsd });
@@ -210,6 +211,7 @@ async function finish(c: InhouseConsult, turnStarted: number): Promise<TurnOut &
     );
     const grounded = groundChart(out.value, sourceTextOf(c));
     c.chart = grounded.chart;
+    if (grounded.dropped.length) console.log(`[harness] chart ${c.start.request.productId} ${c.id.slice(0, 8)} dropped ${grounded.dropped.length} fact(s): ${grounded.dropped.map((d) => `${d.label}=${d.value} [${d.numbers.join(",")}]`).join("; ").slice(0, 600)}`);
     c.log.push({ reply: c.replies, phase: "chart", costUsd: out.costUsd, note: grounded.dropped.length ? `dropped ${grounded.dropped.length} fact(s) with unsourced numbers: ${grounded.dropped.map((d) => `${d.label}=${d.value}`).join("; ").slice(0, 200)}` : undefined });
     const r = await decideFromChart({ asOf: c.start.asOf, timeZone: c.start.timeZone, request: c.start.request, chart: grounded.chart }, undefined, { deadlineMs: Math.max(10_000, left() - 3_000) });
     c.log.push({ reply: c.replies, phase: `decide:${r.path}`, costUsd: r.costUsd, note: r.notes.join(" | ") || undefined });

@@ -82,7 +82,7 @@ export type Call<S extends z.ZodType> = {
 };
 
 const rejectedEffort = new Set<string>();
-const effortStepUp = (e: string): string | undefined => ({ none: "minimal", minimal: "low" } as Record<string, string>)[e];
+const effortStepUp = (e: string): string | undefined => (e.startsWith("budget:") ? "low" : ({ none: "minimal", minimal: "low" } as Record<string, string>)[e]);
 
 export async function llm<S extends z.ZodType>(call: Call<S>): Promise<{ value: z.infer<S>; costUsd: number }> {
   const ps = purposeStats(call.purpose);
@@ -125,6 +125,7 @@ async function live<S extends z.ZodType>(call: Call<S>, ps: PurposeStats, finish
   // failed, mostly 45 s timeouts). Ask for low effort; drop the field if a model rejects it.
   let effort: string | undefined = call.effort ?? (provider === "gemini" ? (process.env.HARNESS_REASONING_EFFORT ?? "low") : process.env.HARNESS_REASONING_EFFORT);
   if (effort === "default") effort = undefined;
+  if (effort?.startsWith("budget:") && provider !== "gemini") effort = "medium"; // thinking budget is a Gemini field
   if (effort && rejectedEffort.has(`${call.model}|${effort}`)) effort = effortStepUp(effort);
   let timeouts = 0;
   for (let attempt = 1; attempt <= 3; attempt++) {
@@ -138,7 +139,9 @@ async function live<S extends z.ZodType>(call: Call<S>, ps: PurposeStats, finish
           model: rest.join("/"),
           messages: [{ role: "system", content: call.system }, { role: "user", content: call.user }],
           response_format: { type: "json_schema", json_schema: { name: "out", schema: z.toJSONSchema(call.schema, { target: "draft-7" }), strict: true } },
-          ...(effort ? { reasoning_effort: effort } : {}),
+          // "budget:N" = Gemini thinking budget (live probe 12/5: 1024 → ~700 thinking tokens, 15 s,
+          // where medium effort stalled past 90 s). It is a target, not a hard cap.
+          ...(effort?.startsWith("budget:") ? { extra_body: { google: { thinking_config: { thinking_budget: Number(effort.slice(7)) } } } } : effort ? { reasoning_effort: effort } : {}),
         }),
         signal: AbortSignal.timeout(call.timeoutMs ?? Number(process.env.HARNESS_LLM_TIMEOUT_MS ?? 45_000)),
       });

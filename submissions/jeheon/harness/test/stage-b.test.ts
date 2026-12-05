@@ -149,11 +149,11 @@ describe("stage B: timeouts", () => {
     const efforts: string[] = [];
     const ask: Ask = async (_s, _u, o) => {
       efforts.push(o.effort);
-      if (o.effort === "medium") throw new Error("The operation was aborted due to timeout");
+      if (o.effort !== "low") throw new Error("The operation was aborted due to timeout");
       return { value: answer({ outcome: "decline" }), costUsd: 0.01 };
     };
     const r = await decideFromChart(input(byId("coc-3")), ask);
-    assert.deepEqual(efforts, ["medium", "low"]);
+    assert.deepEqual(efforts, ["budget:1024", "low"]);
     assert.equal(r.decision.outcome, "decline");
     assert.match(r.notes.join(" "), /low-effort backup started/);
   });

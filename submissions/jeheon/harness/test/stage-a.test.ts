@@ -57,8 +57,9 @@ describe("stage A chart: code check on values", () => {
 describe("final message", () => {
   const rx = { catalogItemId: "fluconazole", strength: "150 mg", form: "tablet", route: "oral", sig: "Take 1 tablet (150 mg) by mouth once.", quantity: 1, daysSupply: 1, refills: 0 };
   it("prescribe: decision, reason, directions, counseling, safety net", () => {
-    const t = finalReply({ outcome: "prescribe", prescription: rx, needs: [], confidence: 0.9, rationale: "Typical yeast symptoms, not pregnant.", }, ["Finish the dose even if you feel better."]);
-    assert.match(t, /being sent/);
+    const t = finalReply({ outcome: "prescribe", prescription: rx, needs: [], confidence: 0.9, rationale: "Typical yeast symptoms, not pregnant.", }, ["Finish the dose even if you feel better."], "Your symptoms fit a yeast infection.");
+    assert.match(t, /Your prescription for Fluconazole, 150 mg, is being sent/i);
+    assert.match(t, /fit a yeast infection/);
     assert.match(t, /Directions: Take 1 tablet/);
     assert.match(t, /- Finish the dose/);
     assert.match(t, /911/);

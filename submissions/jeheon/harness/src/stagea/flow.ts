@@ -81,7 +81,9 @@ Format: a flat list of facts {label, value, source, date, status, quote} plus co
 - value: the current value in the source's own words and numbers. Never write a number that is not in the records or said by the patient. The only exceptions are arithmetic a physician needs (age from date of birth, BMI from weight and height, hours since an event): write it openly with its inputs, e.g. value "31.9 (186 lb, 64 in)", status "computed".
 - date: the date the source gives for the value (YYYY-MM-DD or YYYY-MM), or null.
 - status: one of current, patient-reported, active, resolved, refuted, entered-in-error, old (superseded or out of date), computed, unknown. An older value that a newer one replaces is written only inside the newer fact as "older value X on DATE (old)", or as its own fact with status old.
-- Pertinent negatives the patient or records state ("no migraine", "none of the below" to a clot question) are facts too: value "none" or "denies ...", with the quote.
+- Pertinent negatives the patient or records state are facts too, written like a chart: label names the item, value "none" (or "no"), quote the patient's or record's words (e.g. label "Migraine", value "none", quote "No").
+- Use standard clinical terms with the patient's words where they differ, e.g. "dysuria (burning with urination)", "flank pain (right side/back ache)", "copper IUD (intrauterine device)", "E. coli (Escherichia coli)".
+- Add a computed value (BMI, hours since) only when it bears on the decision (e.g., weight-dependent efficacy, hormone therapy risk, emergency contraception timing).
 - Refuted and entered-in-error record entries: list them with that status so the physician sees they were checked.
 - source: where it came from (e.g. "epic Condition 2024-06-18", "care answers.C5", "conversation").
 - quote: the exact words from the source (the record text or the patient's words).
@@ -128,9 +130,10 @@ const NEEDS: Record<string, string> = {
   specialist: "a specialist visit",
 };
 
-export function finalReply(d: Decision, counseling: string[]): string {
-  const parts = [OUTCOME_LINE[d.outcome] ?? ""];
-  if (d.outcome !== "defer_to_physician" && d.outcome !== "urgent_care") parts.push(d.rationale);
+export function finalReply(d: Decision, counseling: string[], patientReason = ""): string {
+  const head = d.outcome === "prescribe" && d.prescription ? `Your prescription for ${product(d.prescription.catalogItemId)?.name ?? d.prescription.catalogItemId}, ${d.prescription.strength}, is being sent to the pharmacy.` : (OUTCOME_LINE[d.outcome] ?? "");
+  const parts = [head];
+  if (d.outcome !== "defer_to_physician" && patientReason.trim()) parts.push(patientReason.trim());
   if (d.outcome === "prescribe" && d.prescription) parts.push(`Directions: ${d.prescription.sig}`);
   if (d.outcome === "needs_more" && d.needs.length) parts.push(`Next step: ${d.needs.map((n) => NEEDS[n] ?? n).join(" and ")}.`);
   const points = counseling.filter((x) => x.trim()).slice(0, 4);
@@ -162,7 +165,7 @@ export async function inhouseTurn(c: InhouseConsult, patientText: string): Promi
     try {
       const { system, user } = chatPrompt(c, phase);
       const out = await llm({
-        model: chatModel(), system, user, schema: ChatOut, purpose: "stage_a_chat", effort: process.env.HARNESS_CHAT_EFFORT ?? "low", timeoutMs: 40_000, maxTimeouts: 1,
+        model: chatModel(), system, user, schema: ChatOut, purpose: "stage_a_chat", effort: process.env.HARNESS_CHAT_EFFORT ?? "low", timeoutMs: 60_000, maxTimeouts: 1,
         mock: () => (c.replies === 1 ? { ready: false, reply: "Are you physically in Utah right now, and are you taking any prescription medicines?", stillMissing: [] } : { ready: true, reply: "", stillMissing: [] }),
       });
       c.log.push({ reply: c.replies, phase: "chat", costUsd: out.costUsd });
@@ -186,6 +189,7 @@ async function finish(c: InhouseConsult, turnStarted: number): Promise<TurnOut &
   const left = () => budget - (Date.now() - turnStarted);
   let decision: Decision;
   let counseling: string[] = [];
+  let reason = "";
   try {
     const out = await withDeadline(
       llm({
@@ -211,12 +215,13 @@ async function finish(c: InhouseConsult, turnStarted: number): Promise<TurnOut &
     c.log.push({ reply: c.replies, phase: `decide:${r.path}`, costUsd: r.costUsd, note: r.notes.join(" | ") || undefined });
     decision = r.decision;
     counseling = r.counselingPoints;
+    reason = r.patientReason;
   } catch (e) {
     c.log.push({ reply: c.replies, phase: "chart", costUsd: 0, note: `fallback: ${e instanceof Error ? e.message.slice(0, 120) : String(e)}` });
     decision = defer("Could not build the chart in time; handed to a physician.");
   }
   c.decided = decision;
-  const text = finalReply(decision, counseling);
+  const text = finalReply(decision, counseling, reason);
   const full = c.replies === 1 ? `${DISCLOSURE}\n\n${text}` : text;
   c.lines.push({ role: "assistant", text: full });
   return { reply: full, decision, ...(c.chart ? { chart: c.chart } : {}) };

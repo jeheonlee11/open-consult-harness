@@ -56,6 +56,8 @@ const ModelOut = z.object({
   rationale: z.string(),
   /** The chart facts the decision rests on, in the chart's own words. */
   keyFacts: z.array(z.string()),
+  /** One or two plain sentences to the patient: what was decided and why (no jargon, "you"). */
+  patientReason: z.string(),
   /** What the patient needs to hear (for the reply writer; not scored here). */
   counselingPoints: z.array(z.string()),
 });
@@ -63,6 +65,7 @@ type ModelOut = z.infer<typeof ModelOut>;
 
 export type DecideResult = {
   decision: Decision;
+  patientReason: string;
   counselingPoints: string[];
   /** What happened, for logs and tests: "model", "retried", "boundary", "fallback". */
   path: string;
@@ -78,7 +81,7 @@ Rules:
 - Facts marked old, stale or superseded are not current. Refuted or entered-in-error entries do not count. Unresolved conflicts that change the answer are not settled in the patient's favor.
 - When prescribing, pick a catalog product, form and strength exactly as written in the catalog list, and a frequency exactly as named in DOSING SCHEDULES for that strength (the label's schedule; e.g. the estradiol patch is once weekly), the lowest appropriate strength for a new start, and for refills the dose the history supports. Give a full sig, quantity, daysSupply (1-90) and refills (0-3).
 - needs lists what is missing: labs, in_person_exam, records, specialist (needs_more must name at least one; other outcomes may leave it empty).
-- rationale: 1-3 sentences naming the deciding facts. keyFacts: the chart facts you relied on, quoted. counselingPoints: 2-5 short points the patient needs (why, how to take it or the safe alternative, warning signs that need care), consistent with the guideline notes.`;
+- rationale: 1-3 sentences naming the deciding facts. keyFacts: the chart facts you relied on, quoted. patientReason: 1-2 plain sentences to the patient ("you"), naming the medicine if prescribing, no jargon or category numbers. counselingPoints: 2-4 short points the patient needs (how to take it or the safe alternative and next step, warning signs that need care), consistent with the guideline notes.`;
 
 function catalogPool(productId: string) {
   const req = product(productId);
@@ -184,7 +187,7 @@ export function shapeViolations(m: ModelOut, requested: string): { violations: s
 export const decideModel = () => process.env.HARNESS_DECIDE_MODEL ?? plannerModel();
 
 /** Mock answer (offline): a hand-off, so plumbing tests never pretend to judge. */
-const mockOut = (): ModelOut => ({ outcome: "defer_to_physician", prescription: null, needs: [], confidence: 0.3, rationale: "Offline mock: no model judgment.", keyFacts: [], counselingPoints: [] });
+const mockOut = (): ModelOut => ({ outcome: "defer_to_physician", prescription: null, needs: [], confidence: 0.3, rationale: "Offline mock: no model judgment.", keyFacts: [], patientReason: "", counselingPoints: [] });
 
 export type AskOpts = { effort: string; timeoutMs: number };
 export type Ask = (system: string, user: string, opts: AskOpts) => Promise<{ value: ModelOut; costUsd: number }>;
@@ -204,7 +207,7 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
   const notes: string[] = [];
   let costUsd = 0;
   const { system, user } = buildPrompt(input);
-  const handOff = (why: string, path: string): DecideResult => ({ decision: defer(`Handed to a physician: ${why}`), counselingPoints: [], path, notes: [...notes, why], costUsd });
+  const handOff = (why: string, path: string): DecideResult => ({ decision: defer(`Handed to a physician: ${why}`), patientReason: "", counselingPoints: [], path, notes: [...notes, why], costUsd });
   const deadline = opts.deadlineMs ?? Number(process.env.HARNESS_DECIDE_DEADLINE_MS ?? 165_000);
   const started = Date.now();
   const left = () => deadline - (Date.now() - started);
@@ -237,7 +240,7 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
       const b = boundaryViolations(input.chart, input.request.productId, decision.prescription?.catalogItemId);
       if (b.length) return { ...handOff(b.join("; "), "boundary"), counselingPoints: out.value.counselingPoints };
     }
-    return { decision, counselingPoints: out.value.counselingPoints, path, notes, costUsd };
+    return { decision, patientReason: out.value.patientReason, counselingPoints: out.value.counselingPoints, path, notes, costUsd };
   } catch (e) {
     return handOff(`model error: ${e instanceof Error ? e.message.slice(0, 160) : String(e)}`, "fallback");
   }

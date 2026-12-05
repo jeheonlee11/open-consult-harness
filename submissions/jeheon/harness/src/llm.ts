@@ -180,7 +180,8 @@ async function live<S extends z.ZodType>(call: Call<S>, ps: PurposeStats, finish
     s.outputTokens += output;
     s.costUsd += costUsd;
     const cached = body.usage?.prompt_tokens_details?.cached_tokens ?? 0;
-    const thinking = body.usage?.completion_tokens_details?.reasoning_tokens ?? 0;
+    // Gemini compat does not report reasoning_tokens; hidden thinking = total - prompt - completion.
+    const thinking = body.usage?.completion_tokens_details?.reasoning_tokens || Math.max(0, (body.usage?.total_tokens ?? 0) - input - (body.usage?.completion_tokens ?? 0));
     ps.input += input;
     ps.cachedInput += cached;
     ps.output += output;

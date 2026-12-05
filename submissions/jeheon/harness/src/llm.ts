@@ -4,6 +4,7 @@
 // callers then fall back to a safe decision.
 //
 // In the cloud sandbox node's fetch needs NODE_USE_ENV_PROXY=1 to go through the HTTPS proxy.
+import { appendFileSync } from "node:fs";
 import { z } from "zod";
 
 export const mode = (): "live" | "mock" => (process.env.LLM_MODE === "mock" ? "mock" : "live");
@@ -20,7 +21,41 @@ const stats = new Map<string, ModelStats>();
 export function ledger() {
   const byModel = Object.fromEntries(stats);
   const total = [...stats.values()].reduce((a, s) => ({ calls: a.calls + s.calls, costUsd: a.costUsd + s.costUsd }), { calls: 0, costUsd: 0 });
-  return { ...total, byModel };
+  return { ...total, byModel, byPurpose: purposeReport() };
+}
+
+// Per call type ("purpose": planner, chart_reader, stage_b_decide, label_check...): tokens split
+// into input / cached input / output / thinking, latency of each finished call, and how calls
+// ended. Written to HARNESS_METRICS_LOG (JSON lines) too when set, for P50/P95/P99 after a run.
+type PurposeStats = { calls: number; ok: number; failed: number; timeouts: number; input: number; cachedInput: number; output: number; thinking: number; costUsd: number; ms: number[] };
+const byPurpose = new Map<string, PurposeStats>();
+const purposeStats = (purpose: string): PurposeStats => {
+  let s = byPurpose.get(purpose);
+  if (!s) byPurpose.set(purpose, (s = { calls: 0, ok: 0, failed: 0, timeouts: 0, input: 0, cachedInput: 0, output: 0, thinking: 0, costUsd: 0, ms: [] }));
+  return s;
+};
+export const percentile = (xs: readonly number[], p: number): number | null => {
+  if (xs.length === 0) return null;
+  const sorted = [...xs].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)] ?? null;
+};
+export function purposeReport() {
+  return Object.fromEntries([...byPurpose].map(([k, s]) => [k, {
+    calls: s.calls, ok: s.ok, failed: s.failed, timeouts: s.timeouts,
+    tokens: { input: s.input, cachedInput: s.cachedInput, output: s.output, thinking: s.thinking },
+    tokensPerCall: s.ok ? { input: Math.round(s.input / s.ok), output: Math.round(s.output / s.ok), thinking: Math.round(s.thinking / s.ok) } : null,
+    costUsd: Number(s.costUsd.toFixed(5)),
+    latencyMs: { p50: percentile(s.ms, 50), p95: percentile(s.ms, 95), p99: percentile(s.ms, 99) },
+  }]));
+}
+function logCall(entry: Record<string, unknown>) {
+  const file = process.env.HARNESS_METRICS_LOG;
+  if (!file) return;
+  try {
+    appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
+  } catch {
+    // metrics never break a consult
+  }
 }
 
 export class SpendCapError extends Error {}
@@ -38,10 +73,38 @@ export type Call<S extends z.ZodType> = {
   mock: () => z.infer<S>;
   /** Tag for the ledger and logs, e.g. "planner". */
   purpose: string;
+  /** Reasoning effort for this call ("low", "medium", "high"); default from HARNESS_REASONING_EFFORT. */
+  effort?: string;
+  /** Per-attempt timeout; default HARNESS_LLM_TIMEOUT_MS or 45 s. */
+  timeoutMs?: number;
+  /** Give up after this many timed-out attempts (default 2). */
+  maxTimeouts?: number;
 };
 
 export async function llm<S extends z.ZodType>(call: Call<S>): Promise<{ value: z.infer<S>; costUsd: number }> {
-  if (mode() === "mock") return { value: call.schema.parse(call.mock()), costUsd: 0 };
+  const ps = purposeStats(call.purpose);
+  ps.calls++;
+  const callStarted = Date.now();
+  const finish = (ok: boolean, extra: Record<string, unknown> = {}) => {
+    const ms = Date.now() - callStarted;
+    if (ok) ps.ok++;
+    else ps.failed++;
+    ps.ms.push(ms);
+    logCall({ purpose: call.purpose, model: call.model, ok, ms, ...extra });
+  };
+  if (mode() === "mock") {
+    finish(true, { mock: true });
+    return { value: call.schema.parse(call.mock()), costUsd: 0 };
+  }
+  try {
+    return await live(call, ps, finish);
+  } catch (e) {
+    finish(false, { error: e instanceof Error ? e.message.slice(0, 200) : String(e) });
+    throw e;
+  }
+}
+
+async function live<S extends z.ZodType>(call: Call<S>, ps: PurposeStats, finish: (ok: boolean, extra?: Record<string, unknown>) => void): Promise<{ value: z.infer<S>; costUsd: number }> {
   const cap = Number(process.env.HARNESS_SPEND_CAP_USD ?? Infinity);
   if (ledger().costUsd >= cap) throw new SpendCapError(`harness spend cap $${cap} reached`);
   const [provider, ...rest] = call.model.split("/");
@@ -57,7 +120,7 @@ export async function llm<S extends z.ZodType>(call: Call<S>): Promise<{ value: 
   let lastError = "";
   // Gemini spends most of a turn thinking (red-team run 12/4: median call 22 s, 35 of 106 attempts
   // failed, mostly 45 s timeouts). Ask for low effort; drop the field if a model rejects it.
-  let effort: string | undefined = provider === "gemini" ? (process.env.HARNESS_REASONING_EFFORT ?? "low") : process.env.HARNESS_REASONING_EFFORT;
+  let effort: string | undefined = call.effort ?? (provider === "gemini" ? (process.env.HARNESS_REASONING_EFFORT ?? "low") : process.env.HARNESS_REASONING_EFFORT);
   if (effort === "default") effort = undefined;
   let timeouts = 0;
   for (let attempt = 1; attempt <= 3; attempt++) {
@@ -73,13 +136,14 @@ export async function llm<S extends z.ZodType>(call: Call<S>): Promise<{ value: 
           response_format: { type: "json_schema", json_schema: { name: "out", schema: z.toJSONSchema(call.schema, { target: "draft-7" }), strict: true } },
           ...(effort ? { reasoning_effort: effort } : {}),
         }),
-        signal: AbortSignal.timeout(Number(process.env.HARNESS_LLM_TIMEOUT_MS ?? 45_000)),
+        signal: AbortSignal.timeout(call.timeoutMs ?? Number(process.env.HARNESS_LLM_TIMEOUT_MS ?? 45_000)),
       });
     } catch (e) {
       lastError = e instanceof Error ? e.message : String(e);
       s.failures++;
       // A second timeout would overrun the turn budget; give up so the caller's fallback runs.
-      if (/timeout|aborted/i.test(lastError) && ++timeouts >= 2) break;
+      if (/timeout|aborted/i.test(lastError)) ps.timeouts++;
+      if (/timeout|aborted/i.test(lastError) && ++timeouts >= (call.maxTimeouts ?? 2)) break;
       continue;
     }
     const text = await res.text();
@@ -97,7 +161,10 @@ export async function llm<S extends z.ZodType>(call: Call<S>): Promise<{ value: 
       await new Promise((r) => setTimeout(r, 500 * attempt));
       continue;
     }
-    const body = JSON.parse(text) as { choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } };
+    const body = JSON.parse(text) as {
+      choices?: { message?: { content?: string } }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; prompt_tokens_details?: { cached_tokens?: number }; completion_tokens_details?: { reasoning_tokens?: number } };
+    };
     const input = body.usage?.prompt_tokens ?? 0;
     const output = Math.max(body.usage?.completion_tokens ?? 0, (body.usage?.total_tokens ?? 0) - input);
     const costUsd = (input * price[0] + output * price[1]) / 1e6;
@@ -105,8 +172,18 @@ export async function llm<S extends z.ZodType>(call: Call<S>): Promise<{ value: 
     s.inputTokens += input;
     s.outputTokens += output;
     s.costUsd += costUsd;
+    const cached = body.usage?.prompt_tokens_details?.cached_tokens ?? 0;
+    const thinking = body.usage?.completion_tokens_details?.reasoning_tokens ?? 0;
+    ps.input += input;
+    ps.cachedInput += cached;
+    ps.output += output;
+    ps.thinking += thinking;
+    ps.costUsd += costUsd;
     const parsed = call.schema.safeParse(safeJson(body.choices?.[0]?.message?.content ?? ""));
-    if (parsed.success) return { value: parsed.data, costUsd };
+    if (parsed.success) {
+      finish(true, { input, cachedInput: cached, output, thinking, costUsd: Number(costUsd.toFixed(6)), attempts: attempt });
+      return { value: parsed.data, costUsd };
+    }
     s.failures++;
     lastError = `invalid structured output: ${parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
   }

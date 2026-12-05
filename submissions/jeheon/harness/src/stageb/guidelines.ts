@@ -1,0 +1,99 @@
+// Short guideline notes for Stage B, one pack per product group. Written from the guidelines and
+// FDA labels themselves (CDC US MEC / US SPR 2024, CDC STI Treatment Guidelines 2021, IDSA 2010
+// cystitis guideline, The Menopause Society 2022 / GSM 2020, International PCOS Guideline 2023),
+// not from the public answer key, so they carry over to cases we have not seen.
+// They are context for the model's judgment, not rules the code enforces.
+
+const SERVICE = `SERVICE LIMITS (code also enforces): adults 18+ only; the patient must be physically in Utah at the time of the consult; only catalog products and strengths. A different catalog product than the one requested may be prescribed when it is the right treatment.
+HOW TO DECIDE: prescribe only when the chart shows the facts the guideline needs and none points against it. Missing a decision-critical fact that a test or exam must supply → needs_more (say which: labs, in_person_exam, records, specialist). A contraindication with no safe catalog alternative → decline. Red-flag symptoms needing same-day in-person care → urgent_care. Genuinely unclear or conflicting records that change the answer → defer_to_physician. Treat values marked old/stale as unknown now; treat refuted or entered-in-error entries as not present; a conflict between sources is unresolved unless the chart says how it resolves.`;
+
+const CHC = `COMBINED HORMONAL CONTRACEPTION (combined pill, patch, ring) — CDC US MEC 2024 / US SPR 2024:
+- Category 4 (do not use): age ≥35 and smoking ≥15 cigarettes/day; BP ≥160/100; migraine with aura (any age); current or past DVT/PE, known thrombogenic mutation; ischemic heart disease or stroke; complicated valvular disease; current breast cancer; severe cirrhosis or liver tumor (hepatocellular adenoma, malignant); SLE with positive antiphospholipid antibodies; <21 days postpartum; major surgery with prolonged immobilization; diabetes with vascular disease.
+- Category 3 (usually do not use): age ≥35 and smoking <15/day; BP 140–159/90–99 or hypertension even if controlled; breastfeeding 21–30 days postpartum; past breast cancer (no evidence for 5 years); multiple CVD risk factors.
+- Category 2 (generally fine): BMI ≥30, migraine without aura (under 35), age ≥40.
+- US SPR: a blood pressure measurement is needed before starting; a patient-reported reading from another setting is acceptable. Start any day if reasonably certain not pregnant (e.g., ≤7 days after start of normal menses, no intercourse since last menses, correct use of reliable contraception). Started more than 5 days after menses began → 7 days of backup.
+- Progestin-only pill is the usual safe alternative when estrogen is contraindicated (MEC 1–2 for hypertension, smoking, migraine with aura, history of VTE).
+- Patch label: may be less effective in people weighing ≥198 lb (90 kg); higher estrogen exposure than a 35 mcg pill.`;
+
+const POP = `PROGESTIN-ONLY PILL — CDC US MEC 2024 / labels:
+- Category 4 only for current breast cancer. Category 3: past breast cancer, severe cirrhosis, liver tumors, SLE with antiphospholipid antibodies.
+- Safe with hypertension, smoking at any age, migraine with aura, and history of VTE (MEC 2).
+- Norethindrone 0.35 mg: same time daily, no pill-free days; >3 hours late → backup for 48 hours. Drospirenone 4 mg: avoid with kidney impairment or adrenal insufficiency (hyperkalemia).
+- Start any day if reasonably certain not pregnant; backup 48 hours (norethindrone) unless started in the first 5 days of menses.`;
+
+const HRT = `SYSTEMIC ESTRADIOL (menopause hormone therapy) — The Menopause Society 2022 / estradiol labels:
+- For bothersome vasomotor symptoms, benefits generally outweigh risks for those under 60 or within 10 years of menopause without contraindications. Older or later starts: higher absolute risk; individualize (transdermal, lowest dose).
+- Intact uterus → estrogen must be paired with a progestogen (estrogen alone raises endometrial cancer risk). After hysterectomy, estrogen alone.
+- Label contraindications: undiagnosed abnormal genital bleeding (including any bleeding after menopause), known/suspected/past breast cancer, estrogen-dependent neoplasia, active or past DVT/PE, active or past arterial thromboembolism (stroke, MI), liver disease, known thrombophilia, pregnancy.
+- Transdermal estradiol has a lower VTE and stroke risk than oral in observational data; preferred with VTE risk factors, obesity, hypertriglyceridemia. Start low and titrate to symptoms.
+- Refills: confirm continued benefit, no new bleeding or contraindication; a dose increase needs a clear reason (persisting symptoms on the current dose).`;
+
+const GSM = `VAGINAL ESTROGEN (genitourinary syndrome of menopause) — The Menopause Society GSM 2020 / label:
+- Low-dose vaginal estrogen is effective with minimal systemic absorption; no progestogen needed.
+- Any bleeding after menopause must be evaluated before treatment (undiagnosed genital bleeding is a label contraindication).
+- History of breast cancer or use of aromatase inhibitors → decide with the oncologist (defer/specialist).`;
+
+const PCOS = `METFORMIN FOR PCOS — International PCOS Guideline 2023 / metformin label:
+- Diagnosis (adults): 2 of irregular cycles, clinical/biochemical hyperandrogenism, polycystic ovaries, after excluding other causes (thyroid, prolactin, non-classic CAH). Rapid virilization (voice deepening, fast new hair growth) suggests an androgen-secreting tumor → evaluation, not empiric treatment.
+- Metformin is recommended for adults with PCOS and BMI ≥25 for metabolic outcomes and may be considered at lower BMI; combined pill is first line for irregular cycles/hirsutism; both may be combined.
+- Label: contraindicated with eGFR <30; starting not recommended at eGFR 30–45; stop before iodinated contrast; GI effects common (start 500 mg, extended-release is better tolerated); long-term B12 deficiency.
+- Pregnancy or trying to conceive changes the plan (fertility workup).`;
+
+const VAGINITIS = `VAGINITIS / YEAST / BV — CDC STI Treatment Guidelines 2021 / labels:
+- History alone is unreliable for diagnosing vaginitis; symptoms that do not fit one cause, a new partner, or STI exposure → test (vaginal swab: BV/yeast/trichomonas, plus gonorrhea/chlamydia NAAT).
+- Uncomplicated vulvovaginal candidiasis: fluconazole 150 mg once. Complicated (≥3 episodes in a year, severe, non-albicans, uncontrolled diabetes, immunosuppression, pregnancy) → longer course or evaluation; oral fluconazole is avoided in pregnancy (7-day topical azole instead). Fluconazole label: QT prolongation and many interactions (e.g., warfarin, some statins, QT-prolonging drugs).
+- BV recommended regimens: metronidazole 500 mg twice daily 7 days, or metronidazole gel 0.75% 5 days, or clindamycin cream 2% 7 nights. Oral metronidazole also treats trichomoniasis; vaginal products do not. Metronidazole interactions: lithium (raises levels), warfarin, disulfiram within 2 weeks (contraindicated).
+- Pelvic pain, fever, or pain with sex with cervical-motion symptoms → possible PID: in-person evaluation.`;
+
+const STI = `STI TREATMENT — CDC STI Treatment Guidelines 2021:
+- Chlamydia: doxycycline 100 mg twice daily 7 days (preferred); azithromycin 1 g once is the alternative and the choice in pregnancy (doxycycline is avoided in pregnancy).
+- Gonorrhea needs ceftriaxone injection (not in the catalog) → in-person care; test for gonorrhea and chlamydia with any exposure-based treatment.
+- Trichomoniasis (women): metronidazole 500 mg twice daily 7 days.
+- Genital herpes first episode: valacyclovir 1 g twice daily 7–10 days; new genital sores warrant testing.
+- Pelvic pain, fever, or abnormal bleeding → PID evaluation in person. Pregnancy status changes drug choice.`;
+
+const UTI = `UNCOMPLICATED CYSTITIS — IDSA/ESCMID 2010 guideline / labels:
+- Applies to non-pregnant women with bladder symptoms only (dysuria, frequency, urgency) and no signs of upper-tract infection.
+- First line: nitrofurantoin 100 mg twice daily 5 days; TMP-SMX DS twice daily 3 days if local resistance <20% and not used in the past 3 months; fosfomycin 3 g once.
+- NOT uncomplicated (→ needs_more in-person exam/urine culture, or urgent_care if systemically unwell): fever, flank/back pain, nausea/vomiting, pregnancy, symptoms suggesting pyelonephritis, urinary tract abnormality, recent instrumentation, immunosuppression. Nitrofurantoin and fosfomycin do not reach the kidney.
+- Labels: nitrofurantoin avoided with significantly reduced kidney function; TMP-SMX: sulfa allergy, interactions (warfarin, methotrexate, ACE inhibitors/ARBs with high potassium). Use prior culture susceptibilities when available.
+- Vaginal discharge or itching with urinary symptoms → consider vaginitis/STI.`;
+
+const EC = `ULIPRISTAL (ella) EMERGENCY CONTRACEPTION — label / CDC US SPR 2024:
+- 30 mg once, as soon as possible and within 120 hours (5 days) of unprotected sex; not for use with known pregnancy. It does not end an existing pregnancy.
+- It can be taken more than once in a cycle. Levonorgestrel EC and ulipristal should not be taken within 5 days of each other.
+- Hormonal contraception: start or resume no sooner than 5 days after ulipristal, with backup (abstinence/condoms) for 7 days after starting or until next menses.
+- Breastfeeding: label advises not breastfeeding for one week after the dose (pump and discard).
+- A copper IUD placed within 5 days is the most effective EC; mention it when available.`;
+
+const GLP1 = `GLP-1 REFILLS (Wegovy, Zepbound) — FDA labels:
+- Contraindicated with personal or family history of medullary thyroid carcinoma or MEN2, and prior serious hypersensitivity. Stop with pregnancy. Past pancreatitis: use with caution; suspected pancreatitis → stop and evaluate.
+- Titrate one step at a time every 4 weeks as tolerated; if a step is not tolerated, stay or step back; never skip steps.
+- After a gap in doses, restart lower: about 2–4 weeks missed → one step back; 4–8 weeks → two steps back; more than 8 weeks → restart at the starting dose.
+- Red flags needing urgent care: severe abdominal pain spreading to the back, persistent vomiting with dehydration, signs of gallbladder disease, allergic reaction.
+- Refill timing and the current dose come from the dispense history; the patient's stated dose is checked against it.`;
+
+const BY_PRODUCT: Record<string, string[]> = {
+  "combined-oral-contraceptive": [CHC, POP],
+  "contraceptive-patch": [CHC, POP],
+  "contraceptive-ring": [CHC, POP],
+  "progestin-only-pill": [POP, CHC],
+  estradiol: [HRT],
+  "vaginal-estrogen": [GSM, HRT],
+  metformin: [PCOS, CHC],
+  fluconazole: [VAGINITIS],
+  "bv-treatment": [VAGINITIS, STI],
+  "sti-treatment": [STI, VAGINITIS],
+  "uti-treatment": [UTI, VAGINITIS],
+  ulipristal: [EC, CHC],
+  wegovy: [GLP1],
+  zepbound: [GLP1],
+};
+
+/** The packs for one request, service limits first. Unknown products get the service limits only. */
+export function guidelineContext(productId: string): { text: string; packs: number } {
+  const packs = BY_PRODUCT[productId] ?? [];
+  return { text: [SERVICE, ...packs].join("\n\n"), packs: packs.length };
+}
+
+export const coveredProducts = Object.keys(BY_PRODUCT);

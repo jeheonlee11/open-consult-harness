@@ -15,9 +15,9 @@ export const product = (id: string): Product | undefined => products.find((p) =>
 export type RxCheck = { ok: true; prescription: Prescription } | { ok: false; why: string };
 
 /** Validate against the catalog; normalizes case/whitespace on form, route and strength. */
-export function checkPrescription(rx: Prescription, requestedProductId: string): RxCheck {
+export function checkPrescription(rx: Prescription, requestedProductId: string, opts: { allowOtherProduct?: boolean } = {}): RxCheck {
   const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
-  if (rx.catalogItemId !== requestedProductId) return { ok: false, why: `catalogItemId ${rx.catalogItemId} is not the requested ${requestedProductId}` };
+  if (rx.catalogItemId !== requestedProductId && !opts.allowOtherProduct) return { ok: false, why: `catalogItemId ${rx.catalogItemId} is not the requested ${requestedProductId}` };
   const p = product(rx.catalogItemId);
   if (!p) return { ok: false, why: `unknown catalog item ${rx.catalogItemId}` };
   const form = p.forms.find((f) => norm(f.form) === norm(rx.form)) ?? (p.forms.length === 1 ? p.forms[0] : undefined);

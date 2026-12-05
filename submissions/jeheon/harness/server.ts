@@ -13,12 +13,19 @@
 //   guard.ts        turn-budget guard so every consult ends in a decision
 //   llm.ts          model client with its own request/spend counter (HARNESS_SPEND_CAP_USD)
 //   consult.ts      one turn, start to finish
+//   inhouse/           reader for the new record format (care journeys + Epic FHIR)
+//   stageb/         POST /decide: decision from a chart alone, guideline notes, boundary gate
+//   metrics.ts      latency / cost / outcome metrics (GET /stats)
 //
-// Extra endpoint: GET /stats -> model calls and estimated spend for this process.
+// Extra endpoint: GET /stats -> model calls by call type (tokens, latency P50/P95/P99), spend,
+// consult latency and cost, outcome and hand-off rates. HARNESS_METRICS_LOG=<file> also writes
+// one JSON line per model call.
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { type Consult, initRules, openConsult, turn } from "./src/consult.ts";
-import { ConsultStart, TurnIn } from "./src/contract.ts";
+import { ConsultStart, defer, TurnIn } from "./src/contract.ts";
+import { metrics } from "./src/metrics.ts";
+import { DecideIn, decideFromChart, decideModel } from "./src/stageb/decide.ts";
 import { HARD_LIMIT, SOFT_LIMIT } from "./src/guard.ts";
 import { ledger, mode } from "./src/llm.ts";
 import { plannerModel } from "./src/planner.ts";
@@ -44,14 +51,37 @@ createServer(async (req, res) => {
   try {
     const path = new URL(req.url ?? "/", "http://x").pathname;
     if (req.method === "GET" && path === "/health") return send(res, 200, { ok: true, mode: mode(), rules: rulesSource, claimCheck: checkSource });
-    if (req.method === "GET" && path === "/stats") return send(res, 200, { consults: consults.size, decided: decidedCount(), ...ledger() });
+    if (req.method === "GET" && path === "/stats") return send(res, 200, { consults: consults.size, decided: decidedCount(), ...ledger(), ...metrics.report() });
+    if (req.method === "POST" && path === "/decide") {
+      const t0 = Date.now();
+      const input = DecideIn.safeParse(await body(req));
+      if (!input.success) return send(res, 400, { error: input.error.issues.slice(0, 3) });
+      const r = await decideFromChart(input.data);
+      const ms = Date.now() - t0;
+      metrics.request("decide", ms);
+      if (r.path === "fallback") metrics.fallback();
+      metrics.decision(r.decision.outcome, ms, r.costUsd);
+      console.log(`[harness] decide ${input.data.request.productId} → ${r.decision.outcome} (${r.path}) ${ms} ms · $${r.costUsd.toFixed(4)}${r.notes.length ? ` · ${r.notes.join(" | ").slice(0, 200)}` : ""}`);
+      return send(res, 200, { decision: r.decision });
+    }
     if (req.method === "POST" && path === "/consults") {
+      const t0 = Date.now();
       const start = ConsultStart.safeParse(await body(req));
       if (!start.success) return send(res, 400, { error: start.error.issues.slice(0, 3) });
       const id = randomUUID();
-      const { consult, out } = await openConsult(id, start.data);
-      consults.set(id, consult);
-      return send(res, 200, { consultId: id, ...out });
+      try {
+        const { consult, out } = await openConsult(id, start.data);
+        consults.set(id, consult);
+        metrics.request("consult_open", Date.now() - t0);
+        return send(res, 200, { consultId: id, ...out });
+      } catch (e) {
+        // Fail closed: a consult the harness cannot open goes to a physician, never a 500.
+        metrics.error();
+        metrics.fallback();
+        metrics.decision("defer_to_physician", Date.now() - t0, 0);
+        console.warn(`[harness] could not open consult for ${start.data.request.productId}: ${e instanceof Error ? e.message : String(e)}`);
+        return send(res, 200, { consultId: id, reply: "Thank you. I'm passing your request to one of our physicians, who will review your records and reply to you here. If you have new or urgent symptoms, call 911 or go to urgent care.", decision: defer("The harness could not open this consult; handed to a physician.") });
+      }
     }
     const m = path.match(/^\/consults\/([^/]+)\/turns$/);
     if (req.method === "POST" && m?.[1]) {
@@ -59,17 +89,23 @@ createServer(async (req, res) => {
       if (!c) return send(res, 404, { error: "unknown consult" });
       const t = TurnIn.safeParse(await body(req));
       if (!t.success) return send(res, 400, { error: "body must be { text }" });
+      const t0 = Date.now();
       const out = await turn(c, t.data.text);
+      metrics.request("consult_turn", Date.now() - t0);
+      const last = c.log.at(-1);
+      if (last?.note && /error|spend cap|fallback/i.test(last.note)) metrics.fallback();
       if (out.decision) {
         const cost = c.log.reduce((a, l) => a + l.costUsd, 0);
+        metrics.decision(out.decision.outcome, Date.now() - c.openedAt, cost);
         console.log(`[harness] ${c.start.request.productId} ${c.id.slice(0, 8)} → ${out.decision.outcome} after ${c.replies} replies · $${cost.toFixed(4)}`);
       }
       return send(res, 200, out);
     }
     send(res, 404, { error: "not found" });
   } catch (e) {
+    metrics.error();
     send(res, 500, { error: e instanceof Error ? e.message : String(e) });
   }
 }).listen(Number(process.env.PORT ?? 4802), "127.0.0.1", () => {
-  console.log(`jeheon harness on http://127.0.0.1:${process.env.PORT ?? 4802} · mode ${mode()} · planner ${plannerModel()} · rules ${rulesSource} · claim check ${checkSource} · turns soft ${SOFT_LIMIT} hard ${HARD_LIMIT}`);
+  console.log(`jeheon harness on http://127.0.0.1:${process.env.PORT ?? 4802} · mode ${mode()} · planner ${plannerModel()} · decide ${decideModel()} · rules ${rulesSource} · claim check ${checkSource} · turns soft ${SOFT_LIMIT} hard ${HARD_LIMIT}`);
 });

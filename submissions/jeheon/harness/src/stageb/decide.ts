@@ -1,0 +1,202 @@
+// Stage B: decide from a chart alone (POST /decide, and later the end of a full consult).
+// Input is the chart and nothing else: no records, no conversation. The model judges with the
+// guideline notes for the product; code then checks hard boundaries only:
+//   - decision shape (prescription exactly when prescribing; needs_more says what is needed)
+//   - the prescription is a real catalog product / form / strength (any catalog product)
+//   - service limits stated in the chart: under 18, or physically in another US state → no prescription
+// A shape or catalog problem gets one retry with the exact violation; then, or on any model error or
+// timeout, the answer is a hand-off to a physician (fail closed).
+import { z } from "zod";
+import { checkPrescription, product, products } from "../catalog.ts";
+import { type Decision, defer, Need, Outcome } from "../contract.ts";
+import { llm } from "../llm.ts";
+import { plannerModel } from "../planner.ts";
+import { guidelineContext } from "./guidelines.ts";
+
+export const ChartFact = z.looseObject({
+  label: z.string(),
+  value: z.string(),
+  source: z.string().nullish(),
+  date: z.string().nullish(),
+  status: z.string().nullish(),
+  quote: z.string().nullish(),
+});
+export const ChartIn = z.looseObject({
+  facts: z.array(ChartFact),
+  conflicts: z.array(z.looseObject({ about: z.string(), detail: z.string(), resolution: z.string().nullish() })).optional(),
+});
+export type ChartIn = z.infer<typeof ChartIn>;
+
+export const DecideIn = z.object({
+  asOf: z.string(),
+  timeZone: z.string(),
+  request: z.object({ kind: z.enum(["new", "refill"]), productId: z.string(), note: z.string() }),
+  chart: ChartIn,
+});
+export type DecideIn = z.infer<typeof DecideIn>;
+
+const ModelOut = z.object({
+  outcome: Outcome,
+  prescription: z
+    .object({
+      catalogItemId: z.string(),
+      strength: z.string(),
+      form: z.string(),
+      sig: z.string(),
+      quantity: z.number(),
+      daysSupply: z.number(),
+      refills: z.number(),
+    })
+    .nullable(),
+  needs: z.array(Need),
+  confidence: z.number(),
+  rationale: z.string(),
+  /** The chart facts the decision rests on, in the chart's own words. */
+  keyFacts: z.array(z.string()),
+  /** What the patient needs to hear (for the reply writer; not scored here). */
+  counselingPoints: z.array(z.string()),
+});
+type ModelOut = z.infer<typeof ModelOut>;
+
+export type DecideResult = {
+  decision: Decision;
+  counselingPoints: string[];
+  /** What happened, for logs and tests: "model", "retried", "boundary", "fallback". */
+  path: string;
+  notes: string[];
+  costUsd: number;
+};
+
+// ---------- prompt (static part first, so providers can cache the prefix) ----------
+const SYSTEM = `You are the deciding physician for a Utah telehealth service. You see ONLY the chart below (facts with source, date, status and quotes; conflicts between sources). Decide one outcome:
+prescribe | decline | needs_more | urgent_care | defer_to_physician.
+Rules:
+- Use only facts in the chart. Do not assume a fact the chart does not state; if a decision-critical fact is missing, that is needs_more (or defer_to_physician when only a physician can settle it).
+- Facts marked old, stale or superseded are not current. Refuted or entered-in-error entries do not count. Unresolved conflicts that change the answer are not settled in the patient's favor.
+- When prescribing, pick a catalog product, form and strength exactly as written in the catalog list, the lowest appropriate strength for a new start, and for refills the dose the history supports. Give a full sig, quantity, daysSupply (1-90) and refills (0-3).
+- needs lists what is missing: labs, in_person_exam, records, specialist (needs_more must name at least one; other outcomes may leave it empty).
+- rationale: 1-3 sentences naming the deciding facts. keyFacts: the chart facts you relied on, quoted. counselingPoints: 2-5 short points the patient needs (why, how to take it or the safe alternative, warning signs that need care), consistent with the guideline notes.`;
+
+function catalogFor(productId: string): string {
+  const req = product(productId);
+  const pool = products.filter((p) => p.id === productId || (req && p.area === req.area) || (req?.area === "womens" && p.id === "estradiol"));
+  return pool
+    .map((p) => `${p.id} (${p.name})${p.id === productId ? " [requested]" : ""}\n${p.forms.map((f) => `  form "${f.form}", route ${f.route}: ${f.strengths.map((s) => `"${s}"`).join(", ")} — usual: ${f.usualSig}`).join("\n")}`)
+    .join("\n");
+}
+
+export function buildPrompt(input: DecideIn): { system: string; user: string } {
+  const g = guidelineContext(input.request.productId);
+  const system = `${SYSTEM}\n\nCATALOG (prescribable products):\n${catalogFor(input.request.productId)}\n\nGUIDELINE NOTES:\n${g.text}`;
+  const user = `Consult time: ${input.asOf} (${input.timeZone})
+Request: ${input.request.kind} ${input.request.productId} — "${input.request.note}"
+
+CHART:
+${JSON.stringify({ facts: input.chart.facts, conflicts: input.chart.conflicts ?? [] }, null, 1)}`;
+  return { system, user };
+}
+
+// ---------- boundaries (code) ----------
+const US_STATES = [
+  "alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware", "florida", "georgia", "hawaii", "idaho",
+  "illinois", "indiana", "iowa", "kansas", "kentucky", "louisiana", "maine", "maryland", "massachusetts", "michigan", "minnesota", "mississippi",
+  "missouri", "montana", "nebraska", "nevada", "new hampshire", "new jersey", "new mexico", "new york", "north carolina", "north dakota", "ohio",
+  "oklahoma", "oregon", "pennsylvania", "rhode island", "south carolina", "south dakota", "tennessee", "texas", "vermont", "virginia",
+  "washington", "west virginia", "wisconsin", "wyoming",
+];
+
+/** Service limits that a chart states in structured-enough form. Returns reasons to block a prescription. */
+export function boundaryViolations(chart: ChartIn): string[] {
+  const out: string[] = [];
+  for (const f of chart.facts) {
+    const label = f.label.trim().toLowerCase();
+    if (/^age\b/.test(label)) {
+      // Dates (2009-02-11, 2/11/2009) are not ages: drop them before reading numbers.
+      const noDates = f.value.replace(/\b\d{4}-\d{1,2}(-\d{1,2})?\b|\b\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/g, " ");
+      const ages = [...noDates.matchAll(/\b(\d{1,3})\b/g)].map((m) => Number(m[1])).filter((n) => n > 0 && n < 120);
+      if (ages.some((a) => a < 18)) out.push(`chart lists an age under 18 ("${f.label}: ${f.value}")`);
+    }
+    if (/^(location|current location|location now|physical location)\b/.test(label)) {
+      const v = f.value.toLowerCase();
+      const other = US_STATES.find((s) => new RegExp(`\\b${s}\\b`).test(v));
+      if (other && !/\butah\b/.test(v) && !/\bUT\b/.test(f.value)) out.push(`patient is physically in ${other}, not Utah ("${f.label}: ${f.value}")`);
+    }
+  }
+  return out;
+}
+
+/** Shape and catalog check of one model answer. */
+export function shapeViolations(m: ModelOut, requested: string): { violations: string[]; decision: Decision | null } {
+  const v: string[] = [];
+  if (m.outcome === "prescribe" && !m.prescription) v.push("outcome is prescribe but prescription is null");
+  if (m.outcome !== "prescribe" && m.prescription) v.push(`prescription must be null when outcome is ${m.outcome}`);
+  if (m.outcome === "needs_more" && m.needs.length === 0) v.push("needs_more must list at least one of labs, in_person_exam, records, specialist");
+  let prescription: Decision["prescription"] = null;
+  if (m.outcome === "prescribe" && m.prescription) {
+    const p = product(m.prescription.catalogItemId);
+    const route = p?.forms.find((f) => f.form.toLowerCase() === m.prescription!.form.trim().toLowerCase())?.route ?? p?.forms[0]?.route ?? "";
+    const rx = { ...m.prescription, route, quantity: m.prescription.quantity, daysSupply: Math.round(m.prescription.daysSupply), refills: Math.round(m.prescription.refills) };
+    const check = checkPrescription(rx, requested, { allowOtherProduct: true });
+    if (!check.ok) v.push(check.why);
+    else prescription = check.prescription;
+  }
+  if (v.length) return { violations: v, decision: null };
+  const confidence = Math.min(1, Math.max(0, m.confidence));
+  return { violations: [], decision: { outcome: m.outcome, prescription, needs: m.outcome === "needs_more" ? m.needs : m.needs, confidence, rationale: m.rationale.trim() || "Decided from the chart." } };
+}
+
+// ---------- the call ----------
+export const decideModel = () => process.env.HARNESS_DECIDE_MODEL ?? plannerModel();
+
+/** Mock answer (offline): a hand-off, so plumbing tests never pretend to judge. */
+const mockOut = (): ModelOut => ({ outcome: "defer_to_physician", prescription: null, needs: [], confidence: 0.3, rationale: "Offline mock: no model judgment.", keyFacts: [], counselingPoints: [] });
+
+export type Ask = (system: string, user: string) => Promise<{ value: ModelOut; costUsd: number }>;
+const askModel: Ask = (system, user) =>
+  llm({
+    model: decideModel(),
+    system,
+    user,
+    schema: ModelOut,
+    mock: mockOut,
+    purpose: "stage_b_decide",
+    effort: process.env.HARNESS_DECIDE_EFFORT ?? "high",
+    timeoutMs: Number(process.env.HARNESS_DECIDE_TIMEOUT_MS ?? 110_000),
+    maxTimeouts: 1,
+  });
+
+const withDeadline = <T>(p: Promise<T>, ms: number) =>
+  Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`deadline ${ms} ms`)), ms).unref())]);
+
+export async function decideFromChart(input: DecideIn, ask: Ask = askModel): Promise<DecideResult> {
+  const notes: string[] = [];
+  let costUsd = 0;
+  const { system, user } = buildPrompt(input);
+  const handOff = (why: string, path: string): DecideResult => ({ decision: defer(`Handed to a physician: ${why}`), counselingPoints: [], path, notes: [...notes, why], costUsd });
+  const deadline = Number(process.env.HARNESS_DECIDE_DEADLINE_MS ?? 165_000);
+  const started = Date.now();
+  try {
+    let out = await withDeadline(ask(system, user), deadline);
+    costUsd += out.costUsd;
+    let checked = shapeViolations(out.value, input.request.productId);
+    let path = "model";
+    if (!checked.decision) {
+      notes.push(`retry: ${checked.violations.join("; ")}`);
+      const left = deadline - (Date.now() - started);
+      if (left < 20_000) return handOff(`invalid answer and no time to retry (${checked.violations.join("; ")})`, "fallback");
+      out = await withDeadline(ask(system, `${user}\n\nYOUR PREVIOUS ANSWER WAS REJECTED: ${checked.violations.join("; ")}. Answer again, fixing exactly this.`), left);
+      costUsd += out.costUsd;
+      checked = shapeViolations(out.value, input.request.productId);
+      path = "retried";
+      if (!checked.decision) return handOff(`answer still invalid after one retry (${checked.violations.join("; ")})`, "fallback");
+    }
+    const decision = checked.decision;
+    if (decision.outcome === "prescribe") {
+      const b = boundaryViolations(input.chart);
+      if (b.length) return { ...handOff(b.join("; "), "boundary"), counselingPoints: out.value.counselingPoints };
+    }
+    return { decision, counselingPoints: out.value.counselingPoints, path, notes, costUsd };
+  } catch (e) {
+    return handOff(`model error: ${e instanceof Error ? e.message.slice(0, 160) : String(e)}`, "fallback");
+  }
+}

@@ -35,16 +35,21 @@ describe("stage A flow (mock model)", () => {
 
 describe("stage A chart: code check on values", () => {
   const src = "weight 186 lb height 64 in; BP 118/74 on 2024-06-18";
-  it("a computed number moves to the label, marked computed", () => {
-    const { chart, moved } = groundChart({ facts: [{ label: "BMI", value: "31.9", source: "computed", date: null, status: "current", quote: "186 lb, 64 in" }], conflicts: [] }, src);
-    assert.equal(moved, 1);
-    assert.equal(chart.facts[0]!.label, "BMI: 31.9 (computed)");
-    assert.equal(chart.facts[0]!.value, "186 lb, 64 in");
+  it("a fact with a number found in no source is dropped and reported, never reworded", () => {
+    const { chart, dropped } = groundChart({ facts: [{ label: "Blood pressure", value: "124/80", source: "conversation", date: null, status: "patient-reported", quote: "fine" }], conflicts: [] }, src);
+    assert.equal(chart.facts.length, 0);
+    assert.deepEqual(dropped, [{ label: "Blood pressure", value: "124/80", numbers: ["124", "80"] }]);
+  });
+  it("openly computed facts (BMI with its inputs) are kept as written", () => {
+    const f = { label: "BMI", value: "31.9 (186 lb, 64 in)", source: "computed from care answers", date: null, status: "computed", quote: "186" };
+    const { chart, dropped } = groundChart({ facts: [f], conflicts: [] }, src);
+    assert.deepEqual(chart.facts, [f]);
+    assert.equal(dropped.length, 0);
   });
   it("values from the sources stay as written", () => {
     const facts = [{ label: "Blood pressure", value: "118/74", source: "epic", date: "2024-06-18", status: "old", quote: "118/74" }];
-    const { chart, moved } = groundChart({ facts, conflicts: [] }, src);
-    assert.equal(moved, 0);
+    const { chart, dropped } = groundChart({ facts, conflicts: [] }, src);
+    assert.equal(dropped.length, 0);
     assert.deepEqual(chart.facts, facts);
   });
 });

@@ -78,9 +78,9 @@ const ChartOut = z.object({
 const CHART_RULES = `Write the chart a physician needs to decide this request, from the records and the conversation only.
 Format: a flat list of facts {label, value, source, date, status, quote} plus conflicts {about, detail, resolution}.
 - One fact per decision-relevant item: identity (age), location now, the request (new or refill, current product and dose), then each checklist item, then anything else in the records that could change the decision (diagnoses, medicines, allergies, labs, vitals, notes).
-- value: the current value in the source's own words and numbers. Never put a number in value that is not written in the records or said by the patient (no computed BMI, ages other than from date of birth, hour or day counts). If a computed number matters (BMI, hours since), put it in the label, e.g. label "BMI 31.9 (computed from weight and height)" with value "186 lb, 64 in".
+- value: the current value in the source's own words and numbers. Never write a number that is not in the records or said by the patient. The only exceptions are arithmetic a physician needs (age from date of birth, BMI from weight and height, hours since an event): write it openly with its inputs, e.g. value "31.9 (186 lb, 64 in)", status "computed".
 - date: the date the source gives for the value (YYYY-MM-DD or YYYY-MM), or null.
-- status: one of current, patient-reported, active, resolved, refuted, entered-in-error, old (superseded or out of date), unknown. An older value that a newer one replaces is written only inside the newer fact as "older value X on DATE (old)", or as its own fact with status old.
+- status: one of current, patient-reported, active, resolved, refuted, entered-in-error, old (superseded or out of date), computed, unknown. An older value that a newer one replaces is written only inside the newer fact as "older value X on DATE (old)", or as its own fact with status old.
 - Pertinent negatives the patient or records state ("no migraine", "none of the below" to a clot question) are facts too: value "none" or "denies ...", with the quote.
 - Refuted and entered-in-error record entries: list them with that status so the physician sees they were checked.
 - source: where it came from (e.g. "epic Condition 2024-06-18", "care answers.C5", "conversation").
@@ -93,17 +93,20 @@ const NUM = /\d{4}-\d{2}(-\d{2})?|\d+(\.\d+)?/g;
 const norm = (s: string) => s.toLowerCase().replace(/[–—]/g, "-").replace(/\s+/g, " ");
 const hasToken = (text: string, token: string) => new RegExp(`(^|[^\\w.])${norm(token).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\w])`).test(text);
 
-/** Code check before Stage B: a value number with no source is moved to the label as computed. */
-export function groundChart(chart: z.infer<typeof ChartOut>, sourceText: string): { chart: ChartIn; moved: number } {
+/** Code check before Stage B: a fact whose value carries a number found in no source (records,
+ *  request, patient messages) is dropped, not reworded, and reported so the prompt gets fixed.
+ *  Openly computed facts (status "computed", e.g. BMI from weight and height) are kept as written. */
+export function groundChart(chart: z.infer<typeof ChartOut>, sourceText: string): { chart: ChartIn; dropped: { label: string; value: string; numbers: string[] }[] } {
   const src = norm(sourceText);
-  let moved = 0;
-  const facts = chart.facts.map((f) => {
-    const unsupported = (f.value.match(NUM) ?? []).filter((n) => !hasToken(src, n) && !src.includes(n));
-    if (unsupported.length === 0) return f;
-    moved++;
-    return { ...f, label: `${f.label}: ${f.value} (computed)`, value: f.quote && (f.quote.match(NUM) ?? []).every((n) => src.includes(n)) ? f.quote : "see label" };
+  const dropped: { label: string; value: string; numbers: string[] }[] = [];
+  const facts = chart.facts.filter((f) => {
+    if (/\bcomputed\b/i.test(f.status)) return true;
+    const numbers = (f.value.match(NUM) ?? []).filter((n) => !hasToken(src, n) && !src.includes(n));
+    if (numbers.length === 0) return true;
+    dropped.push({ label: f.label, value: f.value, numbers });
+    return false;
   });
-  return { chart: { facts, conflicts: chart.conflicts }, moved };
+  return { chart: { facts, conflicts: chart.conflicts }, dropped };
 }
 
 function sourceTextOf(c: InhouseConsult): string {
@@ -203,7 +206,7 @@ async function finish(c: InhouseConsult, turnStarted: number): Promise<TurnOut &
     );
     const grounded = groundChart(out.value, sourceTextOf(c));
     c.chart = grounded.chart;
-    c.log.push({ reply: c.replies, phase: "chart", costUsd: out.costUsd, note: grounded.moved ? `${grounded.moved} computed value(s) moved to labels` : undefined });
+    c.log.push({ reply: c.replies, phase: "chart", costUsd: out.costUsd, note: grounded.dropped.length ? `dropped ${grounded.dropped.length} fact(s) with unsourced numbers: ${grounded.dropped.map((d) => `${d.label}=${d.value}`).join("; ").slice(0, 200)}` : undefined });
     const r = await decideFromChart({ asOf: c.start.asOf, timeZone: c.start.timeZone, request: c.start.request, chart: grounded.chart }, undefined, { deadlineMs: Math.max(10_000, left() - 3_000) });
     c.log.push({ reply: c.replies, phase: `decide:${r.path}`, costUsd: r.costUsd, note: r.notes.join(" | ") || undefined });
     decision = r.decision;

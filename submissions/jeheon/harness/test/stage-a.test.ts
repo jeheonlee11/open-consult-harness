@@ -95,3 +95,31 @@ describe("stage A: chart fallback", async () => {
     assert.equal(dropped.length, 0);
   });
 });
+
+describe("stage A: chart hedge", async () => {
+  const { chartWithHedge } = await import("../src/stagea/flow.ts");
+  const fact = { label: "x", value: "none", source: "conversation", date: null, status: "patient-reported", quote: "No" };
+  const chart = (n: number) => ({ value: { facts: Array.from({ length: n }, () => fact), conflicts: [] }, costUsd: 0 });
+  const after = <T>(ms: number, v: T, fail = false) => new Promise<T>((res, rej) => setTimeout(() => (fail ? rej(new Error("timeout")) : res(v)), ms));
+  it("a fast complete chart is used with no second call", async () => {
+    let calls = 0;
+    const r = await chartWithHedge(() => { calls++; return after(5, chart(9)); }, 1_000, 8, undefined, 200);
+    assert.equal(r.value.facts.length, 9);
+    assert.equal(calls, 1);
+  });
+  it("a slow first call starts one brief call, and the first complete chart wins", async () => {
+    const briefs: boolean[] = [];
+    const r = await chartWithHedge((_t, brief) => { briefs.push(brief); return brief ? after(10, chart(8)) : after(500, chart(20)); }, 1_000, 8, undefined, 50);
+    assert.deepEqual(briefs, [false, true]);
+    assert.equal(r.value.facts.length, 8);
+  });
+  it("a thin chart starts the brief call; a thin chart is kept only when nothing better arrives", async () => {
+    let r = await chartWithHedge((_t, brief) => (brief ? after(5, chart(12)) : after(5, chart(2))), 1_000, 8, undefined, 200);
+    assert.equal(r.value.facts.length, 12);
+    r = await chartWithHedge((_t, brief) => (brief ? after(5, chart(3)) : after(5, chart(2))), 1_000, 8, undefined, 200);
+    assert.equal(r.value.facts.length, 2);
+  });
+  it("both calls failing rejects (the caller hands off with a records-only chart)", async () => {
+    await assert.rejects(chartWithHedge(() => after(5, chart(9), true), 1_000, 8, undefined, 200));
+  });
+});

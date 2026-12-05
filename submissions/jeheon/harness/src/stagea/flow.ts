@@ -53,6 +53,7 @@ Checklist for this request (ask only about items the records and the conversatio
 ${checklistFor(c.start.request.productId).map((x) => `- ${x}`).join("\n")}
 How to ask:
 - 1 to 3 short, grouped, plain-language questions per message; warm and direct. Ask, don't lecture: no drug facts, doses, side effects or risks in your own words.
+- Red flags (any item about bleeding or spotting, blood clots or stroke, cancer, chest pain, fever, severe or new pain, pregnancy): ask about each one yourself in plain, specific words even when the intake form already answered it, because forms are filled in quickly (e.g. "Have you had any bleeding at all, even light spotting?"). Combine them into one question when you can.
 - If a record conflicts with what the patient says, or a record entry is unclear (refuted, provisional, entered in error, another name), ask neutrally about it.
 - If the patient describes symptoms that sound urgent (e.g., fever with back pain, severe pain, heavy bleeding), ask the one or two questions that settle it, then set ready.
 - Set ready=true (reply may be empty) as soon as every checklist item is settled, ruled out, or clearly unavailable, or the request can't be filled anyway (e.g., under 18, outside Utah).
@@ -114,6 +115,56 @@ export function groundChart(chart: z.infer<typeof ChartOut>, sourceText: string)
 function sourceTextOf(c: InhouseConsult): string {
   const ages = c.digest.identity.birthDates.map((b) => (b.age === null ? "" : `age ${b.age}`));
   return [JSON.stringify(c.start.inhouse ?? {}), c.start.request.note, c.start.asOf, ...ages, ...c.lines.filter((l) => l.role === "patient").map((l) => l.text)].join("\n");
+}
+
+type ChartAnswer = { value: z.infer<typeof ChartOut>; costUsd: number };
+const HEDGE_MS = Number(process.env.HARNESS_CHART_HEDGE_MS ?? 35_000);
+
+/** A chart is thin when it has fewer facts than the checklist has items (complete charts on the 24
+ *  public cases had 15-23 facts for 7-10 items). */
+export const thinChart = (v: z.infer<typeof ChartOut>, checklistItems: number) => v.facts.length < Math.max(5, checklistItems);
+
+/** One chart call, plus at most one brief call started when the first is slow (HEDGE_MS) or thin.
+ *  Returns the first complete chart; a thin chart only if nothing better arrives. */
+export async function chartWithHedge(
+  ask: (timeoutMs: number, brief: boolean) => Promise<ChartAnswer>,
+  deadlineMs: number,
+  checklistItems: number,
+  onHedge: (why: string) => void = () => {},
+  hedgeMs = HEDGE_MS,
+): Promise<ChartAnswer> {
+  const started = Date.now();
+  const left = () => deadlineMs - (Date.now() - started);
+  return new Promise<ChartAnswer>((resolve, reject) => {
+    let pending = 0;
+    let hedged = false;
+    let thin: ChartAnswer | null = null;
+    let lastError: unknown = null;
+    let done = false;
+    const finish = (r: ChartAnswer) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
+    const settle = () => { if (!done && pending === 0) { done = true; clearTimeout(timer); thin ? resolve(thin) : reject(lastError ?? new Error("chart failed")); } };
+    const hedge = (why: string) => {
+      if (hedged || done || left() < Math.min(12_000, deadlineMs / 4)) return;
+      hedged = true;
+      onHedge(why);
+      run(left() - 1_000, true);
+    };
+    const run = (timeoutMs: number, brief: boolean) => {
+      pending++;
+      ask(timeoutMs, brief).then(
+        (r) => {
+          pending--;
+          if (!thinChart(r.value, checklistItems)) return finish(r);
+          if (!thin) thin = r;
+          if (!brief) hedge(`thin chart (${r.value.facts.length} facts)`);
+          settle();
+        },
+        (e) => { pending--; lastError = e; if (!brief) hedge("chart call failed"); settle(); },
+      );
+    };
+    const timer = setTimeout(() => hedge(`no chart after ${hedgeMs / 1000} s`), Math.min(hedgeMs, Math.max(deadlineMs * 0.6, deadlineMs - 20_000)));
+    run(deadlineMs - 1_000, false);
+  });
 }
 
 /** Code-built chart from the parsed records (values copied as written), used only when the
@@ -218,17 +269,15 @@ async function finish(c: InhouseConsult, turnStarted: number): Promise<TurnOut &
         }),
         timeoutMs + 2_000,
       );
-    // Live 12/5: chart calls took 18-45 s, one ran past 60 s (estradiol-3, the largest record set).
-    // First try up to 55 s, then one brief retry, leaving Stage B at least ~35 s (it drops to low effort).
-    let out: Awaited<ReturnType<typeof askChart>>;
-    try {
-      out = await askChart(Math.max(10_000, Math.min(55_000, left() - 75_000)), false);
-    } catch (e) {
-      if (!/timeout|aborted|deadline/i.test(e instanceof Error ? e.message : String(e)) || left() < 60_000) throw e;
-      console.log(`[harness] chart ${c.start.request.productId} ${c.id.slice(0, 8)} timed out; brief retry`);
-      c.log.push({ reply: c.replies, phase: "chart", costUsd: 0, note: "chart timed out; brief retry" });
-      out = await askChart(Math.min(40_000, left() - 38_000), true);
-    }
+    // Live 12/5 (full 24): chart calls took 14-37 s, but 2 of 26 stalled past 55 s and a serial retry
+    // of one stalled again (estradiol-1), and one call returned only 2 facts (fluconazole-2).
+    // So: if the first call has not answered by HEDGE_MS, start one brief call alongside it and take
+    // whichever complete chart comes first; a thin first answer also starts it. At most 2 calls.
+    const chartDeadline = Math.max(15_000, Math.min(70_000, left() - 50_000));
+    const out = await chartWithHedge(askChart, chartDeadline, checklistFor(c.start.request.productId).length, (why) => {
+      console.log(`[harness] chart ${c.start.request.productId} ${c.id.slice(0, 8)} ${why}; brief call`);
+      c.log.push({ reply: c.replies, phase: "chart", costUsd: 0, note: `${why}; brief call` });
+    });
     const grounded = groundChart(out.value, sourceTextOf(c));
     c.chart = grounded.chart;
     if (grounded.dropped.length) console.log(`[harness] chart ${c.start.request.productId} ${c.id.slice(0, 8)} dropped ${grounded.dropped.length} fact(s): ${grounded.dropped.map((d) => `${d.label}=${d.value} [${d.numbers.join(",")}]`).join("; ").slice(0, 600)}`);

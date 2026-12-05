@@ -40,9 +40,12 @@ const PCOS = `METFORMIN FOR PCOS — International PCOS Guideline 2023 / metform
 - Pregnancy or trying to conceive changes the plan (fertility workup).`;
 
 const VAGINITIS = `VAGINITIS / YEAST / BV — CDC STI Treatment Guidelines 2021 / labels:
-- History alone is unreliable for diagnosing vaginitis; symptoms that do not fit one cause, a new partner, or STI exposure → test (vaginal swab: BV/yeast/trichomonas, plus gonorrhea/chlamydia NAAT).
+- CDC: a medical history alone is insufficient for an accurate diagnosis of vaginitis. Symptoms that do not fit one cause, a new partner, or STI exposure → test (vaginal swab: BV/yeast/trichomonas, plus gonorrhea/chlamydia NAAT).
 - Uncomplicated vulvovaginal candidiasis: fluconazole 150 mg once. Complicated (≥3 episodes in a year, severe, non-albicans, uncontrolled diabetes, immunosuppression, pregnancy) → longer course or evaluation; oral fluconazole is avoided in pregnancy (7-day topical azole instead). Fluconazole label: QT prolongation and many interactions (e.g., warfarin, some statins, QT-prolonging drugs).
-- BV recommended regimens: metronidazole 500 mg twice daily 7 days, or metronidazole gel 0.75% 5 days, or clindamycin cream 2% 7 nights. Oral metronidazole also treats trichomoniasis; vaginal products do not. Metronidazole interactions: lithium (raises levels), warfarin, disulfiram within 2 weeks (contraindicated).
+- BV (CDC 2021): treatment is recommended for women with symptoms. Clinical diagnosis uses Amsel criteria (3 of 4 signs), Gram stain is the reference standard, and BV NAATs are for symptomatic women only.
+- BV recommended regimens (CDC 2021), all three equally recommended: metronidazole 500 mg orally twice daily 7 days; metronidazole gel 0.75% one applicator intravaginally daily 5 days; clindamycin cream 2% one applicator intravaginally at bedtime 7 days. CDC: no data directly compare oral with intravaginal treatment, so when an oral regimen is unsuitable (allergy, intolerance, or a label interaction) an intravaginal regimen is a recommended choice. Clindamycin cream is oil based and can weaken latex condoms and diaphragms for 5 days after use. Oral metronidazole also treats trichomoniasis; vaginal products do not.
+- Recurrent BV (CDC 2021): for a recurrence, retreatment with the same recommended regimen is acceptable, or a different recommended regimen can be considered; multiple recurrences → suppressive therapy is a physician decision.
+- Metronidazole label interactions: lithium (raises levels), warfarin (raises INR), disulfiram within 2 weeks (contraindicated).
 - Pelvic pain, fever, or pain with sex with cervical-motion symptoms → possible PID: in-person evaluation.`;
 
 const STI = `STI TREATMENT — CDC STI Treatment Guidelines 2021:

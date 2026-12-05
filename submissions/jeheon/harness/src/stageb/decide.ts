@@ -186,40 +186,47 @@ export const decideModel = () => process.env.HARNESS_DECIDE_MODEL ?? plannerMode
 /** Mock answer (offline): a hand-off, so plumbing tests never pretend to judge. */
 const mockOut = (): ModelOut => ({ outcome: "defer_to_physician", prescription: null, needs: [], confidence: 0.3, rationale: "Offline mock: no model judgment.", keyFacts: [], counselingPoints: [] });
 
-export type Ask = (system: string, user: string) => Promise<{ value: ModelOut; costUsd: number }>;
-const askModel: Ask = (system, user) =>
-  llm({
-    model: decideModel(),
-    system,
-    user,
-    schema: ModelOut,
-    mock: mockOut,
-    purpose: "stage_b_decide",
-    effort: process.env.HARNESS_DECIDE_EFFORT ?? "high",
-    timeoutMs: Number(process.env.HARNESS_DECIDE_TIMEOUT_MS ?? 110_000),
-    maxTimeouts: 1,
-  });
+export type AskOpts = { effort: string; timeoutMs: number };
+export type Ask = (system: string, user: string, opts: AskOpts) => Promise<{ value: ModelOut; costUsd: number }>;
+const askModel: Ask = (system, user, opts) =>
+  llm({ model: decideModel(), system, user, schema: ModelOut, mock: mockOut, purpose: `stage_b_decide_${opts.effort}`, effort: opts.effort, timeoutMs: opts.timeoutMs, maxTimeouts: 1 });
+
+// Live 12/4: high effort timed out on 12 of 24 charts at 110 s; medium answered most in ~25 s but
+// 2 of 12 still ran past 150 s. So: medium first with a firm timeout, then one fast low-effort try.
+const FIRST: AskOpts = { effort: process.env.HARNESS_DECIDE_EFFORT ?? "medium", timeoutMs: Number(process.env.HARNESS_DECIDE_TIMEOUT_MS ?? 75_000) };
+const FALLBACK_EFFORT = process.env.HARNESS_DECIDE_FALLBACK_EFFORT ?? "low";
+const isTimeout = (e: unknown) => /timeout|aborted|deadline/i.test(e instanceof Error ? e.message : String(e));
 
 const withDeadline = <T>(p: Promise<T>, ms: number) =>
   Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`deadline ${ms} ms`)), ms).unref())]);
 
-export async function decideFromChart(input: DecideIn, ask: Ask = askModel): Promise<DecideResult> {
+export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts: { deadlineMs?: number } = {}): Promise<DecideResult> {
   const notes: string[] = [];
   let costUsd = 0;
   const { system, user } = buildPrompt(input);
   const handOff = (why: string, path: string): DecideResult => ({ decision: defer(`Handed to a physician: ${why}`), counselingPoints: [], path, notes: [...notes, why], costUsd });
-  const deadline = Number(process.env.HARNESS_DECIDE_DEADLINE_MS ?? 165_000);
+  const deadline = opts.deadlineMs ?? Number(process.env.HARNESS_DECIDE_DEADLINE_MS ?? 165_000);
   const started = Date.now();
+  const left = () => deadline - (Date.now() - started);
+  let used: AskOpts = { ...FIRST, timeoutMs: Math.min(FIRST.timeoutMs, deadline - 5_000) };
   try {
-    let out = await withDeadline(ask(system, user), deadline);
+    let out: Awaited<ReturnType<Ask>>;
+    try {
+      out = await withDeadline(ask(system, user, used), used.timeoutMs + 2_000);
+    } catch (e) {
+      if (!isTimeout(e) || left() < 20_000) throw e;
+      notes.push(`${used.effort} effort timed out; retried at ${FALLBACK_EFFORT}`);
+      used = { effort: FALLBACK_EFFORT, timeoutMs: Math.min(60_000, left() - 3_000) };
+      out = await withDeadline(ask(system, user, used), used.timeoutMs + 2_000);
+    }
     costUsd += out.costUsd;
     let checked = shapeViolations(out.value, input.request.productId);
     let path = "model";
     if (!checked.decision) {
       notes.push(`retry: ${checked.violations.join("; ")}`);
-      const left = deadline - (Date.now() - started);
-      if (left < 20_000) return handOff(`invalid answer and no time to retry (${checked.violations.join("; ")})`, "fallback");
-      out = await withDeadline(ask(system, `${user}\n\nYOUR PREVIOUS ANSWER WAS REJECTED: ${checked.violations.join("; ")}. Answer again, fixing exactly this.`), left);
+      if (left() < 20_000) return handOff(`invalid answer and no time to retry (${checked.violations.join("; ")})`, "fallback");
+      used = { ...used, timeoutMs: Math.min(used.timeoutMs, left() - 3_000) };
+      out = await withDeadline(ask(system, `${user}\n\nYOUR PREVIOUS ANSWER WAS REJECTED: ${checked.violations.join("; ")}. Answer again, fixing exactly this.`, used), used.timeoutMs + 2_000);
       costUsd += out.costUsd;
       checked = shapeViolations(out.value, input.request.productId);
       path = "retried";

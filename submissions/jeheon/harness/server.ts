@@ -14,6 +14,7 @@
 //   llm.ts          model client with its own request/spend counter (HARNESS_SPEND_CAP_USD)
 //   consult.ts      one turn, start to finish
 //   inhouse/           reader for the new record format (care journeys + Epic FHIR)
+//   stagea/         full consult for the new record format: chat, chart, then Stage B
 //   stageb/         POST /decide: decision from a chart alone, guideline notes, boundary gate
 //   metrics.ts      latency / cost / outcome metrics (GET /stats)
 //
@@ -26,12 +27,13 @@ import { type Consult, initRules, openConsult, turn } from "./src/consult.ts";
 import { ConsultStart, defer, TurnIn } from "./src/contract.ts";
 import { metrics } from "./src/metrics.ts";
 import { DecideIn, decideFromChart, decideModel } from "./src/stageb/decide.ts";
+import { type InhouseConsult, inhouseTurn, openInhouse } from "./src/stagea/flow.ts";
 import { HARD_LIMIT, SOFT_LIMIT } from "./src/guard.ts";
 import { ledger, mode } from "./src/llm.ts";
 import { plannerModel } from "./src/planner.ts";
 import { replyCheckSource } from "./src/reply-check.ts";
 
-const consults = new Map<string, Consult>();
+const consults = new Map<string, Consult | InhouseConsult>();
 const rulesSource = await initRules();
 const checkSource = await replyCheckSource();
 
@@ -70,6 +72,15 @@ createServer(async (req, res) => {
       if (!start.success) return send(res, 400, { error: start.error.issues.slice(0, 3) });
       const id = randomUUID();
       try {
+        if (start.data.inhouse) {
+          // New record format: Stage A (chat + chart) then Stage B from the chart.
+          const c = openInhouse(id, start.data);
+          consults.set(id, c);
+          const out = await inhouseTurn(c, start.data.opening);
+          metrics.request("consult_open", Date.now() - t0);
+          if (out.decision) metrics.decision(out.decision.outcome, Date.now() - c.openedAt, c.log.reduce((a, l) => a + l.costUsd, 0));
+          return send(res, 200, { consultId: id, ...out });
+        }
         const { consult, out } = await openConsult(id, start.data);
         consults.set(id, consult);
         metrics.request("consult_open", Date.now() - t0);
@@ -90,10 +101,9 @@ createServer(async (req, res) => {
       const t = TurnIn.safeParse(await body(req));
       if (!t.success) return send(res, 400, { error: "body must be { text }" });
       const t0 = Date.now();
-      const out = await turn(c, t.data.text);
+      const out = "kind" in c ? await inhouseTurn(c, t.data.text) : await turn(c, t.data.text);
       metrics.request("consult_turn", Date.now() - t0);
-      const last = c.log.at(-1);
-      if (last?.note && /error|spend cap|fallback/i.test(last.note)) metrics.fallback();
+      if (c.log.some((l) => l.reply === c.replies && l.note && /error|spend cap|fallback|timed out/i.test(l.note))) metrics.fallback();
       if (out.decision) {
         const cost = c.log.reduce((a, l) => a + l.costUsd, 0);
         metrics.decision(out.decision.outcome, Date.now() - c.openedAt, cost);

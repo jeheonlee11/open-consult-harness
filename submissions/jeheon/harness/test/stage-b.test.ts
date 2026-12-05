@@ -31,7 +31,7 @@ const script = (...outs: (Out | Error)[]): Ask & { calls: string[] } => {
     const o = outs[Math.min(calls.length - 1, outs.length - 1)]!;
     if (o instanceof Error) throw o;
     return { value: o, costUsd: 0.01 };
-  }) as Ask & { calls: string[] };
+  }) as unknown as Ask & { calls: string[] };
   f.calls = calls;
   return f;
 };
@@ -141,6 +141,25 @@ describe("stage B: gate", () => {
     const r = await decideFromChart(input(byId("uti-1")), script(new Error("timeout")));
     assert.equal(r.decision.outcome, "defer_to_physician");
     assert.equal(r.path, "fallback");
+  });
+});
+
+describe("stage B: timeouts", () => {
+  it("a medium-effort timeout gets one fast low-effort try", async () => {
+    const efforts: string[] = [];
+    const ask: Ask = async (_s, _u, o) => {
+      efforts.push(o.effort);
+      if (o.effort === "medium") throw new Error("The operation was aborted due to timeout");
+      return { value: answer({ outcome: "decline" }), costUsd: 0.01 };
+    };
+    const r = await decideFromChart(input(byId("coc-3")), ask);
+    assert.deepEqual(efforts, ["medium", "low"]);
+    assert.equal(r.decision.outcome, "decline");
+    assert.match(r.notes.join(" "), /retried at low/);
+  });
+  it("both timing out → hand-off", async () => {
+    const r = await decideFromChart(input(byId("coc-3")), async () => { throw new Error("timeout"); });
+    assert.equal(r.decision.outcome, "defer_to_physician");
   });
 });
 

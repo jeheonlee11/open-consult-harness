@@ -153,7 +153,7 @@ describe("stage B: timeouts", () => {
       return { value: answer({ outcome: "decline" }), costUsd: 0.01 };
     };
     const r = await decideFromChart(input(byId("coc-3")), ask);
-    assert.deepEqual(efforts, ["budget:1024", "low"]);
+    assert.deepEqual(efforts, ["medium", "low"]);
     assert.equal(r.decision.outcome, "decline");
     assert.match(r.notes.join(" "), /low-effort backup started/);
   });

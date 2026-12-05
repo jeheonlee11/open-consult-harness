@@ -225,7 +225,7 @@ const askModel: Ask = (system, user, opts) =>
 // Live 12/4: high effort timed out on 12 of 24 charts at 110 s; medium answered most in ~25 s but
 // 2 of 12 still ran past 150 s; canary 12/5 medium answered in 14-43 s or not at all (75 s).
 // So: medium first with a 45 s timeout, then one low-effort try, to keep the turn well under 180 s.
-const FIRST: AskOpts = { effort: process.env.HARNESS_DECIDE_EFFORT ?? "budget:1024", timeoutMs: Number(process.env.HARNESS_DECIDE_TIMEOUT_MS ?? 45_000) };
+const FIRST: AskOpts = { effort: process.env.HARNESS_DECIDE_EFFORT ?? "medium", timeoutMs: Number(process.env.HARNESS_DECIDE_TIMEOUT_MS ?? 45_000) };
 const FALLBACK_EFFORT = process.env.HARNESS_DECIDE_FALLBACK_EFFORT ?? "low";
 const HEDGE_MS = Number(process.env.HARNESS_DECIDE_HEDGE_MS ?? 30_000);
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 160);

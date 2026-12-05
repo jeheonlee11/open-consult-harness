@@ -310,7 +310,7 @@ async function finish(c: InhouseConsult, turnStarted: number): Promise<TurnOut &
           user: brief ? `${chartUser}\n\nBe brief: only the facts that bear on this decision, one short value each.` : chartUser,
           schema: ChartOut,
           purpose: brief ? "stage_a_chart_retry" : "stage_a_chart",
-          effort: process.env.HARNESS_CHART_EFFORT ?? "budget:1024",
+          effort: process.env.HARNESS_CHART_EFFORT ?? "low",
           timeoutMs,
           maxTimeouts: 1,
           mock: () => ({

@@ -58,7 +58,8 @@ createServer(async (req, res) => {
       const t0 = Date.now();
       const input = DecideIn.safeParse(await body(req));
       if (!input.success) return send(res, 400, { error: input.error.issues.slice(0, 3) });
-      const r = await decideFromChart(input.data);
+      // Standalone /decide has no chat before it: medium gets up to 90 s, then low in the rest of 170 s.
+      const r = await decideFromChart(input.data, undefined, { firstTimeoutMs: Number(process.env.HARNESS_DECIDE_STANDALONE_TIMEOUT_MS ?? 90_000) });
       const ms = Date.now() - t0;
       metrics.request("decide", ms);
       if (r.path === "fallback") metrics.fallback();

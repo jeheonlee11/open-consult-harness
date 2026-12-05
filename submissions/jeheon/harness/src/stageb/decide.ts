@@ -227,16 +227,16 @@ const isTimeout = (e: unknown) => /timeout|aborted|deadline/i.test(e instanceof 
 const withDeadline = <T>(p: Promise<T>, ms: number) =>
   Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`deadline ${ms} ms`)), ms).unref())]);
 
-export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts: { deadlineMs?: number } = {}): Promise<DecideResult> {
+export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts: { deadlineMs?: number; firstTimeoutMs?: number } = {}): Promise<DecideResult> {
   const notes: string[] = [];
   let costUsd = 0;
   const { system, user } = buildPrompt(input);
   const handOff = (why: string, path: string): DecideResult => ({ decision: defer(`Handed to a physician: ${why}`), patientReason: "", counselingPoints: [], path, notes: [...notes, why], costUsd });
-  const deadline = opts.deadlineMs ?? Number(process.env.HARNESS_DECIDE_DEADLINE_MS ?? 165_000);
+  const deadline = opts.deadlineMs ?? Number(process.env.HARNESS_DECIDE_DEADLINE_MS ?? 170_000);
   const started = Date.now();
   const left = () => deadline - (Date.now() - started);
   // Short on time (the chart needed a retry): go straight to the fast effort.
-  let used: AskOpts = deadline < 60_000 ? { effort: FALLBACK_EFFORT, timeoutMs: deadline - 3_000 } : { ...FIRST, timeoutMs: Math.min(FIRST.timeoutMs, deadline - 5_000) };
+  let used: AskOpts = deadline < 60_000 ? { effort: FALLBACK_EFFORT, timeoutMs: deadline - 3_000 } : { ...FIRST, timeoutMs: Math.min(opts.firstTimeoutMs ?? FIRST.timeoutMs, deadline - 5_000) };
   try {
     let out: Awaited<ReturnType<Ask>>;
     try {

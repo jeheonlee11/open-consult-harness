@@ -172,6 +172,30 @@ describe("stage B: timeouts", () => {
     assert.equal(r.path, "backup");
     assert.match(r.notes.join(" "), /ran out of its output cap; one low-effort rescue/);
   });
+  it("cap-out with a twin already running: the first valid answer of twin and rescue is used", async () => {
+    const { MaxTokensError } = await import("../src/llm.ts");
+    const { hedgedAsk } = await import("../src/stageb/decide.ts");
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    let n = 0;
+    const h = await hedgedAsk(
+      async () => { if (++n === 1) { await wait(60); throw new MaxTokensError("ran out"); } await wait(80); return { value: answer({ outcome: "prescribe" }), costUsd: 0.01 }; },
+      { effort: "medium", timeoutMs: 1_000 }, () => ({ effort: "medium", timeoutMs: 1_000 }), () => true, { hedgeMs: 20 },
+    );
+    assert.equal(h.out, null);
+    assert.equal(h.capped, true);
+    assert.equal((await h.twin!)!.value.outcome, "prescribe");
+  });
+  it("cap-out when the twin has already answered: the twin's answer is used, no rescue", async () => {
+    const { MaxTokensError } = await import("../src/llm.ts");
+    const { hedgedAsk } = await import("../src/stageb/decide.ts");
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    let n = 0;
+    const h = await hedgedAsk(
+      async () => { if (++n === 1) { await wait(80); throw new MaxTokensError("ran out"); } await wait(10); return { value: answer({ outcome: "decline" }), costUsd: 0.01 }; },
+      { effort: "medium", timeoutMs: 1_000 }, () => ({ effort: "medium", timeoutMs: 1_000 }), () => true, { hedgeMs: 20 },
+    );
+    assert.equal(h.out!.value.outcome, "decline");
+  });
   it("hedge: a valid medium answer wins even when the low backup answered first", async () => {
     const { hedgedAsk } = await import("../src/stageb/decide.ts");
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));

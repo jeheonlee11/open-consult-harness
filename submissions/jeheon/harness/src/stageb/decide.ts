@@ -250,7 +250,7 @@ export function hedgedAsk(
   backupOpts: (elapsedMs: number) => AskOpts,
   valid: (a: Answer) => boolean,
   o: { hedgeMs: number },
-): Promise<{ out: Answer | null; effort: string; costUsd: number; notes: string[]; error?: string; capped?: boolean }> {
+): Promise<{ out: Answer | null; effort: string; costUsd: number; notes: string[]; error?: string; capped?: boolean; twin?: Promise<Answer | null> }> {
   const started = Date.now();
   const notes: string[] = [];
   let cost = 0;
@@ -259,18 +259,24 @@ export function hedgedAsk(
   const b: Slot = { state: "idle", effort: "" };
   return new Promise((resolve) => {
     let done = false;
+    /** The backup call's own outcome (null on failure), for a caller that keeps waiting on it. */
+    let twin: Promise<Answer | null> | null = null;
     const finish = (out: Answer | null, effort: string, error?: string, capped = false) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve({ out, effort, costUsd: cost, notes, ...(error ? { error } : {}), ...(capped ? { capped } : {}) });
+      resolve({ out, effort, costUsd: cost, notes, ...(error ? { error } : {}), ...(capped ? { capped, ...(b.state === "pending" && twin ? { twin } : {}) } : {}) });
     };
     const decide = () => {
       if (p.state === "ok" && valid(p.ans!)) return finish(p.ans!, p.effort);
       if (p.state === "pending") return; // medium still has time: wait for it
-      // The primary ran out of its output cap: a second identical call would run out too. Stop here
-      // (whatever the twin is doing) so the caller goes straight to its quick rescue call.
-      if (p.state === "failed" && p.capped) return finish(null, p.effort, `${p.effort}: ${p.err}`, true);
+      // The primary ran out of its output cap: no NEW identical call is started (live 12/7: such
+      // charts ran out on 14 of 15 medium calls). A twin that already answered is used; one still
+      // running is handed back so the caller can race it against its quick rescue call.
+      if (p.state === "failed" && p.capped) {
+        if (b.state === "ok" && valid(b.ans!)) return finish(b.ans!, b.effort);
+        return finish(null, p.effort, `${p.effort}: ${p.err}`, true);
+      }
       // An invalid medium answer goes to the caller's targeted retry (with the exact violation),
       // unless a backup is already running.
       if (p.state === "ok" && b.state === "idle") return finish(p.ans!, p.effort);
@@ -284,7 +290,9 @@ export function hedgedAsk(
     const run = (slot: Slot, opts: AskOpts) => {
       slot.state = "pending";
       slot.effort = opts.effort;
-      call(opts).then(
+      const started = call(opts);
+      if (slot === b) twin = started.then((a) => a, () => null);
+      started.then(
         (a) => { cost += a.costUsd; slot.state = "ok"; slot.ans = a; decide(); },
         (e) => { slot.state = "failed"; slot.err = errText(e); slot.capped = e instanceof MaxTokensError; notes.push(`${opts.effort} effort failed: ${slot.err}`); decide(); },
       );
@@ -330,9 +338,16 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
     if (!first && BACKUP_EFFORT !== FALLBACK_EFFORT && left() > 15_000) {
       notes.push(`${h.capped ? `${BACKUP_EFFORT} ran out of its output cap` : `both ${BACKUP_EFFORT} calls failed (${h.error ?? "no answer"})`}; one ${FALLBACK_EFFORT}-effort rescue`);
       const o = { effort: FALLBACK_EFFORT, timeoutMs: Math.min(40_000, left() - 3_000) };
-      first = await withDeadline(ask(system, user, o), o.timeoutMs + 2_000);
+      const rescue = withDeadline(ask(system, user, o), o.timeoutMs + 2_000).then((a) => ({ a, effort: FALLBACK_EFFORT }));
+      // A medium twin still running when the primary ran out stays in the race: whichever valid
+      // answer comes first is used (live 12/7, bv-2: the twin answered 7 s after the primary ran out,
+      // 25 s before the rescue did).
+      const twin = h.twin ? h.twin.then((a) => (a && valid(a) ? { a, effort: BACKUP_EFFORT } : rescue)) : rescue;
+      const won = await Promise.any([twin, rescue]);
+      first = won.a;
       costUsd += first.costUsd;
-      firstEffort = FALLBACK_EFFORT;
+      firstEffort = won.effort;
+      if (won.effort !== FALLBACK_EFFORT) notes.push(`the ${BACKUP_EFFORT} twin answered before the rescue`);
     }
     if (!first) throw new Error(h.error ?? "no answer");
     let out = first;

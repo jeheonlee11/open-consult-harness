@@ -217,15 +217,19 @@ export const decideModel = () => process.env.HARNESS_DECIDE_MODEL ?? plannerMode
 /** Mock answer (offline): a hand-off, so plumbing tests never pretend to judge. */
 const mockOut = (): ModelOut => ({ outcome: "defer_to_physician", prescription: null, needs: [], confidence: 0.3, rationale: "Offline mock: no model judgment.", keyFacts: [], patientReason: "", counselingPoints: [] });
 
-export type AskOpts = { effort: string; timeoutMs: number };
+export type AskOpts = { effort: string; timeoutMs: number; maxTokens?: number };
 export type Ask = (system: string, user: string, opts: AskOpts) => Promise<{ value: ModelOut; costUsd: number }>;
 const askModel: Ask = (system, user, opts) =>
-  llm({ model: decideModel(), system, user, schema: ModelOut, mock: mockOut, purpose: `stage_b_decide_${opts.effort.replace(":", "")}`, effort: opts.effort, timeoutMs: opts.timeoutMs, maxTimeouts: 1 });
+  llm({ model: decideModel(), system, user, schema: ModelOut, mock: mockOut, purpose: `stage_b_decide_${opts.effort.replace(":", "")}`, effort: opts.effort, timeoutMs: opts.timeoutMs, maxTimeouts: 1, ...(opts.maxTokens ? { maxTokens: opts.maxTokens } : {}) });
 
 // Live 12/4: high effort timed out on 12 of 24 charts at 110 s; medium answered most in ~25 s but
 // 2 of 12 still ran past 150 s; canary 12/5 medium answered in 14-43 s or not at all (75 s).
 // So: medium first with a 45 s timeout, then one low-effort try, to keep the turn well under 180 s.
-const FIRST: AskOpts = { effort: process.env.HARNESS_DECIDE_EFFORT ?? "medium", timeoutMs: Number(process.env.HARNESS_DECIDE_TIMEOUT_MS ?? 45_000) };
+// Output cap (thinking included) for medium-effort calls. Live 12/6: medium wrote P50 ~2.1k output
+// tokens but the stalls ran long; a 12/5 probe with a 2,500 cap answered in 20 s. A call that hits
+// the cap fails at once and the backup answers. 0 = no cap. Default to be set from the gold check.
+const DECIDE_MAX_TOKENS = Number(process.env.HARNESS_DECIDE_MAX_TOKENS ?? 3_000);
+const FIRST: AskOpts = { effort: process.env.HARNESS_DECIDE_EFFORT ?? "medium", timeoutMs: Number(process.env.HARNESS_DECIDE_TIMEOUT_MS ?? 45_000), ...(DECIDE_MAX_TOKENS > 0 ? { maxTokens: DECIDE_MAX_TOKENS } : {}) };
 const FALLBACK_EFFORT = process.env.HARNESS_DECIDE_FALLBACK_EFFORT ?? "low";
 // Canary 12/6 (8 consults): medium answered in P50 27 s, but 3 of 8 calls hung to the 45 s timeout
 // and a low backup hung too on one (estradiol-2 → hand-off). Hangs look per call, not per chart, so
@@ -312,7 +316,7 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
     const h = await hedgedAsk(
       (o) => withDeadline(ask(system, user, o), o.timeoutMs + 2_000),
       deadline < 60_000 ? null : { ...FIRST, timeoutMs: firstTimeout },
-      (startedAt) => ({ effort: deadline < 60_000 ? FALLBACK_EFFORT : BACKUP_EFFORT, timeoutMs: Math.max(5_000, Math.min(45_000, deadline - startedAt - 3_000)) }),
+      (startedAt) => ({ effort: deadline < 60_000 ? FALLBACK_EFFORT : BACKUP_EFFORT, timeoutMs: Math.max(5_000, Math.min(45_000, deadline - startedAt - 3_000)), ...(BACKUP_EFFORT === FIRST.effort && FIRST.maxTokens ? { maxTokens: FIRST.maxTokens } : {}) }),
       valid,
       { hedgeMs: Math.min(HEDGE_MS, Math.max(0, firstTimeout - 15_000)) },
     );

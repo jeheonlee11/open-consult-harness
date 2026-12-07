@@ -112,7 +112,7 @@ async function loadExamples() {
 }
 
 function setContext(context, opening, tester) {
-  state.context = context; state.opening = opening; state.tester = tester; state.messages = []; state.meta = []; state.done = false;
+  state.context = context; state.opening = opening; state.tester = tester; state.messages = []; state.meta = []; state.done = false; state.carry = undefined;
   const r = context.request || {};
   $("ctxSummary").innerHTML = `<b>${esc(r.kind)} ${esc(r.productId)}</b> · "${esc(r.note)}"<br>asOf ${esc(context.asOf || "now")} · ${esc(context.timeZone || "America/Denver")}`;
   $("testerCard").hidden = !tester;
@@ -148,13 +148,14 @@ async function send() {
   state.busy = true; $("send").disabled = true; showError(""); renderChat();
   const ctx = { ...state.context };
   if (!$("keepAsOf").checked) delete ctx.asOf;
-  const req = { ...ctx, messages: state.messages };
+  const req = { ...ctx, messages: state.messages, ...(state.carry ? { state: state.carry } : {}) };
   $("lastReq").textContent = JSON.stringify({ ...req, records: "(records omitted here)" }, null, 2);
   try {
     const res = await api("/v1/converse", req);
     $("lastRes").textContent = JSON.stringify(res, null, 2);
     state.meta[state.messages.length] = res;
     state.messages.push({ role: "assistant", text: res.reply });
+    if (res.state) state.carry = res.state;
     if (res.status === "decided") { state.done = true; renderDecision(res); }
   } catch (e) {
     state.messages.pop(); $("text").value = text; showError(e);

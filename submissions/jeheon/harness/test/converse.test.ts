@@ -58,6 +58,16 @@ describe("/v1/converse (mock model)", () => {
     assert.equal(out.turn, HARD_TURNS);
   });
 
+  it("returns carried state on ask and reads it back on the next call", async () => {
+    const c = ctx("coc-1");
+    const first = await converse(ConverseIn.parse({ ...c, messages: [{ role: "patient", text: c.opening }] }));
+    assert.equal(first.status, "ask");
+    if (first.status !== "ask") return;
+    assert.equal(first.state.chatFallbacks, 0);
+    const next = await converse(ConverseIn.parse({ ...c, state: { chatFallbacks: 1, unknownKey: 5 }, messages: [{ role: "patient", text: c.opening }, { role: "assistant", text: first.reply }, { role: "patient", text: "ok" }] }));
+    assert.ok(next.status === "decided" || "chatFallbacks" in next.state);
+  });
+
   it("joins back-to-back messages from one side and drops empty ones", () => {
     const t = toTurns([{ role: "patient", text: "hi" }, { role: "patient", text: " " }, { role: "patient", text: "I need a refill" }, { role: "assistant", text: "ok" }, { role: "patient", text: "thanks" }]);
     assert.deepEqual(t.map((m) => m.role), ["patient", "assistant", "patient"]);

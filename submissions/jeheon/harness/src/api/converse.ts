@@ -7,7 +7,8 @@
 //   request  { request: {kind, productId, note}, records (challenge.inhouse-records.v1),
 //              messages: [{role: "patient" | "assistant", text}, ...]  (last one is the patient's),
 //              asOf?, timeZone? }
-//   answer   { status: "ask",     reply, turn, costUsd, ms }
+//              state?  (the `state` the previous answer returned, sent back unchanged)
+//   answer   { status: "ask",     reply, state, turn, costUsd, ms }
 //            { status: "decided", reply, chart, decision, turn, costUsd, ms, notes }
 //
 // Stateless on purpose: nothing is kept between calls. Each call rebuilds the consult from the
@@ -29,14 +30,22 @@ export const ConverseIn = z.object({
   request: z.object({ kind: z.enum(["new", "refill"]), productId: z.string().min(1), note: z.string().default("") }),
   records: z.unknown(),
   messages: z.array(Message).min(1),
+  state: z.record(z.string(), z.unknown()).optional(),
 });
 export type ConverseIn = z.infer<typeof ConverseIn>;
 
 export type ConverseOut =
-  | { status: "ask"; reply: string; turn: number; costUsd: number; ms: number }
+  | { status: "ask"; reply: string; state: Record<string, unknown>; turn: number; costUsd: number; ms: number }
   | { status: "decided"; reply: string; chart: ChartIn | null; decision: Decision; turn: number; costUsd: number; ms: number; notes: string[] };
 
 export class BadRequest extends Error {}
+
+/** Consult fields that carry across turns besides the messages (e.g. which checklist items are
+ *  already settled). The caller stores them with the conversation and sends them back as `state`;
+ *  they are plain JSON. Only these keys are read back, and only when the consult has them. */
+export const STATE_KEYS = ["chatFallbacks", "coverage", "gated"] as const;
+const pickState = (c: object): Record<string, unknown> =>
+  Object.fromEntries(STATE_KEYS.filter((k) => k in c).map((k) => [k, (c as Record<string, unknown>)[k]]));
 
 /** Consecutive messages from the same side are joined into one turn (a patient may send two
  *  messages before the assistant answers). Empty messages are dropped. */
@@ -83,6 +92,14 @@ export async function converse(input: ConverseIn): Promise<ConverseOut> {
   // history, do not ask it again.
   const fixed = fixedQuestion(start.request.productId);
   if (fixed && history.some((m) => m.role === "assistant" && m.text.includes(fixed.split("\n")[0]!))) c.chatFallbacks = 1;
+  // Restore the carried state from the previous answer (wins over the guesses above).
+  for (const k of STATE_KEYS) {
+    if (input.state && k in input.state && k in c) {
+      const cur = (c as unknown as Record<string, unknown>)[k];
+      const v = input.state[k];
+      if (typeof v === typeof cur && Array.isArray(v) === Array.isArray(cur)) (c as unknown as Record<string, unknown>)[k] = structuredClone(v);
+    }
+  }
 
   let out: Awaited<ReturnType<typeof inhouseTurn>>;
   try {
@@ -95,7 +112,7 @@ export async function converse(input: ConverseIn): Promise<ConverseOut> {
   }
   const costUsd = c.log.reduce((a, l) => a + l.costUsd, 0);
   const ms = Date.now() - t0;
-  if (!out.decision) return { status: "ask", reply: out.reply, turn: c.replies, costUsd, ms };
+  if (!out.decision) return { status: "ask", reply: out.reply, state: pickState(c), turn: c.replies, costUsd, ms };
   const notes = c.log.map((l) => (l.note ? `${l.phase}: ${l.note}` : "")).filter(Boolean);
   return { status: "decided", reply: out.reply, chart: out.chart ?? null, decision: out.decision, turn: c.replies, costUsd, ms, notes };
 }

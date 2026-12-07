@@ -65,12 +65,15 @@ Request:
   `docs/harness-contract.md`.
 - `messages`: oldest first. The first and the last message must be the patient's. Send the assistant replies
   back exactly as the API returned them. Back-to-back messages from the same side are joined into one turn.
+- `state` (optional): the `state` object from the previous `ask` answer, sent back unchanged. It is plain JSON
+  (e.g. which checklist items are already covered). Store it with the conversation. Without it the API still
+  works, but may re-ask an item it already covered.
 - `asOf` (optional, default now) is the consult time; `timeZone` defaults to `America/Denver`.
 
 Answer while it still needs information:
 
 ```json
-{ "status": "ask", "reply": "Thanks. Have you had any migraines with aura?", "turn": 2, "costUsd": 0.004, "ms": 6100 }
+{ "status": "ask", "reply": "Thanks. Have you had any migraines with aura?", "state": { "chatFallbacks": 0 }, "turn": 2, "costUsd": 0.004, "ms": 6100 }
 ```
 
 Answer once it has enough:

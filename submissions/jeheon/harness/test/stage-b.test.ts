@@ -145,7 +145,7 @@ describe("stage B: gate", () => {
 });
 
 describe("stage B: timeouts", () => {
-  it("a medium-effort timeout gets one fast low-effort try", async () => {
+  it("medium timeouts: a second medium call, then one low-effort rescue", async () => {
     const efforts: string[] = [];
     const ask: Ask = async (_s, _u, o) => {
       efforts.push(o.effort);
@@ -153,9 +153,10 @@ describe("stage B: timeouts", () => {
       return { value: answer({ outcome: "decline" }), costUsd: 0.01 };
     };
     const r = await decideFromChart(input(byId("coc-3")), ask);
-    assert.deepEqual(efforts, ["medium", "low"]);
+    assert.deepEqual(efforts, ["medium", "medium", "low"]);
     assert.equal(r.decision.outcome, "decline");
-    assert.match(r.notes.join(" "), /low-effort backup started/);
+    assert.equal(r.path, "backup");
+    assert.match(r.notes.join(" "), /one low-effort rescue/);
   });
   it("hedge: a valid medium answer wins even when the low backup answered first", async () => {
     const { hedgedAsk } = await import("../src/stageb/decide.ts");

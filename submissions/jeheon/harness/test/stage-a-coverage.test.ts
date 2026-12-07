@@ -72,10 +72,14 @@ describe("record facts carried by code", () => {
       assert.ok(!f.some((x) => /Coverage/.test(x.source)), id);
     }
   });
+  it("one age fact per distinct date of birth: agreeing sources merge, a mismatch stays visible", () => {
+    assert.equal(recordFacts(open("coc-1").digest).filter((x) => x.label === "Age").length, 1);
+    assert.equal(recordFacts(open("pop-1").digest).filter((x) => x.label === "Age").length, 2);
+  });
   it("model status judgments apply by ref; other-person rows are removed; unknown refs ignored", () => {
     const f = recordFacts(open("coc-1").digest);
     const bp = f.find((x) => x.value.startsWith("118/74"))!;
-    const out = applyStatus(f, [{ ref: bp.ref, status: "old", note: "newer home readings" }, { ref: "R-nope", status: "refuted", note: "" }, { ref: "R-dob2", status: "other-person", note: "" }]);
+    const out = applyStatus(f, [{ ref: bp.ref, status: "old", note: "newer home readings" }, { ref: "R-nope", status: "refuted", note: "" }, { ref: "R-dob1", status: "other-person", note: "" }]);
     assert.equal(out.find((x) => x.ref === bp.ref)!.status, "old (newer home readings)");
     assert.equal(out.length, f.length - 1);
   });

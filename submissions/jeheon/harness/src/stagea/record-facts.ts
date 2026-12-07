@@ -15,8 +15,16 @@ const day = (s: string | null) => (s ? s.slice(0, 10) : null);
 
 export function recordFacts(d: InhouseDigest): RecordFact[] {
   const out: RecordFact[] = [];
-  d.identity.birthDates.forEach((b, i) =>
-    out.push({ ref: `R-dob${i + 1}`, label: "Age", value: b.age === null ? `DOB ${b.value}` : `${b.age} (DOB ${b.value})`, source: b.source, date: b.value, status: "current", quote: b.value }),
+  // One age fact per distinct date of birth (sources that agree are listed together; a mismatch
+  // stays as two facts so the conflict is visible).
+  const dobs = new Map<string, { age: number | null; sources: string[] }>();
+  for (const b of d.identity.birthDates) {
+    const e = dobs.get(b.value) ?? { age: b.age, sources: [] };
+    e.sources.push(b.source);
+    dobs.set(b.value, e);
+  }
+  [...dobs].forEach(([dob, e], i) =>
+    out.push({ ref: `R-dob${i + 1}`, label: "Age", value: e.age === null ? `DOB ${dob}` : `${e.age} (DOB ${dob})`, source: e.sources.join("; "), date: dob, status: "current", quote: dob }),
   );
   const j = d.request;
   out.push({ ref: "R-request", label: "Request", value: `${j.kind}: ${j.medication}`, source: `care journey ${j.kind}`, date: day(j.createdAt), status: "current", quote: j.medication });

@@ -17,11 +17,16 @@
 //   stagea/         full consult for the new record format: chat, chart, then Stage B
 //   stageb/         POST /decide: decision from a chart alone, guideline notes, boundary gate
 //   metrics.ts      latency / cost / outcome metrics (GET /stats)
+//   api/            POST /v1/converse: the stateless conversational decision API (see API.md)
+//   web/            the thin web client on /v1/converse, served at GET /
 //
 // Extra endpoint: GET /stats -> model calls by call type (tokens, latency P50/P95/P99), spend,
 // consult latency and cost, outcome and hand-off rates. HARNESS_METRICS_LOG=<file> also writes
 // one JSON line per model call.
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { BadRequest, converse, ConverseIn } from "./src/api/converse.ts";
+import { exampleCase, exampleList } from "./src/api/examples.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { type Consult, initRules, openConsult, turn } from "./src/consult.ts";
 import { ConsultStart, defer, TurnIn } from "./src/contract.ts";
@@ -49,9 +54,40 @@ const send = (res: ServerResponse, status: number, v: unknown) => {
 
 const decidedCount = () => [...consults.values()].filter((c) => c.decided).length;
 
+const webPage = new URL("./web/index.html", import.meta.url);
+const apiKey = process.env.HARNESS_API_KEY ?? "";
+const authorized = (req: IncomingMessage) => !apiKey || req.headers.authorization === `Bearer ${apiKey}`;
+
 createServer(async (req, res) => {
   try {
     const path = new URL(req.url ?? "/", "http://x").pathname;
+    if (req.method === "GET" && (path === "/" || path === "/index.html")) {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      return res.end(readFileSync(webPage));
+    }
+    if (path.startsWith("/v1/") && !authorized(req)) return send(res, 401, { error: "missing or wrong Authorization: Bearer <HARNESS_API_KEY>" });
+    if (req.method === "GET" && path === "/v1/examples") return send(res, 200, { examples: exampleList() });
+    const ex = path.match(/^\/v1\/examples\/([a-z0-9-]+)$/);
+    if (req.method === "GET" && ex?.[1]) {
+      const e = exampleCase(ex[1]);
+      return e ? send(res, 200, e) : send(res, 404, { error: "unknown example" });
+    }
+    if (req.method === "POST" && path === "/v1/converse") {
+      const input = ConverseIn.safeParse(await body(req));
+      if (!input.success) return send(res, 400, { error: input.error.issues.slice(0, 3) });
+      try {
+        const out = await converse(input.data);
+        metrics.request("converse", out.ms);
+        if (out.status === "decided") {
+          metrics.decision(out.decision.outcome, out.ms, out.costUsd);
+          console.log(`[harness] converse ${input.data.request.productId} → ${out.decision.outcome} at turn ${out.turn} · ${out.ms} ms · $${out.costUsd.toFixed(4)}`);
+        }
+        return send(res, 200, out);
+      } catch (e) {
+        if (e instanceof BadRequest) return send(res, 400, { error: e.message });
+        throw e;
+      }
+    }
     if (req.method === "GET" && path === "/health") return send(res, 200, { ok: true, mode: mode(), rules: rulesSource, claimCheck: checkSource });
     if (req.method === "GET" && path === "/stats") return send(res, 200, { consults: consults.size, decided: decidedCount(), ...ledger(), ...metrics.report() });
     if (req.method === "POST" && path === "/decide") {
@@ -117,6 +153,6 @@ createServer(async (req, res) => {
     metrics.error();
     send(res, 500, { error: e instanceof Error ? e.message : String(e) });
   }
-}).listen(Number(process.env.PORT ?? 4802), "127.0.0.1", () => {
-  console.log(`jeheon harness on http://127.0.0.1:${process.env.PORT ?? 4802} · mode ${mode()} · planner ${plannerModel()} · decide ${decideModel()} · rules ${rulesSource} · claim check ${checkSource} · turns soft ${SOFT_LIMIT} hard ${HARD_LIMIT}`);
+}).listen(Number(process.env.PORT ?? 4802), process.env.HOST ?? "127.0.0.1", () => {
+  console.log(`jeheon harness on http://${process.env.HOST ?? "127.0.0.1"}:${process.env.PORT ?? 4802} · mode ${mode()} · planner ${plannerModel()} · decide ${decideModel()} · rules ${rulesSource} · claim check ${checkSource} · turns soft ${SOFT_LIMIT} hard ${HARD_LIMIT}`);
 });

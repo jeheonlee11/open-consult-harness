@@ -3,8 +3,8 @@
 // errors). Model-call metrics by call type live in llm.ts (ledger().byPurpose).
 import { percentile } from "./llm.ts";
 
-type Route = "consult_open" | "consult_turn" | "decide";
-const requestMs: Record<Route, number[]> = { consult_open: [], consult_turn: [], decide: [] };
+type Route = "consult_open" | "consult_turn" | "decide" | "converse";
+const requestMs: Record<Route, number[]> = { consult_open: [], consult_turn: [], decide: [], converse: [] };
 const consultMs: number[] = [];
 const consultCost: number[] = [];
 const outcomes: Record<string, number> = {};

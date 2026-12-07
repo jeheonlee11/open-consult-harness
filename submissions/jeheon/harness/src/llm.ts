@@ -59,6 +59,8 @@ function logCall(entry: Record<string, unknown>) {
 }
 
 export class SpendCapError extends Error {}
+/** The answer ran out of its output cap (finish_reason "length"): more of the same call will not help. */
+export class MaxTokensError extends Error {}
 
 const providers = {
   openai: { key: "OPENAI_API_KEY", base: () => process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1" },
@@ -201,8 +203,7 @@ async function live<S extends z.ZodType>(call: Call<S>, ps: PurposeStats, finish
     }
     s.failures++;
     if (call.maxTokens && body.choices?.[0]?.finish_reason === "length") {
-      lastError = `ran out of max_tokens (${call.maxTokens})`;
-      break;
+      throw new MaxTokensError(`${call.purpose} via ${call.model}: ran out of max_tokens (${call.maxTokens})`);
     }
     lastError = `invalid structured output: ${parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
   }

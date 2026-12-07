@@ -158,6 +158,20 @@ describe("stage B: timeouts", () => {
     assert.equal(r.path, "backup");
     assert.match(r.notes.join(" "), /one low-effort rescue/);
   });
+  it("medium runs out of its output cap: straight to the low rescue, no second medium call", async () => {
+    const { MaxTokensError } = await import("../src/llm.ts");
+    const efforts: string[] = [];
+    const ask: Ask = async (_s, _u, o) => {
+      efforts.push(o.effort);
+      if (o.effort !== "low") throw new MaxTokensError("ran out of max_tokens (4500)");
+      return { value: answer({ outcome: "decline" }), costUsd: 0.01 };
+    };
+    const r = await decideFromChart(input(byId("coc-3")), ask);
+    assert.deepEqual(efforts, ["medium", "low"]);
+    assert.equal(r.decision.outcome, "decline");
+    assert.equal(r.path, "backup");
+    assert.match(r.notes.join(" "), /ran out of its output cap; one low-effort rescue/);
+  });
   it("hedge: a valid medium answer wins even when the low backup answered first", async () => {
     const { hedgedAsk } = await import("../src/stageb/decide.ts");
     const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));

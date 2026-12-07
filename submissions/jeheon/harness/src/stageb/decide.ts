@@ -9,7 +9,7 @@
 import { z } from "zod";
 import { checkPrescription, product, products } from "../catalog.ts";
 import { type Decision, defer, Need, Outcome } from "../contract.ts";
-import { llm } from "../llm.ts";
+import { llm, MaxTokensError } from "../llm.ts";
 import { plannerModel } from "../planner.ts";
 import { schedulesFor, scheduleList } from "./dosing.ts";
 import { guidelineContext, relatedProducts } from "./guidelines.ts";
@@ -228,7 +228,7 @@ const askModel: Ask = (system, user, opts) =>
 // Output cap (thinking included) for medium-effort calls. Live 12/6: medium wrote P50 ~2.1k output
 // tokens but the stalls ran long; a 12/5 probe with a 2,500 cap answered in 20 s. A call that hits
 // the cap fails at once and the backup answers. 0 = no cap. Default to be set from the gold check.
-const DECIDE_MAX_TOKENS = Number(process.env.HARNESS_DECIDE_MAX_TOKENS ?? 3_000);
+const DECIDE_MAX_TOKENS = Number(process.env.HARNESS_DECIDE_MAX_TOKENS ?? 4_500);
 const FIRST: AskOpts = { effort: process.env.HARNESS_DECIDE_EFFORT ?? "medium", timeoutMs: Number(process.env.HARNESS_DECIDE_TIMEOUT_MS ?? 45_000), ...(DECIDE_MAX_TOKENS > 0 ? { maxTokens: DECIDE_MAX_TOKENS } : {}) };
 const FALLBACK_EFFORT = process.env.HARNESS_DECIDE_FALLBACK_EFFORT ?? "low";
 // Canary 12/6 (8 consults): medium answered in P50 27 s, but 3 of 8 calls hung to the 45 s timeout
@@ -250,24 +250,27 @@ export function hedgedAsk(
   backupOpts: (elapsedMs: number) => AskOpts,
   valid: (a: Answer) => boolean,
   o: { hedgeMs: number },
-): Promise<{ out: Answer | null; effort: string; costUsd: number; notes: string[]; error?: string }> {
+): Promise<{ out: Answer | null; effort: string; costUsd: number; notes: string[]; error?: string; capped?: boolean }> {
   const started = Date.now();
   const notes: string[] = [];
   let cost = 0;
-  type Slot = { state: "idle" | "pending" | "ok" | "failed"; ans?: Answer | undefined; err?: string | undefined; effort: string };
+  type Slot = { state: "idle" | "pending" | "ok" | "failed"; ans?: Answer | undefined; err?: string | undefined; effort: string; capped?: boolean };
   const p: Slot = { state: primary ? "pending" : "failed", effort: primary?.effort ?? "", err: primary ? undefined : "skipped (short on time)" };
   const b: Slot = { state: "idle", effort: "" };
   return new Promise((resolve) => {
     let done = false;
-    const finish = (out: Answer | null, effort: string, error?: string) => {
+    const finish = (out: Answer | null, effort: string, error?: string, capped = false) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve({ out, effort, costUsd: cost, notes, ...(error ? { error } : {}) });
+      resolve({ out, effort, costUsd: cost, notes, ...(error ? { error } : {}), ...(capped ? { capped } : {}) });
     };
     const decide = () => {
       if (p.state === "ok" && valid(p.ans!)) return finish(p.ans!, p.effort);
       if (p.state === "pending") return; // medium still has time: wait for it
+      // The primary ran out of its output cap: a second identical call would run out too. Stop here
+      // (whatever the twin is doing) so the caller goes straight to its quick rescue call.
+      if (p.state === "failed" && p.capped) return finish(null, p.effort, `${p.effort}: ${p.err}`, true);
       // An invalid medium answer goes to the caller's targeted retry (with the exact violation),
       // unless a backup is already running.
       if (p.state === "ok" && b.state === "idle") return finish(p.ans!, p.effort);
@@ -283,7 +286,7 @@ export function hedgedAsk(
       slot.effort = opts.effort;
       call(opts).then(
         (a) => { cost += a.costUsd; slot.state = "ok"; slot.ans = a; decide(); },
-        (e) => { slot.state = "failed"; slot.err = errText(e); notes.push(`${opts.effort} effort failed: ${slot.err}`); decide(); },
+        (e) => { slot.state = "failed"; slot.err = errText(e); slot.capped = e instanceof MaxTokensError; notes.push(`${opts.effort} effort failed: ${slot.err}`); decide(); },
       );
     };
     const startBackup = (why: string) => {
@@ -325,7 +328,7 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
     let first = h.out;
     let firstEffort = h.effort;
     if (!first && BACKUP_EFFORT !== FALLBACK_EFFORT && left() > 15_000) {
-      notes.push(`both ${BACKUP_EFFORT} calls failed (${h.error ?? "no answer"}); one ${FALLBACK_EFFORT}-effort rescue`);
+      notes.push(`${h.capped ? `${BACKUP_EFFORT} ran out of its output cap` : `both ${BACKUP_EFFORT} calls failed (${h.error ?? "no answer"})`}; one ${FALLBACK_EFFORT}-effort rescue`);
       const o = { effort: FALLBACK_EFFORT, timeoutMs: Math.min(40_000, left() - 3_000) };
       first = await withDeadline(ask(system, user, o), o.timeoutMs + 2_000);
       costUsd += first.costUsd;

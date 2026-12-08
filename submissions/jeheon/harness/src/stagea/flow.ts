@@ -112,7 +112,7 @@ ${c.lines.map((l) => `${l.role === "patient" ? "Patient" : "Clinic"}: ${l.text}`
 const ChartOut = z.object({
   facts: z.array(z.object({ label: z.string(), value: z.string(), source: z.string(), date: z.string().nullable(), status: z.string(), quote: z.string(), items: z.array(z.number()).optional(), spoken: z.array(z.object({ digits: z.string(), said: z.string() })).optional() })),
   recordStatus: z.array(z.object({ ref: z.string(), status: z.enum(STATUS_UPDATES), note: z.string() })).optional(),
-  conflicts: z.array(z.object({ about: z.string(), detail: z.string(), resolution: z.string() })),
+  conflicts: z.array(z.object({ about: z.string(), detail: z.string(), resolution: z.string(), safety: z.boolean().optional() })),
 });
 
 const CHART_RULES = `Write the chart a physician needs to decide this request, from the records and the conversation only.
@@ -132,7 +132,7 @@ The RECORD FACTS listed below (each with a ref) are already in the chart, copied
 - source: where it came from (e.g. "epic Condition 2024-06-18", "care answers.C5", "conversation").
 - quote: the exact words from the source (the record text or the patient's words).
 - Insurance: include only when it bears on the decision (e.g., a dependent on a parent's plan when age is in question).
-- conflicts: each disagreement between sources (record vs record, record vs patient), quoting both sides, and how it resolves or "unresolved".
+- conflicts: each disagreement between sources (record vs record, record vs patient), quoting both sides, and how it resolves or "unresolved". safety: true when the disagreement is about something that could make a prescription unsafe (an allergy, blood pressure or another vital sign, a condition or medicine that rules a product out, pregnancy, age, where the patient is); false for preferences, timing, paperwork or which brand.
 - Leave out contact details and anything irrelevant to this request.`;
 
 // Numbers glued to a letter (ICD codes like I26.99, "A1c", "x2") are codes, not values: skipped.

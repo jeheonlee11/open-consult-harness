@@ -249,7 +249,10 @@ export function shapeViolations(m: ModelOut, requested: string): { violations: s
  *  does not resolve blocks a prescription in code; the patient's word never silently wins. */
 export function unresolvedConflicts(chart: ChartIn): string[] {
   // The chart writer marks an open conflict with the word "unresolved" (flow.ts CHART_RULES) or leaves it empty.
-  return (chart.conflicts ?? []).filter((c) => { const r = (c.resolution ?? "").trim().toLowerCase(); return !r || r === "unresolved" || r.startsWith("unresolved"); }).map((c) => `unresolved conflict: ${c.about}`);
+  // Live 12/8: blocking every open conflict handed off two safe consults over a brand preference and
+  // refill timing. The chart writer marks each conflict's safety relevance (a judgment); only a
+  // conflict not marked safety:false blocks (so a chart without the mark still blocks).
+  return (chart.conflicts ?? []).filter((c) => { const r = (c.resolution ?? "").trim().toLowerCase(); return (!r || r.startsWith("unresolved")) && c.safety !== false; }).map((c) => `unresolved conflict: ${c.about}`);
 }
 
 export const decideModel = () => process.env.HARNESS_DECIDE_MODEL ?? plannerModel();

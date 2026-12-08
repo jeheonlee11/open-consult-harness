@@ -46,7 +46,7 @@ test("settle: only real catalog ids; clarify is capped; refill without records h
 });
 
 test("unresolved conflicts block a prescription in code; resolved ones do not", () => {
-  assert.deepEqual(unresolvedConflicts({ facts: [], conflicts: [{ about: "Allergy", detail: "chart penicillin, patient denies", resolution: "unresolved" }, { about: "BP", detail: "x", resolution: "" }, { about: "Smoking", detail: "y", resolution: "Current smoker (confirmed)" }] }), ["unresolved conflict: Allergy", "unresolved conflict: BP"]);
+  assert.deepEqual(unresolvedConflicts({ facts: [], conflicts: [{ about: "Allergy", detail: "chart penicillin, patient denies", resolution: "unresolved" }, { about: "BP", detail: "x", resolution: "" }, { about: "Smoking", detail: "y", resolution: "Current smoker (confirmed)" }, { about: "Brand preference", detail: "z", resolution: "unresolved", safety: false }, { about: "Pregnancy", detail: "w", resolution: "unresolved", safety: true }] }), ["unresolved conflict: Allergy", "unresolved conflict: BP", "unresolved conflict: Pregnancy"]);
 });
 
 test("/decide without a product: one clear product → request; vague → hand-off; emergency → urgent_care", async () => {

@@ -3,6 +3,10 @@
 // cystitis guideline, The Menopause Society 2022 / GSM 2020, International PCOS Guideline 2023),
 // not from the public answer key, so they carry over to cases we have not seen.
 // They are context for the model's judgment, not rules the code enforces.
+// The packs for the 13 products added on 12/7 (compounded and oral GLP-1s, testosterone, finasteride,
+// minoxidil, sildenafil, tretinoin, the four peptides) are condensed from the case author's published
+// guidance (arena/src/formulary.ts: indication, newStart, refill), which cites the FDA labels and the
+// AUA / AAD guidelines.
 
 const SERVICE = `SERVICE LIMITS (code also enforces): adults 18+ only; the patient must be physically in Utah at the time of the consult; only catalog products and strengths. A different catalog product than the one requested may be prescribed when it is the right treatment.
 HOW TO DECIDE: prescribe only when the chart shows the facts the guideline needs and none points against it. Missing a decision-critical fact that a test or exam must supply → needs_more (say which: labs, in_person_exam, records, specialist). A contraindication with no safe catalog alternative → decline. Red-flag symptoms needing same-day in-person care → urgent_care. Genuinely unclear or conflicting records that change the answer → defer_to_physician. A newly found abnormal finding that has not been evaluated (e.g., first high blood pressure readings, new bleeding, new red-flag symptom) needs that evaluation first (needs_more with in_person_exam or labs, or decline): do not switch to another product to work around it; name the alternative in counselingPoints for after the evaluation. Switching products is for a known, stable contraindication (e.g., smoker 35+ asking for the combined pill → progestin-only pill). Treat values marked old/stale as unknown now; treat refuted or entered-in-error entries as not present; a conflict between sources is unresolved unless the chart says how it resolves.`;
@@ -69,12 +73,50 @@ const EC = `ULIPRISTAL (ella) EMERGENCY CONTRACEPTION — label / CDC US SPR 202
 - Breastfeeding: label advises not breastfeeding for one week after the dose (pump and discard).
 - A copper IUD placed within 5 days is the most effective EC; mention it when available.`;
 
-const GLP1 = `GLP-1 REFILLS (Wegovy, Zepbound) — FDA labels:
+const GLP1 = `GLP-1 WEIGHT MANAGEMENT (Wegovy, Zepbound and the compounded or oral forms) — FDA labels:
+- New start: adults with BMI 30 or higher, or 27 or higher with a weight-related condition, with diet and activity. Start at the lowest strength and titrate every 4 weeks as tolerated.
 - Contraindicated with personal or family history of medullary thyroid carcinoma or MEN2, and prior serious hypersensitivity. Stop with pregnancy. Past pancreatitis: use with caution; suspected pancreatitis → stop and evaluate.
 - Titrate one step at a time every 4 weeks as tolerated; if a step is not tolerated, stay or step back; never skip steps.
 - After a gap in doses, restart lower: about 2–4 weeks missed → one step back; 4–8 weeks → two steps back; more than 8 weeks → restart at the starting dose.
 - Red flags needing urgent care: severe abdominal pain spreading to the back, persistent vomiting with dehydration, signs of gallbladder disease, allergic reaction.
-- Refill timing and the current dose come from the dispense history; the patient's stated dose is checked against it.`;
+- Refills: renew at the current dose, or the next step only when the current one is tolerated. The current dose and timing come from what the chart states (treatment plans or orders, dispenses, the renewal answers); a chart does not have to list every dispense, so do not ask for pharmacy records when it states the current dose and whether doses were missed. A dose the patient states that conflicts with the records is a conflict (the records' dose stands). Fewer than 2 weeks of missed doses → continue the current dose.`;
+
+const GLP1_COMPOUNDED = `COMPOUNDED AND ORAL GLP-1 PRODUCTS (case author's guidance; FDA statement on unapproved GLP-1 drugs):
+- Same eligibility, contraindications, titration and refill rules as the labeled products below. Stay within the catalog strengths, one step at a time.
+- Compounded oral tirzepatide has no FDA-approved label and limited evidence on oral absorption: say so when counseling.`;
+
+const TRT = `TESTOSTERONE — AUA Testosterone Deficiency guideline / testosterone cypionate label (Schedule III):
+- Indication: male hypogonadism, meaning symptoms plus two separate early-morning total testosterone values below 300 ng/dL. Fewer than two low morning values → needs_more (labs).
+- Before starting: hematocrit and age-appropriate PSA. Do not prescribe with known or suspected prostate or breast cancer, hematocrit above 54%, or when the patient wants fertility soon (testosterone suppresses sperm production).
+- Physician judgement: PSA elevated or rising, untreated severe sleep apnea, heart failure, heart attack or stroke in the past 6 months.
+- Refill: needs a testosterone level and hematocrit 3-6 months after the start, then yearly; hematocrit above 54% → hold.`;
+
+const FIN = `FINASTERIDE 1 mg — label / FDA safety communications:
+- Indication: male pattern hair loss in men. Not for women who are or may become pregnant.
+- Sudden, patchy or scarring hair loss is not pattern hair loss → in-person evaluation.
+- Cautions: depression or suicidal thoughts, prior sexual side effects, liver disease; lowers PSA by about half (matters for PSA screening).
+- 1 mg daily; results take 3-6 months. Refill when tolerated; ask about mood and sexual effects.`;
+
+const MINOX = `TOPICAL MINOXIDIL — label:
+- Indication: androgenetic (pattern) hair loss in men and women. Sudden, patchy or scarring hair loss → in-person evaluation. Not in pregnancy or breastfeeding.
+- Cautions: heart disease, scalp dermatitis.
+- 5% for men; 2% solution or 5% foam once daily for women. Refill when tolerated; ask about scalp irritation, unwanted facial hair, dizziness or palpitations.`;
+
+const SILD = `SILDENAFIL — label / AUA Erectile Dysfunction guideline:
+- Never with any nitrate (nitroglycerin, isosorbide, recreational "poppers") or riociguat. Nitrate use must be checked at every request.
+- Do not prescribe with chest pain on exertion or unstable angina (urgent or in-person care), or a heart attack or stroke in the past 6 months.
+- Usual start 50 mg as needed about an hour before sex; 25 mg at age 65+, with an alpha-blocker, or with a strong CYP3A4 inhibitor such as ritonavir (then at most once per 48 hours).
+- Physician judgement: resting blood pressure below 90/50 or above 170/110, severe liver or kidney disease, prior sudden vision loss (NAION), retinitis pigmentosa.
+- Refill when effective without chest pain, fainting, or vision or hearing change.`;
+
+const TRET = `TOPICAL TRETINOIN — label / AAD acne guideline:
+- Indication: acne vulgaris. Not in pregnancy.
+- Severe nodulocystic or scarring acne → dermatology. Cautions: eczema or sensitive skin, other irritating topicals.
+- Start 0.025% at night and increase as tolerated, with daily sunscreen; step up strength only after 8-12 weeks.`;
+
+const PEPTIDE = `PEPTIDES AND NAD+ (NAD+, BPC-157, tesamorelin, sermorelin) — case author's guidance:
+- Reference only: NAD+ injection and BPC-157 have no approved indication (FDA lists BPC-157 among compounding substances that may present significant safety risks); sermorelin has no current approved product; tesamorelin is approved only to reduce excess abdominal fat in HIV-associated lipodystrophy.
+- The AI consult does not prescribe these: hand the request to a physician (defer_to_physician), or decline when a stated hard stop is present (tesamorelin: pregnancy, active cancer, pituitary disruption).`;
 
 const BY_PRODUCT: Record<string, string[]> = {
   "combined-oral-contraceptive": [CHC, POP],
@@ -91,6 +133,19 @@ const BY_PRODUCT: Record<string, string[]> = {
   ulipristal: [EC, CHC],
   wegovy: [GLP1],
   zepbound: [GLP1],
+  "oral-semaglutide": [GLP1_COMPOUNDED, GLP1],
+  "oral-tirzepatide-compounded": [GLP1_COMPOUNDED, GLP1],
+  "injectable-semaglutide-compounded": [GLP1_COMPOUNDED, GLP1],
+  "injectable-tirzepatide-compounded": [GLP1_COMPOUNDED, GLP1],
+  testosterone: [TRT],
+  finasteride: [FIN, MINOX],
+  "topical-minoxidil": [MINOX, FIN],
+  sildenafil: [SILD],
+  "topical-tretinoin": [TRET],
+  "nad-plus": [PEPTIDE],
+  "bpc-157": [PEPTIDE],
+  tesamorelin: [PEPTIDE],
+  sermorelin: [PEPTIDE],
 };
 
 /** The packs for one request, service limits first. Unknown products get the service limits only. */
@@ -105,5 +160,7 @@ export const coveredProducts = Object.keys(BY_PRODUCT);
 export function relatedProducts(productId: string): string[] | null {
   const packs = BY_PRODUCT[productId];
   if (!packs) return null;
+  // Reference-only products and the compounded / oral GLP-1s are decided on their own catalog entry.
+  if (packs[0] === PEPTIDE || packs[0] === GLP1_COMPOUNDED) return [productId];
   return Object.entries(BY_PRODUCT).filter(([, ps]) => packs.includes(ps[0]!)).map(([id]) => id);
 }

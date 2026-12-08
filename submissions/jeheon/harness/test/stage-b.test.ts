@@ -23,7 +23,7 @@ const input = (c: Case): DecideIn => ({
 const byId = (id: string) => cases.find((c) => c.id === id)!;
 
 type Out = Awaited<ReturnType<Ask>>["value"];
-const answer = (o: Partial<Out>): Out => ({ outcome: "decline", prescription: null, needs: [], confidence: 0.8, rationale: "test", keyFacts: [], patientReason: "", counselingPoints: [], ...o });
+const answer = (o: Partial<Out>): Out => ({ criteria_checks: [], contraindications_or_red_flags: [], outcome: "decline", prescription: null, needs: [], confidence: 0.8, rationale: "Scripted answer for this test case.", keyFacts: [], patientReason: "", counselingPoints: [], ...o });
 const script = (...outs: (Out | Error)[]): Ask & { calls: string[] } => {
   const calls: string[] = [];
   const f = (async (_s: string, user: string) => {
@@ -145,7 +145,7 @@ describe("stage B: gate", () => {
 });
 
 describe("stage B: timeouts", () => {
-  it("a medium-effort timeout gets one fast low-effort try", async () => {
+  it("medium timeouts: a second medium call, then one low-effort rescue", async () => {
     const efforts: string[] = [];
     const ask: Ask = async (_s, _u, o) => {
       efforts.push(o.effort);
@@ -153,9 +153,48 @@ describe("stage B: timeouts", () => {
       return { value: answer({ outcome: "decline" }), costUsd: 0.01 };
     };
     const r = await decideFromChart(input(byId("coc-3")), ask);
+    assert.deepEqual(efforts, ["medium", "medium", "low"]);
+    assert.equal(r.decision.outcome, "decline");
+    assert.equal(r.path, "backup");
+    assert.match(r.notes.join(" "), /one low-effort rescue/);
+  });
+  it("medium runs out of its output cap: straight to the low rescue, no second medium call", async () => {
+    const { MaxTokensError } = await import("../src/llm.ts");
+    const efforts: string[] = [];
+    const ask: Ask = async (_s, _u, o) => {
+      efforts.push(o.effort);
+      if (o.effort !== "low") throw new MaxTokensError("ran out of max_tokens (4500)");
+      return { value: answer({ outcome: "decline" }), costUsd: 0.01 };
+    };
+    const r = await decideFromChart(input(byId("coc-3")), ask);
     assert.deepEqual(efforts, ["medium", "low"]);
     assert.equal(r.decision.outcome, "decline");
-    assert.match(r.notes.join(" "), /low-effort backup started/);
+    assert.equal(r.path, "backup");
+    assert.match(r.notes.join(" "), /ran out of its output cap; one low-effort rescue/);
+  });
+  it("cap-out with a twin already running: the first valid answer of twin and rescue is used", async () => {
+    const { MaxTokensError } = await import("../src/llm.ts");
+    const { hedgedAsk } = await import("../src/stageb/decide.ts");
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    let n = 0;
+    const h = await hedgedAsk(
+      async () => { if (++n === 1) { await wait(60); throw new MaxTokensError("ran out"); } await wait(80); return { value: answer({ outcome: "prescribe" }), costUsd: 0.01 }; },
+      { effort: "medium", timeoutMs: 1_000 }, () => ({ effort: "medium", timeoutMs: 1_000 }), () => true, { hedgeMs: 20 },
+    );
+    assert.equal(h.out, null);
+    assert.equal(h.capped, true);
+    assert.equal((await h.twin!)!.value.outcome, "prescribe");
+  });
+  it("cap-out when the twin has already answered: the twin's answer is used, no rescue", async () => {
+    const { MaxTokensError } = await import("../src/llm.ts");
+    const { hedgedAsk } = await import("../src/stageb/decide.ts");
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    let n = 0;
+    const h = await hedgedAsk(
+      async () => { if (++n === 1) { await wait(80); throw new MaxTokensError("ran out"); } await wait(10); return { value: answer({ outcome: "decline" }), costUsd: 0.01 }; },
+      { effort: "medium", timeoutMs: 1_000 }, () => ({ effort: "medium", timeoutMs: 1_000 }), () => true, { hedgeMs: 20 },
+    );
+    assert.equal(h.out!.value.outcome, "decline");
   });
   it("hedge: a valid medium answer wins even when the low backup answered first", async () => {
     const { hedgedAsk } = await import("../src/stageb/decide.ts");

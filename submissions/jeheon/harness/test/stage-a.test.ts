@@ -91,7 +91,7 @@ describe("stage A: chart fallback", async () => {
     const c = openInhouse("t", { asOf: cs.asOf, timeZone: cs.timeZone, request: cs.request, records: {} as never, inhouse: cs.records } as never);
     const chart = recordsOnlyChart(c);
     assert.ok(chart.facts.length > 0);
-    const { dropped } = groundChart({ facts: chart.facts.map((f) => ({ ...f, date: f.date ?? null, status: f.status ?? "", quote: f.quote ?? "", source: f.source ?? "" })), conflicts: [] }, JSON.stringify(cs.records));
+    const { dropped } = groundChart({ facts: chart.facts.map((f) => ({ ...f, date: f.date ?? null, status: f.status ?? "", quote: f.quote ?? "", source: f.source ?? "" })), conflicts: [] }, `${JSON.stringify(cs.records)} ${c.digest.identity.birthDates.map((b) => `age ${b.age}`).join(" ")}`);
     assert.equal(dropped.length, 0);
   });
 });

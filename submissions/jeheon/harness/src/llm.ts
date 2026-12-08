@@ -59,6 +59,8 @@ function logCall(entry: Record<string, unknown>) {
 }
 
 export class SpendCapError extends Error {}
+/** The answer ran out of its output cap (finish_reason "length"): more of the same call will not help. */
+export class MaxTokensError extends Error {}
 
 const providers = {
   openai: { key: "OPENAI_API_KEY", base: () => process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1" },
@@ -79,6 +81,9 @@ export type Call<S extends z.ZodType> = {
   timeoutMs?: number;
   /** Give up after this many timed-out attempts (default 2). */
   maxTimeouts?: number;
+  /** Cap on output tokens, hidden thinking included (Gemini counts thinking toward it). A capped
+   *  answer that runs out is not retried: it fails at once so the caller's backup takes over. */
+  maxTokens?: number;
 };
 
 const rejectedEffort = new Set<string>();
@@ -141,6 +146,7 @@ async function live<S extends z.ZodType>(call: Call<S>, ps: PurposeStats, finish
           response_format: { type: "json_schema", json_schema: { name: "out", schema: z.toJSONSchema(call.schema, { target: "draft-7" }), strict: true } },
           // "budget:N" = Gemini thinking budget (live probe 12/5: 1024 → ~700 thinking tokens, 15 s,
           // where medium effort stalled past 90 s). It is a target, not a hard cap.
+          ...(call.maxTokens ? { max_tokens: call.maxTokens } : {}),
           ...(effort?.startsWith("budget:") ? { extra_body: { google: { thinking_config: { thinking_budget: Number(effort.slice(7)) } } } } : effort ? { reasoning_effort: effort } : {}),
         }),
         signal: AbortSignal.timeout(call.timeoutMs ?? Number(process.env.HARNESS_LLM_TIMEOUT_MS ?? 45_000)),
@@ -172,7 +178,7 @@ async function live<S extends z.ZodType>(call: Call<S>, ps: PurposeStats, finish
       continue;
     }
     const body = JSON.parse(text) as {
-      choices?: { message?: { content?: string } }[];
+      choices?: { message?: { content?: string }; finish_reason?: string }[];
       usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; prompt_tokens_details?: { cached_tokens?: number }; completion_tokens_details?: { reasoning_tokens?: number } };
     };
     const input = body.usage?.prompt_tokens ?? 0;
@@ -196,6 +202,9 @@ async function live<S extends z.ZodType>(call: Call<S>, ps: PurposeStats, finish
       return { value: parsed.data, costUsd };
     }
     s.failures++;
+    if (call.maxTokens && body.choices?.[0]?.finish_reason === "length") {
+      throw new MaxTokensError(`${call.purpose} via ${call.model}: ran out of max_tokens (${call.maxTokens})`);
+    }
     lastError = `invalid structured output: ${parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
   }
   throw new Error(`${call.purpose} via ${call.model}: ${lastError}`);

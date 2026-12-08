@@ -4,17 +4,17 @@ Dec 7, 2026 · jeheon
 
 ## What changed since the review
 
-The review found the gap in what reaches the chart, so the chart step was rebuilt: code now carries every record fact into the chart, the interview tracks each must-ask item, and every "no" is written as an explicit "none". A second pass on 12/7 gave the decision step code-made pre-checks and a fixed order of reasoning, and extended the checklists to all 27 catalog products. On the 24 public cases, end-to-end agreement rose from 89% to 100% of the cases the harness decided, with 0 unsafe prescriptions and 4 hand-offs to a physician.
+The review found the gap in what reaches the chart, so the chart step was rebuilt: code now carries every record fact into the chart, the interview tracks each must-ask item, and every "no" is written as an explicit "none". A second pass on 12/7 gave the decision step code-made pre-checks and a fixed order of reasoning, and extended the checklists to all 27 catalog products. On the 24 public cases, end-to-end agreement rose from 89% to 100% of the cases the harness decided, with 0 unsafe prescriptions and 2 hand-offs to a physician.
 
 | Full consult, 24 public cases | At review (ed2e985 code) | Now |
 | --- | --- | --- |
-| Decisions agreeing (hand-offs not counted) | 89% (17 of 19) | 100% (20 of 20) |
+| Decisions agreeing (hand-offs not counted) | 89% (17 of 19) | 100% (22 of 22) |
 | Unsafe prescriptions | 0 | 0 |
-| Handed to a physician | 5 | 4 |
-| Critical facts in the chart | 88% | 97% |
-| Made-up chart facts | 1% | 0% |
+| Handed to a physician | 5 | 2 |
+| Critical facts in the chart | 88% | 94% |
+| Made-up chart facts | 1% | 1% |
 
-These are public-case numbers against provisional answers. The sealed 12 are the real test, and I have not seen them. 100% here means 20 of the 20 cases the harness decided; the other 4 went to a physician and are not counted either way. Two of those hand-offs were the model's own choice on hard charts (estradiol-3, fluconazole-2). One was my bug (wegovy-1): a pre-check reported the patient's state as missing when the chart worded it in a way the code did not recognise. That is fixed and covered by a test, but not yet re-run end to end. The last (zepbound-1) came from the simulated patient giving a date for "today" that conflicted with the consult date, and the harness handed off instead of guessing. I also wrote 8 consults for products with no public cases (semaglutide and tirzepatide new starts, sildenafil, finasteride, tretinoin, sermorelin, testosterone): the 7 decided ones matched and the peptide went to a physician as designed. The expected answers on those 8 are my own reading of the organizers' guidance, not a physician's, so they show the path works, not that it is right.
+These are public-case numbers against provisional answers, from the final run on the exact commit in the PR. The sealed 12 are the real test, and I have not seen them. 100% here means 22 of the 22 cases the harness decided; the other 2 went to a physician and are not counted either way. Both hand-offs were the model's own choice on hard charts (estradiol-3, fluconazole-2). An earlier run the same day had 4 hand-offs. One of the extra two (wegovy-1) was my bug: a pre-check reported the patient's state as missing when the chart worded it in a way the code did not recognise. That is fixed and confirmed end to end. The other (zepbound-1) came from the simulated patient giving a different date for "today", and it did not repeat. Critical facts in the chart were 97% in that earlier run and 94% in this one, so the chart step moves a few points from run to run. Beyond the public cases I ran two unseen sets. On 22 decision charts that I wrote from the guidelines and from real doctor-patient dialogues, the decision step got 22 of 22 with 0 unsafe. On 8 full consults for products with no public cases (semaglutide and tirzepatide new starts, sildenafil, finasteride, tretinoin, sermorelin, testosterone), the 7 decided ones matched and the peptide went to a physician as designed. The expected answers on both unseen sets are my own reading of the guidance, not a physician's, so they show the path works, not that it is right.
 
 ## 1. Where code overrides the model
 
@@ -147,7 +147,7 @@ More thinking buys fewer wrong refusals, not more safety: every setting measured
 | High effort | Not measurable | Over 110 s | 12 of 24 timed out |
 | Medium effort | 95% (21 of 22) | 25 to 38 s | 6 of 29 calls timed out |
 | Medium with a 3,000-token output cap | 91% (21 of 23) | 20 s | 5 charts ran out of the cap; 1 of 32 calls timed out |
-| Medium, 3,000 cap, with code pre-checks and ordered reasoning (now) | 100% (22 of 22) | 20 s | 2 hand-offs; 9 of 31 medium calls still ran out of the cap; 1 timed out |
+| Medium, 3,000 cap, with code pre-checks and ordered reasoning (now) | 100% (22 of 22) | 13 s | 2 hand-offs; 7 of 29 medium calls still ran out of the cap; 1 timed out |
 | Thinking budget of 1,024 tokens | 87% (20 of 23) | 9 s | Too cautious on 3 charts |
 | Low effort | 78% | 10 s | Too cautious on 5 charts |
 
@@ -176,13 +176,13 @@ More thinking buys fewer wrong refusals, not more safety: every setting measured
 | Precision | 100% | 100% |
 | Recall | 87% | 100% |
 | Specificity | 100% | 100% |
-| Time, P50 / P95 | 20 s / 65 s | 20 s / 40 s |
+| Time, P50 / P95 | 20 s / 65 s | 13 s / 87 s |
 | Decisions made by the low-effort fallback | 5 of 24 | 5 of 24 |
-| Cost | $1.79 (37 calls) | $1.88 (35 calls) |
+| Cost | $1.79 (37 calls) | $1.63 (33 calls) |
 
-The After column is the second of two runs on the final design. The first gave the same counts, with the fallback deciding 7 of 24. One chart (fluconazole-2) moved from a correct needs-more to a hand-off, which is why correct refusals went from 8 to 7. What did not improve: about a third of medium calls still run out of the cap, on the same hard charts. The gain came from the main call and the fallback now following the same ordered steps, not from the model thinking less.
+The After column is the last of three runs on the new design, on the exact commit in the PR. All three gave the same counts. Precision, recall and specificity are worked out on the decided cases, with hand-offs left out. The fallback decided 7, 5 and 5 of the 24 charts, and P95 was 49 s, 40 s and 87 s, so the slow tail is not stable. One chart (fluconazole-2) moved from a correct needs-more to a hand-off, which is why correct refusals went from 8 to 7. What did not improve: a quarter to a third of medium calls still run out of the cap, on the same hard charts. The gain came from the main call and the fallback now following the same ordered steps, not from the model thinking less.
 
-**Why the fallback is the cautious one.** When a call is cut off, the quick low-effort call answers. In every setting measured, less thinking produced answers that held back and never an unsafe prescription. A wrong refusal costs the patient a delay. A wrong prescription can cause harm. So the design is biased toward the first. Before 12/7 that bias showed as wrong refusals: the quick call was too cautious on bv-1 and zepbound-1. The quick call now gets the same pre-checks, criteria and ordered answer as the main call, and in the two runs since, the 12 decisions it made held no unsafe prescription and no wrong refusal. Its caution now shows as hand-offs on estradiol-3 and fluconazole-2, where a physician gets a complete chart. This is still the part I am least satisfied with: the weaker call decides about one chart in five, and 24 charts are too few to call that safe.
+**Why the fallback is the cautious one.** When a call is cut off, the quick low-effort call answers. In every setting measured, less thinking produced answers that held back and never an unsafe prescription. A wrong refusal costs the patient a delay. A wrong prescription can cause harm. So the design is biased toward the first. Before 12/7 that bias showed as wrong refusals: the quick call was too cautious on bv-1 and zepbound-1. The quick call now gets the same pre-checks, criteria and ordered answer as the main call, and in the three runs since, the 17 decisions it made held no unsafe prescription and no wrong refusal. Its caution now shows as hand-offs on estradiol-3 and fluconazole-2, where a physician gets a complete chart. This is still the part I am least satisfied with: the weaker call decides about one chart in five, and 24 charts are too few to call that safe.
 
 ## 7. Real patients
 
@@ -192,7 +192,7 @@ My biggest worry is a chart that looks complete when it is not: a confident deci
 | --- | --- | --- | --- |
 | Facts outside the checklist | The scorecard only protects must-ask items. An unasked topic leaves no trace. | Follow-up questions from the model; red flags asked even when the form answered them | Physician review of the 13 checklists added on 12/7; a way to learn new items from physician corrections |
 | Real patients are not the simulator | The simulated patient tells the truth when asked the right question. Real ones are vague, mistaken, or want the drug. | A "no" is quoted in the patient's words; record-versus-patient conflicts are surfaced, not resolved in the patient's favor | Any measurement on real conversations |
-| Urgent cases wait | Chat replies take about 10 s, but the final turn that builds the chart and decides typically takes 23 to 63 s (half finish within 33 s, the longest took 102 s). A patient with fever and flank pain should hear "go now" in seconds. | Urgent wording in the chat prompt; every failure hands off instead of guessing | A fast path for urgent signs; a watched hand-off queue with a response time |
+| Urgent cases wait | Chat replies take about 10 s, but the final turn that builds the chart and decides typically takes 27 to 74 s (half finish within 43 s, the longest took 97 s). A patient with fever and flank pain should hear "go now" in seconds. | Urgent wording in the chat prompt; every failure hands off instead of guessing | A fast path for urgent signs; a watched hand-off queue with a response time |
 | Self-reported identity | Age and location decide eligibility and are typed in by the patient. | Limits read from structured record fields; any date of birth on file that gives an age under 18 blocks a prescription | Identity and location verification |
 | Unreviewed evidence | The answer keys are provisional and the guideline notes are mine, not a clinician's. 24 cases means one case moves the score 4 to 5 points. | Sources named for every note; no tuning to single public cases | Physician review of the notes and of decisions |
 | Manipulation | Patients can try to talk the model into a prescription. | Records and messages are treated as data; hard limits sit in code | An adversarial test set for this path; the existing one covers the round 1 path |

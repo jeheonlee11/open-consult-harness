@@ -31,7 +31,7 @@ Settings (environment variables):
 |---|---|---|
 | `PORT` | `4802` | Port |
 | `HOST` | `127.0.0.1` | Bind address; `0.0.0.0` in a container |
-| `HARNESS_API_KEY` | none | If set, every `/v1/*` call needs `Authorization: Bearer <key>`; open the page as `/?key=<key>` |
+| `HARNESS_API_KEY` | none | If set, every `/v1/*` call needs `Authorization: Bearer <key>`; open the page as `/?key=<key>`. The challenge runner's endpoints (`/consults`, `/decide`, `/stats`) stay open because the runner sends no key: keep the port private or behind your gateway |
 | `HARNESS_SPEND_CAP_USD` | none | Stops model calls once this process has spent this much |
 | `LLM_MODE` | live | `mock` = no model calls |
 | `HARNESS_A_SOFT_TURNS` / `HARNESS_A_HARD_TURNS` | 5 / 7 | Patient turns before the assistant wraps up / must decide |
@@ -70,10 +70,25 @@ Request:
   works, but may re-ask an item it already covered.
 - `asOf` (optional, default now) is the consult time; `timeZone` defaults to `America/Denver`.
 
+Who is trusted: the caller. It supplies the records, the messages and the `state`, so the API treats all
+three as the caller's word. `state` is checked for its exact shape (`chatFallbacks` a small whole number,
+`coverage` a map of item number to `{ item, state, answer, negative, clarified? }`, `gated` a list of item
+numbers); a key that does not fit is dropped and the consult runs as if it was not sent. It is not signed:
+keep it server-side with the conversation, never in the patient's browser.
+
 Answer while it still needs information:
 
 ```json
-{ "status": "ask", "reply": "Thanks. Have you had any migraines with aura?", "state": { "chatFallbacks": 0 }, "turn": 2, "costUsd": 0.004, "ms": 6100 }
+{
+  "status": "ask",
+  "reply": "Thanks. Have you had any migraines with aura?",
+  "state": {
+    "chatFallbacks": 0,
+    "coverage": { "1": { "item": 1, "state": "answered", "answer": "Yes, at home in Orem", "negative": false } },
+    "gated": []
+  },
+  "turn": 2, "costUsd": 0.004, "ms": 6100
+}
 ```
 
 Answer once it has enough:

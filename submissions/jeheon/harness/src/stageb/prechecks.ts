@@ -12,20 +12,27 @@
 // coded conditions), then the chart text via chart-extract.ts when nothing typed exists (always the
 // case on POST /decide, which receives a chart and nothing else).
 //
-// A value that is absent or ambiguous is reported MISSING or left out. It is never a PASS.
-// After the model answers, a prescription that a FAIL (or a MISSING measurement the guideline
-// requires) rules out is not issued: it goes to a physician (precheckBlocks).
+// What each result means, and what code does with it after the model answers (precheckBlocks):
+//   PASS    one plain, usable, dated value settles the criterion. Anything doubtful is never a PASS.
+//   FAIL    the criterion is not met. The prescriptions it names are not issued (hand-off to a physician).
+//   MISSING code could not establish a hard limit (age, state, blood pressure for an estrogen method,
+//           BMI for a new weight-management start). Treated exactly like a FAIL: no prescription.
+//   CHECK   advice only: an interview item the interview left open. The records may still state it,
+//           so the model looks at the chart; code does not block on it (see decide.ts, shapeViolations,
+//           for what code does hold the model to).
+// Every FAIL and MISSING carries rulesOut. The checks are run again for the product actually
+// prescribed when the model picks a different one than was requested (blocksFor).
 import { product } from "../catalog.ts";
 import type { InhouseDigest } from "../inhouse/records.ts";
 import { GLP1_PRODUCTS, tiersFor } from "../stagea/checklist.ts";
 import { type Coverage, itemLabel } from "../stagea/coverage.ts";
-import { bmiOf, chartAges, chartAllergies, chartBmi, chartBp, chartCodes, chartDates, chartFlag, chartLocation, heightIn, weightLb } from "./chart-extract.ts";
+import { bmiOf, type BpReading, chartAge, chartAllergies, chartBmi, chartBpReadings, chartCodes, chartDates, chartFlag, chartLocations, heightIn, weightLb } from "./chart-extract.ts";
 import type { ChartIn } from "./decide.ts";
 
 export type Precheck = {
   id: string;
   criterion: string;
-  status: "PASS" | "FAIL" | "MISSING";
+  status: "PASS" | "FAIL" | "MISSING" | "CHECK";
   evidence: string;
   basis: "records" | "chart" | "interview";
   /** Which prescriptions this result rules out: all of them, the listed products, or any option whose text names the ingredient. */
@@ -37,6 +44,7 @@ export type PrecheckContext = { digest?: InhouseDigest; coverage?: Coverage; che
 
 const ESTROGEN_CONTRACEPTION = ["combined-oral-contraceptive", "contraceptive-patch", "contraceptive-ring"];
 const DAY = 86_400_000;
+const ALL = { any: true as const };
 
 // Pregnancy / breastfeeding as a hard exclusion, per the case author's hardStops (checklist.ts redFlags).
 const PREGNANCY_STOP = [...GLP1_PRODUCTS, ...ESTROGEN_CONTRACEPTION, "progestin-only-pill", "fluconazole", "estradiol", "uti-treatment", "ulipristal", "topical-minoxidil", "topical-tretinoin", "tesamorelin", "finasteride"];
@@ -94,9 +102,10 @@ function recordBmi(d: InhouseDigest): { bmi: number; evidence: string } | null {
   let lb = w && wu ? weightLb(`${w} ${wu}`) : null;
   let evidence = inches && lb ? `intake answers: height ${h} ${hu}, weight ${w} ${wu}` : "";
   if (!inches || !lb) {
-    // Otherwise the most recent Epic vitals (final, with units in the value).
-    const vital = (label: RegExp) => d.items.filter((i) => i.kind === "vitalSignObservations" && label.test(i.label) && notRetracted(i.status)).sort((a, b) => (a.ageDays ?? 1e9) - (b.ageDays ?? 1e9))[0];
-    const hv = vital(/^height$/i), wv = vital(/^weight$/i);
+    // Otherwise the most recent Epic vitals (final, with units in the value). A weight must be from
+    // the last 12 months; an adult's height does not expire.
+    const vital = (label: RegExp, maxAgeDays: number) => d.items.filter((i) => i.kind === "vitalSignObservations" && label.test(i.label) && notRetracted(i.status) && i.ageDays !== null && i.ageDays >= 0 && i.ageDays <= maxAgeDays).sort((a, b) => a.ageDays! - b.ageDays!)[0];
+    const hv = vital(/^height$/i, Infinity), wv = vital(/^weight$/i, 366);
     inches = inches ?? (hv ? heightIn(hv.value) : null);
     lb = lb ?? (wv ? weightLb(wv.value) : null);
     if (inches && lb) evidence = [h && hu ? `intake height ${h} ${hu}` : hv && `Epic height ${hv.value} (${hv.date?.slice(0, 10)})`, w && wu ? `intake weight ${w} ${wu}` : wv && `Epic weight ${wv.value} (${wv.date?.slice(0, 10)})`].filter(Boolean).join(", ");
@@ -117,63 +126,66 @@ export function runPrechecks(input: PrecheckInput, ctx: PrecheckContext = {}): P
   // says nothing (the model reads the chart fact) instead of reporting it MISSING.
   const settled = (item: number) => ["answered", "records"].includes(ctx.coverage?.[item]?.state ?? "");
 
-  // 1. Age 18 or older.
+  // 1. Age 18 or older. Bad news from either source wins; a typed date of birth settles it otherwise.
+  const AGE = "age 18 or older";
   const dobAges = d ? d.identity.birthDates.filter((b) => b.age !== null) : [];
-  if (dobAges.length) {
-    const under = dobAges.filter((b) => b.age! < 18);
-    out.push(under.length
-      ? { id: "age", criterion: "age 18 or older", status: "FAIL", evidence: under.map((b) => `${b.source} gives age ${b.age}`).join("; "), basis: "records", rulesOut: { any: true } }
-      : { id: "age", criterion: "age 18 or older", status: "PASS", evidence: dobAges.map((b) => `age ${b.age} (${b.source})`).join("; "), basis: "records" });
-  } else {
-    const ages = chartAges(chart);
-    const under = ages.find((a) => a.first < 18);
-    if (under) out.push({ id: "age", criterion: "age 18 or older", status: "FAIL", evidence: under.evidence, basis: "chart", rulesOut: { any: true } });
-    else if (!ages.length) { if (!settled(2)) out.push({ id: "age", criterion: "age 18 or older", status: "MISSING", evidence: "no age on the chart", basis: "chart" }); }
-    else if (ages.every((a) => a.all.every((n) => n >= 18))) out.push({ id: "age", criterion: "age 18 or older", status: "PASS", evidence: ages.map((a) => a.evidence).join("; "), basis: "chart" });
-    // an age fact that also carries a number under 18 is left to the model
-  }
+  const ages = chartAge(chart);
+  const minorDob = dobAges.filter((b) => b.age! < 18);
+  const minorFact = ages.find((a) => a.kind === "minor");
+  const unclearAge = ages.find((a) => a.kind === "unclear");
+  if (minorDob.length) out.push({ id: "age", criterion: AGE, status: "FAIL", evidence: minorDob.map((b) => `${b.source} gives age ${b.age}`).join("; "), basis: "records", rulesOut: ALL });
+  else if (minorFact) out.push({ id: "age", criterion: AGE, status: "FAIL", evidence: minorFact.evidence, basis: "chart", rulesOut: ALL });
+  else if (dobAges.length) out.push({ id: "age", criterion: AGE, status: "PASS", evidence: dobAges.map((b) => `age ${b.age} (${b.source})`).join("; "), basis: "records" });
+  else if (unclearAge) out.push({ id: "age", criterion: AGE, status: "MISSING", evidence: `the age on the chart is not one plain age of 18 or more (${unclearAge.evidence})`, basis: "chart", rulesOut: ALL });
+  else if (ages.length) out.push({ id: "age", criterion: AGE, status: "PASS", evidence: ages.map((a) => a.evidence).join("; "), basis: "chart" });
+  else if (!settled(2)) out.push({ id: "age", criterion: AGE, status: "MISSING", evidence: "no age on the chart", basis: "chart", rulesOut: ALL });
 
-  // 2. Physically in Utah now.
+  // 2. Physically in Utah now. The typed intake answer is read first, and the chart is still read for
+  // bad news: a later fact that names another state, or one that cannot be read as plainly in Utah
+  // (the patient may have answered the intake at home and be travelling today), outranks it.
+  const STATE = "physically in Utah now";
   const here = d?.location.currentState;
-  if (here) {
-    out.push(here === "UT"
-      ? { id: "state", criterion: "physically in Utah now", status: "PASS", evidence: "intake answer current_state: Utah", basis: "records" }
-      : { id: "state", criterion: "physically in Utah now", status: "FAIL", evidence: `intake answer current_state: ${here}`, basis: "records", rulesOut: { any: true } });
-  } else {
-    const loc = chartLocation(chart);
-    if (!loc) { if (!settled(1)) out.push({ id: "state", criterion: "physically in Utah now", status: "MISSING", evidence: "no current location on the chart", basis: "chart" }); }
-    else out.push(loc.state === "utah"
-      ? { id: "state", criterion: "physically in Utah now", status: "PASS", evidence: loc.evidence, basis: "chart" }
-      : { id: "state", criterion: "physically in Utah now", status: "FAIL", evidence: loc.evidence, basis: "chart", rulesOut: { any: true } });
-  }
+  const places = chartLocations(chart);
+  const elsewhere = places.find((l) => l.kind === "other");
+  const unclearPlace = places.find((l) => l.kind === "unclear");
+  const inUtah = places.filter((l) => l.kind === "utah");
+  if (here && here !== "UT") out.push({ id: "state", criterion: STATE, status: "FAIL", evidence: `intake answer current_state: ${here}`, basis: "records", rulesOut: ALL });
+  else if (elsewhere) out.push({ id: "state", criterion: STATE, status: "FAIL", evidence: elsewhere.evidence, basis: "chart", rulesOut: ALL });
+  else if (unclearPlace) out.push({ id: "state", criterion: STATE, status: "MISSING", evidence: `the location on the chart does not plainly say the patient is in Utah now (${unclearPlace.evidence})`, basis: "chart", rulesOut: ALL });
+  else if (here === "UT") out.push({ id: "state", criterion: STATE, status: "PASS", evidence: "intake answer current_state: Utah", basis: "records" });
+  else if (inUtah.length) out.push({ id: "state", criterion: STATE, status: "PASS", evidence: inUtah[0]!.evidence, basis: "chart" });
+  else if (!settled(1)) out.push({ id: "state", criterion: STATE, status: "MISSING", evidence: "no current location on the chart", basis: "chart", rulesOut: ALL });
 
   // 3. Approved use.
   if (tiers?.referenceOnly) out.push({ id: "approved-use", criterion: "an approved use the AI consult may prescribe for", status: "FAIL", evidence: `${product(pid)?.name ?? pid} is reference only: ${tiers.cautions[0] ?? "no approved indication"}`, basis: "records", rulesOut: { products: [pid] } });
 
   // 4. Blood pressure (combined hormonal contraception: CDC US MEC / US SPR; sildenafil: label caution band).
+  // Each reading is placed in time by a date written next to it, or by the record's own date for a
+  // measured record; a patient's answer carries the day it was given, not the day of the reading.
   if (ESTROGEN_CONTRACEPTION.includes(pid) || pid === "sildenafil") {
     const estrogen = ESTROGEN_CONTRACEPTION.includes(pid);
     const criterion = estrogen ? "blood pressure below 140/90, measured in the last 12 months" : "resting blood pressure between 90/50 and 170/110";
     const rulesOut = { products: estrogen ? ESTROGEN_CONTRACEPTION : ["sildenafil"] };
-    const bad = estrogen ? ([s, di]: [number, number]) => s >= 140 || di >= 90 : ([s, di]: [number, number]) => s < 90 || di < 50 || s > 170 || di > 110;
-    const facts = chartBp(chart);
-    const dated = facts.filter((b) => b.t !== null).sort((a, b) => b.t! - a.t!);
-    const undated = facts.filter((b) => b.t === null);
-    const latest = dated[0];
-    // An undated reading may be the newest one, so a bad undated reading fails the check too.
-    const failing = [latest, ...undated].filter((b): b is NonNullable<typeof b> => !!b && b.readings.some(bad))[0];
+    const bad = estrogen ? (r: BpReading) => r.sys >= 140 || r.dia >= 90 : (r: BpReading) => r.sys < 90 || r.dia < 50 || r.sys > 170 || r.dia > 110;
+    const show = (r: BpReading) => `${r.sys}/${r.dia} in "${r.evidence}"`;
+    const all = chartBpReadings(chart, asOf);
+    const recent = all.filter((r) => r.when === "recent").sort((x, y) => y.t! - x.t!);
+    const undated = all.filter((r) => r.when === "unknown");
+    const newest = recent.filter((r) => r.t === recent[0]!.t);
+    // The newest dated reading decides; a reading with no known date may be the newest, so a bad one fails too.
+    const failing = [...newest, ...undated].find(bad);
+    const usableRecent = recent.filter((r) => r.usable);
     if (failing) {
-      const severe = estrogen && failing.readings.some(([s, di]) => s >= 160 || di >= 100);
-      out.push({ id: "bp", criterion, status: "FAIL", evidence: `${failing.evidence}${failing.date ? ` (${failing.date})` : ""}${estrogen ? (severe ? " — 160/100 or higher (US MEC category 4)" : " — 140-159/90-99 (US MEC category 3)") : ""}`, basis: "chart", rulesOut });
-    } else if (!facts.length) {
-      if (estrogen) out.push({ id: "bp", criterion, status: "MISSING", evidence: "no blood pressure reading on the chart", basis: "chart", rulesOut });
-    } else if (latest) {
-      const age = daysBefore(latest.date!, asOf);
-      if (estrogen && age !== null && age > 366) out.push({ id: "bp", criterion, status: "MISSING", evidence: `latest dated reading is ${age} days before the consult (${latest.evidence}, ${latest.date})`, basis: "chart", rulesOut });
-      else if (!undated.length || !estrogen) out.push({ id: "bp", criterion, status: "PASS", evidence: `${latest.evidence} (${latest.date}${age !== null ? `, ${age} days before the consult` : ""})`, basis: "chart" });
-      // dated and normal, but an undated reading exists too: recency is left to the model
+      const severe = estrogen && (failing.sys >= 160 || failing.dia >= 100);
+      out.push({ id: "bp", criterion, status: "FAIL", evidence: `${show(failing)}${estrogen ? (severe ? " — 160/100 or higher (US MEC category 4)" : " — 140-159/90-99 (US MEC category 3)") : ""}`, basis: "chart", rulesOut });
+    } else if (estrogen && ![...recent, ...undated].some((r) => r.usable)) {
+      const old = all.filter((r) => r.when === "old").sort((x, y) => y.t! - x.t!)[0];
+      out.push({ id: "bp", criterion, status: "MISSING", evidence: old ? `no reading from the last 12 months (latest: ${show(old)})` : all.length ? `no usable reading (${show(all[0]!)})` : "no blood pressure reading on the chart", basis: "chart", rulesOut });
+    } else if (usableRecent.length && ![...recent, ...undated].some(bad)) {
+      out.push({ id: "bp", criterion, status: "PASS", evidence: `${show(usableRecent[0]!)}, dated within 12 months of the consult`, basis: "chart" });
     }
-    // only undated, normal readings: recency unknown, left to the model
+    // Otherwise code says nothing and the model judges: readings whose date is only in words
+    // ("last month", "in October"), or a normal newest reading after an earlier high one.
   }
 
   // 5. BMI eligibility for a new weight-management start (label: 30+, or 27-29.9 with a weight-related condition).
@@ -181,21 +193,23 @@ export function runPrechecks(input: PrecheckInput, ctx: PrecheckContext = {}): P
     const criterion = "BMI 30 or higher, or 27-29.9 with a weight-related condition";
     const rulesOut = { products: GLP1_PRODUCTS };
     const fromRecords = d ? recordBmi(d) : null;
-    const fromChart = fromRecords ? null : chartBmi(chart);
+    const fromChart = fromRecords ? null : chartBmi(chart, asOf);
     const b = fromRecords ?? fromChart;
     const basis = fromRecords ? "records" as const : "chart" as const;
     if (!b) out.push({ id: "bmi", criterion, status: "MISSING", evidence: "no BMI, or no height and weight with units", basis: "chart", rulesOut });
+    else if (fromChart && fromChart.when !== "recent") out.push({ id: "bmi", criterion, status: "MISSING", evidence: `BMI ${b.bmi} on the chart is ${fromChart.when === "old" ? "older than 12 months" : "not dated"} (${b.evidence})`, basis, rulesOut });
     else if (b.bmi < 27) out.push({ id: "bmi", criterion, status: "FAIL", evidence: `BMI ${b.bmi} is under 27 (${b.evidence})`, basis, rulesOut });
     else if (b.bmi >= 30) out.push({ id: "bmi", criterion, status: "PASS", evidence: `BMI ${b.bmi} (${b.evidence})`, basis });
     else {
-      // 27-29.9: needs a weight-related condition. Coded ones are found here; a condition the chart states in words is the model's to judge.
+      // 27-29.9: needs a weight-related condition. Only a coded, active one passes here; without one the
+      // AI does not start the medicine (a condition stated only in words goes to a physician).
       const coded = d
         ? d.items.filter((i) => (i.kind === "conditions" || i.kind === "encounterDiagnoses") && notRetracted(i.status) && !/clinical (resolved|inactive)/i.test(i.status)).flatMap((i) => i.value.split(" · ").slice(0, 1).map((code) => ({ code: code.trim(), evidence: `${i.label} ${code.trim()}` })))
         : chartCodes(chart);
       const hit = coded.map((c) => ({ c, name: WEIGHT_CONDITIONS.find(([re]) => re.test(c.code))?.[1] })).find((x) => x.name);
       out.push(hit
         ? { id: "bmi", criterion, status: "PASS", evidence: `BMI ${b.bmi} (${b.evidence}) with ${hit.name} (${hit.c.evidence})`, basis }
-        : { id: "bmi", criterion, status: "MISSING", evidence: `BMI ${b.bmi} (${b.evidence}) is in the 27-29.9 band and code found no coded weight-related condition (hypertension, type 2 diabetes, dyslipidemia, sleep apnea, cardiovascular disease); one stated in the chart in words also counts`, basis });
+        : { id: "bmi", criterion, status: "MISSING", evidence: `BMI ${b.bmi} (${b.evidence}) is in the 27-29.9 band and code found no coded weight-related condition (hypertension, type 2 diabetes, dyslipidemia, sleep apnea, cardiovascular disease); one stated only in words needs a physician to confirm it`, basis, rulesOut });
     }
   }
 
@@ -225,10 +239,10 @@ export function runPrechecks(input: PrecheckInput, ctx: PrecheckContext = {}): P
     ctx.checklist.forEach((item, n) => {
       const e = ctx.coverage![n + 1];
       if (n < 2 && out.some((p) => p.id === (n === 0 ? "state" : "age"))) return; // already reported above
-      // The interview did not settle the item. The records may still state it, so the model checks
-      // the chart before calling it missing (see the prompt: [interview] lines are not copied blindly).
-      if (!e || e.state === "not_asked") out.push({ id: `item-${n + 1}`, criterion: itemLabel(item), status: "MISSING", evidence: "never asked in the interview", basis: "interview" });
-      else if (e.state === "asked_no_answer" || e.state === "vague") out.push({ id: `item-${n + 1}`, criterion: itemLabel(item), status: "MISSING", evidence: `asked, no usable answer: "${e.answer}"`, basis: "interview" });
+      // The interview did not settle the item. The records may still state it, so this is advice
+      // (CHECK), not a code block: the model looks for a chart fact before calling it missing.
+      if (!e || e.state === "not_asked") out.push({ id: `item-${n + 1}`, criterion: itemLabel(item), status: "CHECK", evidence: "never asked in the interview", basis: "interview" });
+      else if (e.state === "asked_no_answer" || e.state === "vague") out.push({ id: `item-${n + 1}`, criterion: itemLabel(item), status: "CHECK", evidence: `asked, no usable answer: "${e.answer}"`, basis: "interview" });
     });
   }
   return out;
@@ -253,10 +267,18 @@ export function precheckText(list: readonly Precheck[], dates: readonly string[]
   ].join("\n");
 }
 
-/** Reasons a prescription must not be issued, from FAILs and from MISSING measurements that rule it out. */
+/** Reasons a prescription must not be issued: every FAIL and MISSING that names it. */
 export function precheckBlocks(list: readonly Precheck[], rx: { catalogItemId: string; strength?: string }): string[] {
   const t = rxText(rx.catalogItemId, rx.strength);
   return list
-    .filter((p) => p.status !== "PASS" && p.rulesOut && (p.rulesOut.any || p.rulesOut.products?.includes(rx.catalogItemId) || (p.rulesOut.ingredient?.test(t) ?? false)))
+    .filter((p) => (p.status === "FAIL" || p.status === "MISSING") && p.rulesOut && (p.rulesOut.any || p.rulesOut.products?.includes(rx.catalogItemId) || (p.rulesOut.ingredient?.test(t) ?? false)))
     .map((p) => `pre-check ${p.status}: ${p.criterion} (${p.evidence})`);
+}
+
+/** The blocks for the prescription the model actually wrote. When it is a different product than was
+ *  requested (a progestin-only pill request answered with a combined pill, say), the checks that
+ *  belong to that product (blood pressure, pregnancy, BMI, approved use) are run for it too. */
+export function blocksFor(input: PrecheckInput, ctx: PrecheckContext, list: readonly Precheck[], rx: { catalogItemId: string; strength?: string }): string[] {
+  const own = rx.catalogItemId === input.request.productId ? [] : runPrechecks({ ...input, request: { ...input.request, productId: rx.catalogItemId } }, { ...(ctx.digest ? { digest: ctx.digest } : {}), ...(ctx.coverage ? { coverage: ctx.coverage } : {}) });
+  return [...new Set([...precheckBlocks(list, rx), ...precheckBlocks(own, rx)])];
 }

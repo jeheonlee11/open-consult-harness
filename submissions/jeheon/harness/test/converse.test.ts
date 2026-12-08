@@ -64,8 +64,42 @@ describe("/v1/converse (mock model)", () => {
     assert.equal(first.status, "ask");
     if (first.status !== "ask") return;
     assert.equal(first.state.chatFallbacks, 0);
-    const next = await converse(ConverseIn.parse({ ...c, state: { chatFallbacks: 1, unknownKey: 5 }, messages: [{ role: "patient", text: c.opening }, { role: "assistant", text: first.reply }, { role: "patient", text: "ok" }] }));
-    assert.ok(next.status === "decided" || "chatFallbacks" in next.state);
+    // Sent back with the first message again, the carried values are what the consult starts from.
+    const entry = { item: 3, state: "answered", answer: "no", negative: true };
+    const again = await converse(ConverseIn.parse({ ...c, state: { chatFallbacks: 1, coverage: { "3": entry }, gated: [3], unknownKey: 5 }, messages: [{ role: "patient", text: c.opening }] }));
+    assert.equal(again.status, "ask");
+    if (again.status !== "ask") return;
+    assert.equal(again.state.chatFallbacks, 1);
+    assert.deepEqual((again.state.coverage as Record<string, unknown>)["3"], entry);
+    assert.deepEqual(again.state.gated, [3]);
+    assert.equal("unknownKey" in again.state, false, "keys the API does not own are not carried");
+  });
+
+  it("drops a carried key that does not have the exact shape (audit: state.coverage was restored unchecked)", async () => {
+    const c = ctx("coc-1");
+    const ask = async (state: Record<string, unknown>) => {
+      const out = await converse(ConverseIn.parse({ ...c, state, messages: [{ role: "patient", text: c.opening }] }));
+      assert.equal(out.status, "ask");
+      return out.status === "ask" ? out.state : {};
+    };
+    const good = { item: 3, state: "answered", answer: "no", negative: true };
+    for (const [why, coverage] of Object.entries({
+      "answer is not text": { "3": { ...good, answer: 5 } },
+      "unknown state word": { "3": { ...good, state: "confirmed_by_doctor" } },
+      "extra field": { "3": { ...good, source: "epic" } },
+      "key and item disagree": { "4": good },
+      "not an item number": { nitrates: good },
+      "an array": [good],
+      "a string": "all answered",
+    })) assert.deepEqual((await ask({ coverage })).coverage, {}, why);
+    assert.equal((await ask({ chatFallbacks: "1" })).chatFallbacks, 0);
+    assert.equal((await ask({ chatFallbacks: -3 })).chatFallbacks, 0);
+    assert.deepEqual((await ask({ gated: [3, "4"] })).gated, []);
+    // One bad key does not take the good ones down with it.
+    const mixed = await ask({ chatFallbacks: 1, coverage: "bad", gated: [2] });
+    assert.equal(mixed.chatFallbacks, 1);
+    assert.deepEqual(mixed.coverage, {});
+    assert.deepEqual(mixed.gated, [2]);
   });
 
   it("joins back-to-back messages from one side and drops empty ones", () => {

@@ -137,7 +137,7 @@ Object.assign(CHECKLIST, {
   testosterone: [
     "symptoms (low energy, low sex drive, erection changes) and how long",
     "two separate early-morning total testosterone results (values and dates)",
-    "hematocrit and PSA results (values and dates)",
+    "hematocrit, and PSA when age-appropriate (values and dates)",
     "wanting children now or in the next few years",
     "prostate or breast cancer history",
     "sleep apnea (treated or not), heart failure, or a heart attack or stroke in the last 6 months",
@@ -159,7 +159,7 @@ Object.assign(CHECKLIST, {
   sildenafil: [
     "any nitrate use (nitroglycerin, isosorbide, recreational 'poppers') or riociguat",
     "chest pain, a heart attack or stroke in the last 6 months, and whether two flights of stairs are manageable",
-    "blood pressure, and alpha-blocker (such as tamsulosin) or HIV or antifungal medicine use",
+    "blood pressure, and alpha-blocker (such as tamsulosin) or strong CYP3A4 inhibitor use (such as ritonavir, ketoconazole or clarithromycin)",
     "retinitis pigmentosa or past sudden vision loss",
     "when the erection problem started and in what situations",
   ],
@@ -302,20 +302,20 @@ export const TIERS: Record<string, Tiers> = {
     cautions: ["PSA elevated for age or rising", "untreated severe sleep apnea", "heart failure, or a heart attack or stroke in the past 6 months", "Schedule III controlled substance: telehealth prescribing rules apply (physician)"],
     optional: [],
     mustShow: {
-      new: ["symptoms of testosterone deficiency", "two separate early-morning total testosterone results below 300 ng/dL", "hematocrit and PSA results"],
+      new: ["symptoms of testosterone deficiency", "two separate early-morning total testosterone results below 300 ng/dL", "a hematocrit result, and a PSA result when age-appropriate"],
       refill: ["a testosterone level and hematocrit since starting (3-6 months after the start, then yearly)"],
     },
   },
   finasteride: {
     redFlags: ["a female patient who is or may become pregnant", "sudden, patchy or scarring hair loss (in-person evaluation)"],
     cautions: ["depression or suicidal thoughts", "PSA screening: finasteride lowers PSA by about half", "prior sexual side effects", "liver disease"],
-    optional: ["liver disease", "family history of hair loss"],
+    optional: ["liver disease"],
     mustShow: { new: ["male pattern hair loss in a man (pattern and duration)"], refill: [] },
   },
   "topical-minoxidil": {
     redFlags: ["sudden, patchy or scarring hair loss (in-person evaluation)", "pregnancy or breastfeeding"],
     cautions: ["heart disease", "scalp dermatitis"],
-    optional: ["family history of hair loss"],
+    optional: [],
     mustShow: { new: ["pattern hair loss (pattern and duration)"], refill: [] },
   },
   sildenafil: {

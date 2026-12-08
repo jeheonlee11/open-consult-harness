@@ -19,6 +19,7 @@ import { z } from "zod";
 import { ConsultStart, defer, type Decision } from "../contract.ts";
 import { isInhouseRecords } from "../inhouse/records.ts";
 import { type ChartIn } from "../stageb/decide.ts";
+import { ItemState } from "../stagea/coverage.ts";
 import { DISCLOSURE, inhouseTurn, fixedQuestion, HARD_TURNS, openInhouse } from "../stagea/flow.ts";
 
 export const Message = z.object({ role: z.enum(["patient", "assistant"]), text: z.string() });
@@ -44,6 +45,13 @@ export class BadRequest extends Error {}
  *  already settled). The caller stores them with the conversation and sends them back as `state`;
  *  they are plain JSON. Only these keys are read back, and only when the consult has them. */
 export const STATE_KEYS = ["chatFallbacks", "coverage", "gated"] as const;
+const itemNo = z.number().int().min(1).max(60);
+/** The exact shape of each carried key. `coverage` maps a checklist item number to that item's scorecard entry. */
+const STATE_SHAPE = {
+  chatFallbacks: z.number().int().min(0).max(20),
+  coverage: z.record(z.string().regex(/^[1-9]\d?$/), z.strictObject({ item: itemNo, state: ItemState, answer: z.string().max(2_000), negative: z.boolean(), clarified: z.number().int().min(0).max(10).optional() })).refine((r) => Object.entries(r).every(([k, e]) => Number(k) === e.item), "key and item number must agree"),
+  gated: z.array(itemNo).max(60),
+} as const;
 const pickState = (c: object): Record<string, unknown> =>
   Object.fromEntries(STATE_KEYS.filter((k) => k in c).map((k) => [k, (c as Record<string, unknown>)[k]]));
 
@@ -95,13 +103,16 @@ export async function converse(input: ConverseIn): Promise<ConverseOut> {
   const fixedFor: (productId: string, kind?: "new" | "refill") => string = fixedQuestion;
   const fixed = fixedFor(start.request.productId, start.request.kind);
   if (fixed && history.some((m) => m.role === "assistant" && m.text.includes(fixed.split("\n")[0]!))) c.chatFallbacks = 1;
-  // Restore the carried state from the previous answer (wins over the guesses above).
+  // Restore the carried state from the previous answer (wins over the guesses above). Each key is
+  // checked against its exact shape and dropped whole when it does not fit (the consult then runs as
+  // if no state was sent: it may re-ask an item, it never crashes or charts a malformed entry).
+  // Trust model: the caller holds the state, as it holds the messages and the records. A caller that
+  // rewrites `state.coverage` can no more than a caller that rewrites the patient's messages, so the
+  // state is validated for shape, not signed. See API.md ("Who is trusted").
   for (const k of STATE_KEYS) {
-    if (input.state && k in input.state && k in c) {
-      const cur = (c as unknown as Record<string, unknown>)[k];
-      const v = input.state[k];
-      if (typeof v === typeof cur && Array.isArray(v) === Array.isArray(cur)) (c as unknown as Record<string, unknown>)[k] = structuredClone(v);
-    }
+    if (!input.state || !(k in input.state) || !(k in c)) continue;
+    const ok = STATE_SHAPE[k].safeParse(input.state[k]);
+    if (ok.success) (c as unknown as Record<string, unknown>)[k] = structuredClone(ok.data);
   }
 
   let out: Awaited<ReturnType<typeof inhouseTurn>>;

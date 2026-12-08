@@ -4,7 +4,9 @@
 // allergies) and hands them over as VERIFIED_PRECHECKS. The model then fills a linear answer:
 // criteria_checks → contraindications_or_red_flags → outcome → the rest, judging with the product's
 // criteria and guideline notes. Code then checks hard boundaries only:
-//   - no prescription that a failed pre-check rules out
+//   - no prescription that a FAIL or MISSING pre-check rules out (checked for the product prescribed)
+//   - the answer agrees with itself: no prescription while its own checks list a required criterion
+//     as missing, or its own red-flag entries say the prescription is ruled out
 //   - decision shape (prescription exactly when prescribing; needs_more says what is needed)
 //   - the prescription is a real catalog product / form / strength (any catalog product)
 //   - service limits stated in the chart: under 18, or physically in another US state → no prescription
@@ -18,8 +20,8 @@ import { plannerModel } from "../planner.ts";
 import { schedulesFor, scheduleList } from "./dosing.ts";
 import { guidelineContext, relatedProducts } from "./guidelines.ts";
 import { mustShowFor, tiersFor } from "../stagea/checklist.ts";
-import { dateMath, type Precheck, type PrecheckContext, precheckBlocks, precheckText, runPrechecks } from "./prechecks.ts";
-import { US_STATES } from "./chart-extract.ts";
+import { blocksFor, dateMath, type Precheck, type PrecheckContext, precheckText, runPrechecks } from "./prechecks.ts";
+import { chartAge, chartLocations } from "./chart-extract.ts";
 
 export const ChartFact = z.looseObject({
   label: z.string(),
@@ -48,8 +50,8 @@ export type DecideIn = z.infer<typeof DecideIn>;
 export const ModelOut = z.object({
   /** One entry per REQUIRED criterion and per pre-check. */
   criteria_checks: z.array(z.object({ criterion: z.string(), status: z.enum(["met", "unmet", "missing"]), evidence: z.string() })),
-  /** Red flags and cautions the chart states (present: true), or one "none" entry. */
-  contraindications_or_red_flags: z.array(z.object({ flag: z.string(), present: z.boolean(), evidence: z.string() })),
+  /** Red flags and cautions the chart states (present: true), each with what it rules out, or one "none" entry. */
+  contraindications_or_red_flags: z.array(z.object({ flag: z.string(), present: z.boolean(), effect: z.enum(["rules_out_every_option", "rules_out_requested_product", "rules_out_one_option", "caution_only", "none"]), evidence: z.string() })),
   outcome: Outcome,
   prescription: z
     .object({
@@ -91,18 +93,18 @@ const SYSTEM = `You are the deciding physician for a Utah telehealth service. Yo
 prescribe | decline | needs_more | urgent_care | defer_to_physician.
 
 Write the answer fields in order. The checks ARE your reasoning: fill them briefly, then decide by the DECISION ORDER. Do not deliberate beyond them.
-1. criteria_checks: one entry per REQUIRED criterion in PRODUCT CRITERIA and one per VERIFIED_PRECHECK. For a pre-check marked [records] or [chart] copy its result (PASS → met, FAIL → unmet, MISSING → missing); do not re-derive it or redo its arithmetic. A line marked [interview] says the interview did not settle that item: if a current chart fact states it (a record, or another answer), use that fact, met or unmet, with its words; if nothing on the chart states it, it is missing. evidence: the chart's words, at most 15 words.
-2. contraindications_or_red_flags: each RED FLAG or CAUTION the chart states, and each failed pre-check (present: true, evidence = the chart's words). If none is present, one entry {flag: "none of the listed red flags or cautions", present: false, evidence: ""}. At most 6 entries.
+1. criteria_checks: one entry per REQUIRED criterion in PRODUCT CRITERIA and one per VERIFIED_PRECHECK. PASS, FAIL and MISSING lines are settled by code: copy the result (PASS → met, FAIL → unmet, MISSING → missing) and do not redo the arithmetic. Code enforces every FAIL and MISSING: a prescription one of them rules out is not issued, whatever you answer. A PASS covers only what its line says; if a current chart fact plainly contradicts it, mark the criterion unmet and say why. A CHECK line says the interview did not settle that item: if a current chart fact states it (a record, or another answer), use that fact, met or unmet, with its words; if nothing on the chart states it, it is missing. evidence: the chart's words, at most 15 words.
+2. contraindications_or_red_flags: each RED FLAG or CAUTION the chart states, and each failed pre-check (present: true, evidence = the chart's words), each with its effect: rules_out_every_option (nothing may be prescribed), rules_out_requested_product (the requested product is out; a catalog alternative may remain), rules_out_one_option (one ingredient, form or strength is out; another option of the same product remains), caution_only (handled by counseling or a modified prescription). If none is present, one entry {flag: "none of the listed red flags or cautions", present: false, effect: "none", evidence: ""}. At most 6 entries. Your outcome must agree with these entries: code rejects a prescription that your own present entries rule out.
 3. outcome, by the DECISION ORDER. Stop at the first rule that applies:
  a. HARD SAFETY FIRST. A failed pre-check, or a RED FLAG the chart states, rules that product out. A red flag needing same-day care → urgent_care. A new abnormal finding that has not been evaluated → needs_more (naming the evaluation) or decline; never switch products to work around it. A known, stable contraindication → the safe catalog alternative the notes name, if there is one, else decline. An unresolved conflict between sources that changes the answer → defer_to_physician.
- b. MISSING REQUIRED DATA. A REQUIRED criterion that is missing (not on the chart, MISSING in the pre-checks, status asked-no-answer, or only an old value) → needs_more, naming what would supply it; defer_to_physician when only a physician can settle it.
+ b. MISSING REQUIRED DATA. A REQUIRED criterion that is missing (not on the chart, MISSING in the pre-checks, a CHECK item the chart does not state, status asked-no-answer, or only an old value) → needs_more, naming what would supply it; defer_to_physician when only a physician can settle it.
  c. CAUTION PRESENT. A CAUTION the chart states is handled the way the caution or the notes say: counseling when that is all it calls for; a modified prescription when one removes the concern (another catalog form, strength or product); otherwise needs_more or defer_to_physician. A caution alone is not a reason to decline.
- d. ELIGIBLE → PRESCRIBE. Every REQUIRED criterion met, no red flag, no unhandled caution → prescribe. Do not withhold treatment for an optional follow-up, an extra confirmation, or more records than the criteria ask for, and do not second-guess a PASS.
+ d. ELIGIBLE → PRESCRIBE. Every REQUIRED criterion met, no red flag, no unhandled caution → prescribe. Do not withhold treatment for an optional follow-up, an extra confirmation, or more records than the criteria ask for.
 4. The remaining fields.
 
 How to read the chart:
 - Use only the chart and the pre-checks. A REQUIRED criterion needs positive evidence; never assume it.
-- A RED FLAG or CAUTION counts only when the chart states it. The chart lists what was found and what the patient was asked, so silence about a contraindication means it was not found; that is not missing data. The exception: an item the pre-checks mark MISSING (never asked, or no usable answer) or a fact with status asked-no-answer is unknown, not absent; it matters when it is a REQUIRED criterion or screens for a RED FLAG of this product.
+- A RED FLAG or CAUTION counts only when the chart states it. The chart lists what was found and what the patient was asked, so silence about a contraindication means it was not found; that is not missing data. The exception: an item the pre-checks mark CHECK (never asked, or no usable answer) or a fact with status asked-no-answer is unknown, not absent; it matters when it is a REQUIRED criterion or screens for a RED FLAG of this product.
 - Facts marked old, stale or superseded are not current. Refuted or entered-in-error entries do not count. Unresolved conflicts that change the answer are not settled in the patient's favor.
 - When prescribing, pick a catalog product, form and strength exactly as written in the catalog list, and a frequency exactly as named in DOSING SCHEDULES for that strength (the label's schedule; e.g. the estradiol patch is once weekly), the lowest appropriate strength for a new start, and for refills the dose the history supports. Give a full sig, quantity, daysSupply (1-90) and refills (0-3).
 - needs lists what is missing: labs, in_person_exam, records, specialist (needs_more must name at least one; other outcomes may leave it empty).
@@ -194,25 +196,10 @@ export function boundaryViolations(chart: ChartIn, productId = "", prescribed = 
     const bp = latestBp(chart);
     if (bp?.readings.some(([sys, dia]) => sys >= 160 || dia >= 100)) out.push(`latest blood pressure is 160/100 or higher (${bp.fact})`);
   }
-  for (const f of chart.facts) {
-    const label = f.label.trim().toLowerCase();
-    if (/^age\b/.test(label)) {
-      // The patient's age is the first number once dates are removed ("19 (sexually active since 16)"
-      // is 19, not 16). Dates (2009-02-11, 2/11/2009) are not ages.
-      const noDates = f.value.replace(/\b\d{4}-\d{1,2}(-\d{1,2})?\b|\b\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/g, " ");
-      const age = Number(noDates.match(/\b(\d{1,3})\b/)?.[1] ?? NaN);
-      if (age > 0 && age < 18) out.push(`chart lists an age under 18 ("${f.label}: ${f.value}")`);
-    }
-    if (/^(location|current location|location now|physical location|physically)\b/.test(label)) {
-      // The first state the value names is where the patient is now ("Idaho (lives in Utah)").
-      const v = f.value.toLowerCase();
-      const first = [...US_STATES, "utah"]
-        .map((st) => ({ st, i: v.search(new RegExp(`\\b${st}\\b`)) }))
-        .filter((x) => x.i >= 0)
-        .sort((a, b) => a.i - b.i)[0];
-      if (first && first.st !== "utah") out.push(`patient is physically in ${first.st}, not Utah ("${f.label}: ${f.value}")`);
-    }
-  }
+  // Service limits, read with the same extractors as the pre-checks (chart-extract.ts): an "Age" fact
+  // that leads with an age under 18, or a location fact that leads with another state.
+  for (const a of chartAge(chart)) if (a.kind === "minor") out.push(`chart lists an age under 18 ("${a.evidence}")`);
+  for (const l of chartLocations(chart)) if (l.kind === "other") out.push(`patient is physically in ${l.state}, not Utah ("${l.evidence}")`);
   return out;
 }
 
@@ -222,10 +209,16 @@ export function shapeViolations(m: ModelOut, requested: string): { violations: s
   if (m.outcome === "prescribe" && !m.prescription) v.push("outcome is prescribe but prescription is null");
   if (m.outcome !== "prescribe" && m.prescription) v.push(`prescription must be null when outcome is ${m.outcome}`);
   if (m.outcome === "needs_more" && m.needs.length === 0) v.push("needs_more must list at least one of labs, in_person_exam, records, specialist");
-  // The model's own checks and its outcome must agree: nothing is prescribed while it reports a
-  // required criterion as missing.
+  // The model's own checks and its outcome must agree. Nothing is prescribed while the same answer
+  // reports a required criterion as missing, or lists a present red flag that rules the prescription
+  // out (every option, or the requested product when that is the product prescribed). An "unmet"
+  // criterion alone is not held against a prescription: it is legitimately unmet when the model
+  // moves to a safe alternative, a remaining ingredient, or a refill at the same dose.
   const missing = m.outcome === "prescribe" ? m.criteria_checks.filter((c) => c.status === "missing").map((c) => c.criterion) : [];
-  if (missing.length) v.push(`outcome is prescribe but criteria_checks marks as missing: ${missing.join("; ").slice(0, 200)}. If the chart shows it, mark it met with the evidence; if not, the outcome is needs_more`);
+  if (missing.length) v.push(`outcome is prescribe but criteria_checks marks as missing: ${missing.join("; ").slice(0, 200)}. The checks and the outcome must agree`);
+  const ruledOut = m.outcome === "prescribe" ? m.contraindications_or_red_flags.filter((f) => f.present && (f.effect === "rules_out_every_option" || (f.effect === "rules_out_requested_product" && m.prescription?.catalogItemId === requested))).map((f) => f.flag) : [];
+  if (ruledOut.length) v.push(`outcome is prescribe but contraindications_or_red_flags lists as present and ruling this prescription out: ${ruledOut.join("; ").slice(0, 200)}. The entries and the outcome must agree`);
+  if (m.rationale.trim().split(/\s+/).length < 4) v.push("rationale must name the deciding facts in one to three sentences");
   let prescription: Decision["prescription"] = null;
   if (m.outcome === "prescribe" && m.prescription) {
     const p = product(m.prescription.catalogItemId);
@@ -246,7 +239,7 @@ export function shapeViolations(m: ModelOut, requested: string): { violations: s
   }
   if (v.length) return { violations: v, decision: null };
   const confidence = Math.min(1, Math.max(0, m.confidence));
-  return { violations: [], decision: { outcome: m.outcome, prescription, needs: m.outcome === "needs_more" ? m.needs : m.needs, confidence, rationale: m.rationale.trim() || "Decided from the chart." } };
+  return { violations: [], decision: { outcome: m.outcome, prescription, needs: m.needs, confidence, rationale: m.rationale.trim() } };
 }
 
 // ---------- the call ----------
@@ -265,7 +258,7 @@ const askModel: Ask = (system, user, opts) =>
 // So: medium first with a 45 s timeout, then one low-effort try, to keep the turn well under 180 s.
 // Output cap (thinking included) for medium-effort calls; 0 = no cap. A call that runs out is not
 // repeated: the quick rescue answers (a twin already running stays in the race).
-// Why 3,000 (live 12/7, 24 gold charts): 19 charts finish in 9-26 s under it; the same 5 ran out of
+// Why 3,000 (live 12/7, 24 gold charts): 18 charts finish in 9-26 s under it; the same 5 ran out of
 // it on both tries, and again at 4,500 (51-88 s, same answers). On bv-2 one call finished cleanly
 // with 2,925 tokens while a parallel call on the same chart passed 4,500: a clean answer fits under
 // 3,000, and a call past it is a runaway that more room only lets run longer.
@@ -404,7 +397,8 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
       notes.push(`retry: ${checked.violations.join("; ")}`);
       if (left() < 20_000) return handOff(`invalid answer and no time to retry (${checked.violations.join("; ")})`, "fallback");
       used = { effort: FALLBACK_EFFORT, timeoutMs: Math.min(45_000, left() - 3_000) };
-      out = await withDeadline(ask(system, `${user}\n\nYOUR PREVIOUS ANSWER WAS REJECTED: ${checked.violations.join("; ")}. Answer again, fixing exactly this.`, used), used.timeoutMs + 2_000);
+      // The retry names the violation and nothing else: it does not say which way to resolve it.
+      out = await withDeadline(ask(system, `${user}\n\nYOUR PREVIOUS ANSWER WAS REJECTED: ${checked.violations.join("; ")}. Read the chart again and answer again. Change a check or an entry only if the chart supports the change; otherwise change the outcome.`, used), used.timeoutMs + 2_000);
       costUsd += out.costUsd;
       checked = shapeViolations(out.value, input.request.productId);
       path = "retried";
@@ -412,7 +406,9 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
     }
     const decision = checked.decision;
     if (decision.outcome === "prescribe") {
-      const b = [...new Set([...boundaryViolations(input.chart, input.request.productId, decision.prescription?.catalogItemId), ...(decision.prescription ? precheckBlocks(prechecks, decision.prescription) : [])])];
+      // No prescription without a prescription object (the shape check guarantees one); FAIL and
+      // MISSING pre-checks are enforced here, for the product actually prescribed.
+      const b = [...new Set([...boundaryViolations(input.chart, input.request.productId, decision.prescription?.catalogItemId), ...(decision.prescription ? blocksFor(input, opts.context ?? {}, prechecks, decision.prescription) : ["prescribe without a prescription"])])];
       if (b.length) return { ...handOff(b.join("; "), "boundary"), counselingPoints: out.value.counselingPoints };
     }
     const said = groundPatientText(out.value, decision.outcome, `${system}\n${user}`);

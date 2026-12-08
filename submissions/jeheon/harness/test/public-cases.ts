@@ -7,5 +7,10 @@ import { fullRecords } from "../../../../arena/src/records-view.ts";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const withRecords = <T>(c: T): T => {
   const x = c as any;
-  return (x && !x.records && x.recordsRef ? { ...x, records: fullRecords(x) } : c) as T;
+  if (!(x && !x.records && x.recordsRef)) return c;
+  const records = fullRecords(x) as any;
+  // Same shape the live assembler (src/intake/assemble.ts) builds: every matched record id is this patient.
+  const ids: string[] = x.recordsRef.epicPatientIds ?? [];
+  if (records.epic?.records && ids.length > 1) records.epic.records.linkedPatientIds = ids.slice(1);
+  return { ...x, records } as T;
 };

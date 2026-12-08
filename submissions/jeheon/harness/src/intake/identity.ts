@@ -49,8 +49,22 @@ const cleanName = (s: string | null | undefined): string | null => {
   return t.length >= 1 && t.length <= 60 && !/\d/.test(t) ? t : null;
 };
 
+/**
+ * Any Unicode decimal digit (Arabic-Indic ٨, Persian ۸, Devanagari ८, full-width ８, ...) → ASCII 0-9,
+ * so a phone, ZIP or birth date typed in another script is read, not erased. Unicode keeps each
+ * script's digits 0-9 in consecutive code points, so a digit's value is its distance from the run start, mod 10.
+ */
+export const asciiDigits = (s: string): string =>
+  s.normalize("NFKC").replace(/\p{Nd}/gu, (ch) => {
+    const cp = ch.codePointAt(0)!;
+    if (cp >= 48 && cp <= 57) return ch;
+    let start = cp;
+    while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
+    return String((cp - start) % 10);
+  });
+
 export function cleanDate(s: string | null | undefined, asOf: string): string | null {
-  const m = (s ?? "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const m = asciiDigits(s ?? "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return null;
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
   const dt = new Date(Date.UTC(y, mo - 1, d));
@@ -60,12 +74,12 @@ export function cleanDate(s: string | null | undefined, asOf: string): string | 
 }
 
 export const cleanZip = (s: string | null | undefined): string | null => {
-  const d = (s ?? "").replace(/\D/g, "");
+  const d = asciiDigits(s ?? "").replace(/\D/g, "");
   return d.length === 5 || d.length === 9 ? d.slice(0, 5) : null;
 };
 
 export const cleanPhone = (s: string | null | undefined): string | null => {
-  let d = (s ?? "").replace(/\D/g, "");
+  let d = asciiDigits(s ?? "").replace(/\D/g, "");
   if (d.length === 11 && d.startsWith("1")) d = d.slice(1);
   return d.length === 10 ? d : null;
 };

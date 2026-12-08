@@ -12,7 +12,7 @@ import { mergeCoverage } from "../src/stagea/coverage.ts";
 import { chartAge, chartAllergies, chartBmi, chartBpReadings, chartCodes, chartFlag, chartLocations, dateSpans, heightIn, weightLb, whenIs } from "../src/stageb/chart-extract.ts";
 import { type Ask, buildPrompt, criteriaText, decideFromChart, type DecideIn, ModelOut } from "../src/stageb/decide.ts";
 import { dateMath, type Precheck, precheckBlocks, precheckText, runPrechecks } from "../src/stageb/prechecks.ts";
-import { withRecords } from "./public-cases.ts";
+import { typedCase, withRecords } from "./public-cases.ts";
 
 type F = { label: string; value: string; date?: string | null; status?: string; source?: string };
 const chart = (...facts: F[]) => ({ facts: facts.map((f) => ({ source: "test", date: null, status: "current", quote: "", ...f })), conflicts: [] });
@@ -228,7 +228,7 @@ describe("pre-checks: boundaries", () => {
     assert.equal(get(run("uti-treatment", [{ label: "Location now", value: "Utah" }, { label: "Current physical location", value: "Reno, Nevada today" }]), "state")!.status, "FAIL", "two location facts: the other-state one wins");
   });
   it("state: a typed intake answer of Utah does not outrank a chart fact that puts the patient elsewhere, or that is unclear", () => {
-    const d = digestInhouseRecords(load("coc-2").records, load("coc-2").asOf);
+    const d = digestInhouseRecords(typedCase("coc-2").records, typedCase("coc-2").asOf);
     assert.equal(d.location.currentState, "UT");
     const ctx = { digest: d };
     assert.equal(get(run("combined-oral-contraceptive", [], "new", ctx), "state")!.status, "PASS");
@@ -344,7 +344,7 @@ describe("pre-checks: boundaries", () => {
     assert.equal(bmi({ label: "Weight", value: "was 250 lb last year, now 170 lb", ...D }, { label: "Height", value: "64 in" }).status, "MISSING", "BMI 29.2 from today's weight, not 42.9 from last year's");
   });
   it("BMI from typed record fields: the intake's height and weight answers with their unit answers; an Epic weight must be from the last 12 months", () => {
-    const cs = load("estradiol-4");
+    const cs = typedCase("estradiol-4");
     const d = digestInhouseRecords(cs.records, cs.asOf);
     const a = Object.fromEntries(d.request.answers.map((x) => [x.id, x.answer]));
     assert.ok(a.height && a.weight && a.height_unit && a.weight_unit, "this record set has typed height and weight");

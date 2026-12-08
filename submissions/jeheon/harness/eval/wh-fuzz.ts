@@ -6,7 +6,9 @@ import { digestInhouseRecords, renderDigest } from "../src/inhouse/records.ts";
 import { groundChart, recordBounds } from "../src/stagea/flow.ts";
 import { boundaryViolations } from "../src/stageb/decide.ts";
 
-const dir = new URL("../../../../arena/cases/public/", import.meta.url);
+// Round 2 records with the typed intake form (snapshot of the organizer's synthetic data before round 3):
+// the round 3 public cases keep records on the records server and have no typed answers to vary.
+const dir = new URL("../test/fixtures/round2/", import.meta.url);
 const cases = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(new URL(f, dir), "utf8"))).filter((c) => c.records?.schemaVersion === "challenge.inhouse-records.v1");
 type Fam = { n: number; fail: string[] };
 const fams: Record<string, Fam> = {};

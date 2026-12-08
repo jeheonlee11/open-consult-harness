@@ -14,3 +14,13 @@ export const withRecords = <T>(c: T): T => {
   if (records.epic?.records && ids.length > 1) records.epic.records.linkedPatientIds = ids.slice(1);
   return { ...x, records } as T;
 };
+
+// Round 2 records with the typed intake form (answer ids, state, height/weight), snapshotted from main
+// before round 3 (organizer's synthetic data, commit b11aece). The round 2 /decide and /v1/converse paths
+// still accept this shape, so the parser, pre-check and fuzzer tests for typed answers run on these.
+import { readdirSync as _rd, readFileSync as _rf } from "node:fs";
+const typedDir = new URL("./fixtures/round2/", import.meta.url);
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const typedCase = (id: string): any => JSON.parse(_rf(new URL(`${id}.json`, typedDir), "utf8"));
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const typedCases = (): any[] => _rd(typedDir).filter((f) => f.endsWith(".json")).sort().map((f) => typedCase(f.replace(/\.json$/, "")));

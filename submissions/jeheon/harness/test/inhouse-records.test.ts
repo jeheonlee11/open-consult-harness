@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { ConsultStart } from "../src/contract.ts";
 import { digestInhouseRecords, isInhouseRecords, renderDigest, stateCode } from "../src/inhouse/records.ts";
 import { parseRecords, products } from "../src/safety/index.ts";
-import { withRecords } from "./public-cases.ts";
+import { typedCase, typedCases, withRecords } from "./public-cases.ts";
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), "../../../../arena/cases/public");
 type Fact = { id: string; label: string; value: string; source: string; keys: string[]; hiddenFactId?: string };
@@ -48,7 +48,8 @@ describe("new record format: parser", () => {
   });
 
   it("pairs intake answers with their question text", () => {
-    const d = digestInhouseRecords(cases.find((c) => c.id === "coc-1")!.records, cases.find((c) => c.id === "coc-1")!.asOf);
+    const c1 = typedCase("coc-1");
+    const d = digestInhouseRecords(c1.records, c1.asOf);
     assert.equal(d.request.answers.find((a) => a.id === "C5")?.question, "Your most recent blood pressure reading and when it was taken.");
   });
 
@@ -103,8 +104,8 @@ describe("new record format: parser", () => {
 });
 
 describe("new record format: v0 adapter for the safety layer", () => {
-  it("every case passes the contract and the record parser", () => {
-    for (const c of cases) {
+  it("every case passes the contract and the record parser (typed round 2 intake)", () => {
+    for (const c of typedCases() as Case[]) {
       const s = ConsultStart.parse({ asOf: c.asOf, timeZone: c.timeZone, request: c.request, records: c.records, opening: c.opening });
       assert.ok(s.inhouse, c.id);
       assert.equal((s.records.ehr.entries as { category: string }[]).filter((e) => e.category !== "patient").length, rows(c), c.id);

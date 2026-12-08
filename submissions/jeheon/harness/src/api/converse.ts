@@ -90,7 +90,10 @@ export async function converse(input: ConverseIn): Promise<ConverseOut> {
   }
   // The flow asks its code-written checklist question at most once; if it is already in the
   // history, do not ask it again.
-  const fixed = fixedQuestion(start.request.productId);
+  // fixedQuestion takes the request kind on the chart-fix branch (new vs refill wording); typed
+  // loosely so this file builds with either version of flow.ts.
+  const fixedFor: (productId: string, kind?: "new" | "refill") => string = fixedQuestion;
+  const fixed = fixedFor(start.request.productId, start.request.kind);
   if (fixed && history.some((m) => m.role === "assistant" && m.text.includes(fixed.split("\n")[0]!))) c.chatFallbacks = 1;
   // Restore the carried state from the previous answer (wins over the guesses above).
   for (const k of STATE_KEYS) {

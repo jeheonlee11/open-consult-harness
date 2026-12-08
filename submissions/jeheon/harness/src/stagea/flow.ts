@@ -396,7 +396,7 @@ async function finish(c: InhouseConsult, turnStarted: number): Promise<TurnOut &
     c.chart = assembleChart(c, out.value, grounded.chart.facts);
     if (grounded.dropped.length) console.log(`[harness] chart ${c.start.request.productId} ${c.id.slice(0, 8)} dropped ${grounded.dropped.length} fact(s): ${grounded.dropped.map((d) => `${d.label}=${d.value} [${d.numbers.join(",")}]`).join("; ").slice(0, 600)}`);
     c.log.push({ reply: c.replies, phase: "chart", costUsd: out.costUsd, note: grounded.dropped.length ? `dropped ${grounded.dropped.length} fact(s) with unsourced numbers: ${grounded.dropped.map((d) => `${d.label}=${d.value}`).join("; ").slice(0, 200)}` : undefined });
-    const r = await decideFromChart({ asOf: c.start.asOf, timeZone: c.start.timeZone, request: c.start.request, chart: c.chart }, undefined, { deadlineMs: Math.max(10_000, left() - 3_000) });
+    const r = await decideFromChart({ asOf: c.start.asOf, timeZone: c.start.timeZone, request: c.start.request, chart: c.chart }, undefined, { deadlineMs: Math.max(10_000, left() - 3_000), context: { digest: c.digest, coverage: c.coverage, checklist: list } });
     c.log.push({ reply: c.replies, phase: `decide:${r.path}`, costUsd: r.costUsd, note: r.notes.join(" | ") || undefined });
     decision = r.decision;
     const bounds = recordBounds(c.digest);

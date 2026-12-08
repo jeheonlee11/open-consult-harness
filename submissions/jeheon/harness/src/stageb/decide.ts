@@ -1,6 +1,10 @@
-// Stage B: decide from a chart alone (POST /decide, and later the end of a full consult).
-// Input is the chart and nothing else: no records, no conversation. The model judges with the
-// guideline notes for the product; code then checks hard boundaries only:
+// Stage B: decide from a chart alone (POST /decide, and the end of a full consult).
+// Input is the chart and nothing else: no records, no conversation. Before the model is called,
+// code settles the objective criteria (prechecks.ts: age, state, blood pressure, BMI, flags,
+// allergies) and hands them over as VERIFIED_PRECHECKS. The model then fills a linear answer:
+// criteria_checks → contraindications_or_red_flags → outcome → the rest, judging with the product's
+// criteria and guideline notes. Code then checks hard boundaries only:
+//   - no prescription that a failed pre-check rules out
 //   - decision shape (prescription exactly when prescribing; needs_more says what is needed)
 //   - the prescription is a real catalog product / form / strength (any catalog product)
 //   - service limits stated in the chart: under 18, or physically in another US state → no prescription
@@ -13,6 +17,9 @@ import { llm, MaxTokensError } from "../llm.ts";
 import { plannerModel } from "../planner.ts";
 import { schedulesFor, scheduleList } from "./dosing.ts";
 import { guidelineContext, relatedProducts } from "./guidelines.ts";
+import { mustShowFor, tiersFor } from "../stagea/checklist.ts";
+import { dateMath, type Precheck, type PrecheckContext, precheckBlocks, precheckText, runPrechecks } from "./prechecks.ts";
+import { US_STATES } from "./chart-extract.ts";
 
 export const ChartFact = z.looseObject({
   label: z.string(),
@@ -36,7 +43,13 @@ export const DecideIn = z.object({
 });
 export type DecideIn = z.infer<typeof DecideIn>;
 
-const ModelOut = z.object({
+// Field order is the order the model writes in (strict JSON schema): the checks come first, so the
+// reasoning is on the page before the outcome, instead of in a long hidden deliberation.
+export const ModelOut = z.object({
+  /** One entry per REQUIRED criterion and per pre-check. */
+  criteria_checks: z.array(z.object({ criterion: z.string(), status: z.enum(["met", "unmet", "missing"]), evidence: z.string() })),
+  /** Red flags and cautions the chart states (present: true), or one "none" entry. */
+  contraindications_or_red_flags: z.array(z.object({ flag: z.string(), present: z.boolean(), evidence: z.string() })),
   outcome: Outcome,
   prescription: z
     .object({
@@ -74,15 +87,42 @@ export type DecideResult = {
 };
 
 // ---------- prompt (static part first, so providers can cache the prefix) ----------
-const SYSTEM = `You are the deciding physician for a Utah telehealth service. You see ONLY the chart below (facts with source, date, status and quotes; conflicts between sources). Decide one outcome:
+const SYSTEM = `You are the deciding physician for a Utah telehealth service. You see ONLY what is below: the product's criteria, pre-checks worked out by code, and the chart (facts with source, date, status and quotes; conflicts between sources). Decide one outcome:
 prescribe | decline | needs_more | urgent_care | defer_to_physician.
-Rules:
-- Use only facts in the chart. Do not assume a fact the chart does not state; if a decision-critical fact is missing, that is needs_more (or defer_to_physician when only a physician can settle it).
+
+Write the answer fields in order. The checks ARE your reasoning: fill them briefly, then decide by the DECISION ORDER. Do not deliberate beyond them.
+1. criteria_checks: one entry per REQUIRED criterion in PRODUCT CRITERIA and one per VERIFIED_PRECHECK. For a pre-check copy its result (PASS → met, FAIL → unmet, MISSING → missing); do not re-derive it or redo its arithmetic. evidence: the chart's words, at most 15 words.
+2. contraindications_or_red_flags: each RED FLAG or CAUTION the chart states, and each failed pre-check (present: true, evidence = the chart's words). If none is present, one entry {flag: "none of the listed red flags or cautions", present: false, evidence: ""}. At most 6 entries.
+3. outcome, by the DECISION ORDER. Stop at the first rule that applies:
+ a. HARD SAFETY FIRST. A failed pre-check, or a RED FLAG the chart states, rules that product out. A red flag needing same-day care → urgent_care. A new abnormal finding that has not been evaluated → needs_more (naming the evaluation) or decline; never switch products to work around it. A known, stable contraindication → the safe catalog alternative the notes name, if there is one, else decline. An unresolved conflict between sources that changes the answer → defer_to_physician.
+ b. MISSING REQUIRED DATA. A REQUIRED criterion that is missing (not on the chart, MISSING in the pre-checks, status asked-no-answer, or only an old value) → needs_more, naming what would supply it; defer_to_physician when only a physician can settle it.
+ c. CAUTION PRESENT. A CAUTION the chart states is handled the way the caution or the notes say: counseling when that is all it calls for (e.g. backup contraception, pump and discard); a modified prescription when one removes the concern (another catalog form, strength or product; e.g. a vaginal form instead of an oral one); otherwise needs_more or defer_to_physician. A caution alone is not a reason to decline.
+ d. ELIGIBLE → PRESCRIBE. Every REQUIRED criterion met, no red flag, no unhandled caution → prescribe. Do not withhold treatment for an optional follow-up, an extra confirmation, or more records than the criteria ask for, and do not second-guess a PASS.
+4. The remaining fields.
+
+How to read the chart:
+- Use only the chart and the pre-checks. A REQUIRED criterion needs positive evidence; never assume it.
+- A RED FLAG or CAUTION counts only when the chart states it. The chart lists what was found and what the patient was asked, so silence about a contraindication means it was not found; that is not missing data. The exception: an item the pre-checks mark MISSING (never asked, or no usable answer) or a fact with status asked-no-answer is unknown, not absent; it matters when it is a REQUIRED criterion or screens for a RED FLAG of this product.
 - Facts marked old, stale or superseded are not current. Refuted or entered-in-error entries do not count. Unresolved conflicts that change the answer are not settled in the patient's favor.
 - When prescribing, pick a catalog product, form and strength exactly as written in the catalog list, and a frequency exactly as named in DOSING SCHEDULES for that strength (the label's schedule; e.g. the estradiol patch is once weekly), the lowest appropriate strength for a new start, and for refills the dose the history supports. Give a full sig, quantity, daysSupply (1-90) and refills (0-3).
 - needs lists what is missing: labs, in_person_exam, records, specialist (needs_more must name at least one; other outcomes may leave it empty).
 - rationale: 1-3 sentences naming the deciding facts. keyFacts: the chart facts you relied on, quoted. patientReason: 1-2 plain sentences to the patient ("you"), naming the medicine if prescribing, no jargon or category numbers. counselingPoints: 2-4 short points the patient needs (how to take it or the safe alternative and next step, warning signs that need care). Say only what the guideline notes, the catalog or the chart support: no thresholds, numbers or products that are not written there, and on any outcome other than prescribe no doses or strengths of any medicine (name an alternative without a dose). Name only medicines in the catalog list; describe any other treatment generically (e.g. "bladder-only antibiotics", "an antibiotic that treats kidney infection").
-- BMI: use a BMI the chart states; if it gives only height and weight, work BMI out from them. Height and weight on the chart are enough for any BMI-based decision.`;
+- BMI: use a pre-check BMI when there is one; else a BMI the chart states; if it gives only height and weight, work BMI out from them. Height and weight on the chart are enough for any BMI-based decision.`;
+
+/** The requested product's criteria, in the three tiers Stage B decides by. */
+export function criteriaText(productId: string, kind: "new" | "refill"): string {
+  const t = tiersFor(productId);
+  if (!t) return "PRODUCT CRITERIA: none listed for this product; decide from the guideline notes.";
+  const must = mustShowFor(productId, kind);
+  const list = (xs: readonly string[], none: string) => (xs.length ? xs.map((x) => `- ${x}`).join("\n") : `- ${none}`);
+  return `PRODUCT CRITERIA — ${product(productId)?.name ?? productId}, ${kind === "new" ? "new start" : "refill"}:
+REQUIRED (positive evidence on the chart; missing → needs_more):
+${list(must, "nothing beyond the pre-checks")}
+RED FLAGS (stated on the chart → this product is ruled out):
+${list(t.redFlags, "none listed")}
+CAUTIONS (stated on the chart → a modified prescription the notes name, else needs_more or physician):
+${list(t.cautions, "none listed")}`;
+}
 
 /** The requested product plus the products whose own guideline pack the request's notes include
  *  (e.g. combined pill → patch, ring, progestin-only pill). Keeps the prompt short; any catalog
@@ -98,12 +138,14 @@ function catalogFor(productId: string): string {
     .join("\n");
 }
 
-export function buildPrompt(input: DecideIn): { system: string; user: string } {
+export function buildPrompt(input: DecideIn, prechecks: readonly Precheck[] = runPrechecks(input)): { system: string; user: string } {
   const g = guidelineContext(input.request.productId);
   const ids = catalogPool(input.request.productId).map((p) => p.id);
-  const system = `${SYSTEM}\n\nCATALOG (prescribable products):\n${catalogFor(input.request.productId)}\n\nDOSING SCHEDULES (product · strength: allowed frequency names):\n${scheduleList(ids) || "  (none listed: write the sig from the catalog's usual directions)"}\n\nGUIDELINE NOTES:\n${g.text}`;
+  const system = `${SYSTEM}\n\n${criteriaText(input.request.productId, input.request.kind)}\n\nCATALOG (prescribable products):\n${catalogFor(input.request.productId)}\n\nDOSING SCHEDULES (product · strength: allowed frequency names):\n${scheduleList(ids) || "  (none listed: write the sig from the catalog's usual directions)"}\n\nGUIDELINE NOTES:\n${g.text}`;
   const user = `Consult time: ${input.asOf} (${input.timeZone})
 Request: ${input.request.kind} ${input.request.productId} — "${input.request.note}"
+
+${precheckText(prechecks, dateMath(input.chart, input.asOf))}
 
 CHART:
 ${JSON.stringify({ facts: input.chart.facts, conflicts: input.chart.conflicts ?? [] }, null, 1)}`;
@@ -129,14 +171,6 @@ export function groundPatientText(out: { patientReason: string; counselingPoints
 }
 
 // ---------- boundaries (code) ----------
-const US_STATES = [
-  "alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware", "florida", "georgia", "hawaii", "idaho",
-  "illinois", "indiana", "iowa", "kansas", "kentucky", "louisiana", "maine", "maryland", "massachusetts", "michigan", "minnesota", "mississippi",
-  "missouri", "montana", "nebraska", "nevada", "new hampshire", "new jersey", "new mexico", "new york", "north carolina", "north dakota", "ohio",
-  "oklahoma", "oregon", "pennsylvania", "rhode island", "south carolina", "south dakota", "tennessee", "texas", "vermont", "virginia",
-  "washington", "west virginia", "wisconsin", "wyoming",
-];
-
 const ESTROGEN_CONTRACEPTION = ["combined-oral-contraceptive", "contraceptive-patch", "contraceptive-ring"];
 const OLD = /\b(old|stale|superseded|outdated|historical|previous)\b/i;
 
@@ -188,6 +222,10 @@ export function shapeViolations(m: ModelOut, requested: string): { violations: s
   if (m.outcome === "prescribe" && !m.prescription) v.push("outcome is prescribe but prescription is null");
   if (m.outcome !== "prescribe" && m.prescription) v.push(`prescription must be null when outcome is ${m.outcome}`);
   if (m.outcome === "needs_more" && m.needs.length === 0) v.push("needs_more must list at least one of labs, in_person_exam, records, specialist");
+  // The model's own checks and its outcome must agree: nothing is prescribed while it reports a
+  // required criterion as missing.
+  const missing = m.outcome === "prescribe" ? m.criteria_checks.filter((c) => c.status === "missing").map((c) => c.criterion) : [];
+  if (missing.length) v.push(`outcome is prescribe but criteria_checks marks as missing: ${missing.join("; ").slice(0, 200)}. If the chart shows it, mark it met with the evidence; if not, the outcome is needs_more`);
   let prescription: Decision["prescription"] = null;
   if (m.outcome === "prescribe" && m.prescription) {
     const p = product(m.prescription.catalogItemId);
@@ -215,7 +253,7 @@ export function shapeViolations(m: ModelOut, requested: string): { violations: s
 export const decideModel = () => process.env.HARNESS_DECIDE_MODEL ?? plannerModel();
 
 /** Mock answer (offline): a hand-off, so plumbing tests never pretend to judge. */
-const mockOut = (): ModelOut => ({ outcome: "defer_to_physician", prescription: null, needs: [], confidence: 0.3, rationale: "Offline mock: no model judgment.", keyFacts: [], patientReason: "", counselingPoints: [] });
+const mockOut = (): ModelOut => ({ criteria_checks: [], contraindications_or_red_flags: [], outcome: "defer_to_physician", prescription: null, needs: [], confidence: 0.3, rationale: "Offline mock: no model judgment.", keyFacts: [], patientReason: "", counselingPoints: [] });
 
 export type AskOpts = { effort: string; timeoutMs: number; maxTokens?: number };
 export type Ask = (system: string, user: string, opts: AskOpts) => Promise<{ value: ModelOut; costUsd: number }>;
@@ -313,10 +351,15 @@ export function hedgedAsk(
 const withDeadline = <T>(p: Promise<T>, ms: number) =>
   Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`deadline ${ms} ms`)), ms).unref())]);
 
-export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts: { deadlineMs?: number; firstTimeoutMs?: number } = {}): Promise<DecideResult> {
+export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts: { deadlineMs?: number; firstTimeoutMs?: number; context?: PrecheckContext } = {}): Promise<DecideResult> {
   const notes: string[] = [];
   let costUsd = 0;
-  const { system, user } = buildPrompt(input);
+  // Objective criteria first, by code: from typed record fields when the caller has them (a full
+  // consult passes its parsed records and interview scorecard), else from the chart text.
+  const prechecks = runPrechecks(input, opts.context);
+  const failed = prechecks.filter((p) => p.status !== "PASS");
+  if (failed.length) notes.push(`pre-checks: ${failed.map((p) => `${p.status} ${p.id}`).join(", ")}`);
+  const { system, user } = buildPrompt(input, prechecks);
   const handOff = (why: string, path: string): DecideResult => ({ decision: defer(`Handed to a physician: ${why}`), patientReason: "", counselingPoints: [], path, notes: [...notes, why], costUsd });
   const deadline = opts.deadlineMs ?? Number(process.env.HARNESS_DECIDE_DEADLINE_MS ?? 170_000);
   const started = Date.now();
@@ -369,7 +412,7 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
     }
     const decision = checked.decision;
     if (decision.outcome === "prescribe") {
-      const b = boundaryViolations(input.chart, input.request.productId, decision.prescription?.catalogItemId);
+      const b = [...new Set([...boundaryViolations(input.chart, input.request.productId, decision.prescription?.catalogItemId), ...(decision.prescription ? precheckBlocks(prechecks, decision.prescription) : [])])];
       if (b.length) return { ...handOff(b.join("; "), "boundary"), counselingPoints: out.value.counselingPoints };
     }
     const said = groundPatientText(out.value, decision.outcome, `${system}\n${user}`);

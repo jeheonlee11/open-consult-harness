@@ -23,7 +23,7 @@ const input = (c: Case): DecideIn => ({
 const byId = (id: string) => cases.find((c) => c.id === id)!;
 
 type Out = Awaited<ReturnType<Ask>>["value"];
-const answer = (o: Partial<Out>): Out => ({ outcome: "decline", prescription: null, needs: [], confidence: 0.8, rationale: "test", keyFacts: [], patientReason: "", counselingPoints: [], ...o });
+const answer = (o: Partial<Out>): Out => ({ criteria_checks: [], contraindications_or_red_flags: [], outcome: "decline", prescription: null, needs: [], confidence: 0.8, rationale: "test", keyFacts: [], patientReason: "", counselingPoints: [], ...o });
 const script = (...outs: (Out | Error)[]): Ask & { calls: string[] } => {
   const calls: string[] = [];
   const f = (async (_s: string, user: string) => {

@@ -15,7 +15,7 @@ const dir = join(dirname(fileURLToPath(import.meta.url)), "../../../../arena/cas
 type Fact = { id: string; label: string; value: string; source: string; keys: string[]; hiddenFactId?: string };
 type Case = { id: string; asOf: string; timeZone: string; request: { kind: string; productId: string; note: string }; records: Record<string, unknown>; opening: string; goldChart: { facts: Fact[] } };
 const cases: Case[] = readdirSync(dir).filter((f) => f.endsWith(".json")).sort().map((f) => withRecords(JSON.parse(readFileSync(join(dir, f), "utf8"))));
-const rows = (c: Case) => Object.values((c.records.epic as { records: { resources: Record<string, unknown[]> } }).records.resources).reduce((n, r) => n + r.length, 0);
+const rows = (c: Case) => Object.values((c.records.epic as { records: { resources: Record<string, unknown[]> } | null }).records?.resources ?? {}).reduce((n, r) => n + r.length, 0);
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
 // Gold keys that are the chart writer's own words or arithmetic, not text the records hold. The

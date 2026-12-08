@@ -26,6 +26,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { BadRequest, converse, ConverseIn } from "./src/api/converse.ts";
+import { converse3, Converse3In } from "./src/api/converse3.ts";
 import { exampleCase, exampleList } from "./src/api/examples.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { type Consult, initRules, openConsult, turn } from "./src/consult.ts";
@@ -75,7 +76,25 @@ createServer(async (req, res) => {
       return e ? send(res, 200, e) : send(res, 404, { error: "unknown example" });
     }
     if (req.method === "POST" && path === "/v1/converse") {
-      const input = ConverseIn.safeParse(await body(req));
+      const raw = await body(req);
+      if (raw && typeof raw === "object" && "patient" in raw && !("request" in raw)) {
+        // Round 3: name + state + the conversation; identity, consent, records and product inside.
+        const in3 = Converse3In.safeParse(raw);
+        if (!in3.success) return send(res, 400, { error: in3.error.issues.slice(0, 3) });
+        try {
+          const out = await converse3(in3.data);
+          metrics.request("converse", out.ms);
+          if (out.status === "decided") {
+            metrics.decision(out.decision.outcome, out.ms, out.costUsd);
+            console.log(`[harness] converse r3 → ${out.decision.outcome} at turn ${out.turn} · ${out.ms} ms · $${out.costUsd.toFixed(4)}`);
+          }
+          return send(res, 200, out);
+        } catch (e) {
+          if (e instanceof BadRequest) return send(res, 400, { error: e.message });
+          throw e;
+        }
+      }
+      const input = ConverseIn.safeParse(raw);
       if (!input.success) return send(res, 400, { error: input.error.issues.slice(0, 3) });
       try {
         const out = await converse(input.data);

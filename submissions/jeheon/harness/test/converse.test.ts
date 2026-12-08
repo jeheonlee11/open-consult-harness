@@ -2,15 +2,19 @@
 // flow, checks the conversation shape, and every public case reaches a chart and a decision.
 process.env.LLM_MODE = "mock";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { withRecords } from "./public-cases.ts";
 import { BadRequest, checkTurns, converse, ConverseIn, toTurns } from "../src/api/converse.ts";
 import { exampleCase, exampleList } from "../src/api/examples.ts";
 import { ConsultStart } from "../src/contract.ts";
 import { DISCLOSURE, inhouseTurn, HARD_TURNS, openInhouse } from "../src/stagea/flow.ts";
 
+// The round 2 request shape (request + records) is still accepted by /v1/converse; round 3 moved the
+// public cases' records onto the records server, so they are rebuilt here (test/public-cases.ts).
 const ctx = (id: string) => {
-  const e = exampleCase(id)!;
-  return { ...e.context, opening: e.opening };
+  const c = withRecords(JSON.parse(readFileSync(new URL(`../../../../arena/cases/public/${id}.json`, import.meta.url), "utf8")));
+  return { asOf: c.asOf, timeZone: c.timeZone, request: c.request, records: c.records, opening: c.opening };
 };
 
 describe("/v1/converse (mock model)", () => {

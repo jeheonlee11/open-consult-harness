@@ -48,6 +48,8 @@ export type R3Consult = {
   /** For logs and /stats (same shape as the round 2 consults). */
   start: { request: { productId: string } };
   log: { reply: number; phase: string; costUsd: number; note?: string | undefined }[];
+  /** The product triage settled on, and the patient turn it was settled at. */
+  product?: { id: string; kind: "new" | "refill"; at: number };
 };
 
 export type Deps = { cfg?: RecordsConfig | null; read?: ReadFn; triage?: TriageFn; translate?: (text: string, lang: string) => Promise<string>; now?: () => string; chat?: Parameters<typeof inhouseTurn>[2] };
@@ -97,6 +99,31 @@ export function intakeChart(c: R3Consult): ChartIn {
   if (c.front.need.length) facts.push({ label: "Reason for visit", value: c.front.need.join("; "), source: "conversation", date: c.start3.asOf.slice(0, 10), status: "patient-reported", quote: c.start3.opening });
   for (const n of c.pulled?.notes ?? c.front.notes) facts.push({ label: "Records lookup", value: n, source: "records server", date: c.start3.asOf.slice(0, 10), status: "current", quote: "" });
   return { facts, conflicts: [] };
+}
+
+/** Build the round 2 consult for the settled product from the pulled records (also used to resume a
+ *  stateless /v1/converse call). `c.pulled` and `c.product` must be set. */
+export function buildInhouse(c: R3Consult, deps: Deps = {}): InhouseConsult {
+  const p = product(c.product!.id)!;
+  const kind = c.product!.kind;
+  const d = c.front.draft;
+  const tr = (s: string) => (deps.translate ?? translateText)(s, c.front.language || "en");
+  const inhouseRecords = toInhouseRecords(c.pulled!, { asOf: c.start3.asOf, productId: p.id, productName: p.name, kind, legalFirstName: d.given ?? c.start3.patient.name, legalLastName: d.family ?? "", dateOfBirth: d.birthDate ?? "", state: c.start3.patient.state });
+  const start = ConsultStart.parse({ asOf: c.start3.asOf, timeZone: c.start3.timeZone, request: { kind, productId: p.id, note: c.front.need.join("; ") || c.start3.opening }, records: inhouseRecords, opening: c.start3.opening });
+  const inhouse = openInhouse(c.id, start);
+  inhouse.lines = c.lines.slice(0, -1).map((l) => ({ role: l.role, text: l.text }));
+  inhouse.language = c.front.language || "en";
+  inhouse.disclosed = true;
+  inhouse.hardTurns = Math.max(2, TOTAL_TURNS - c.product!.at + 1);
+  inhouse.softTurns = Math.max(1, inhouse.hardTurns - 2);
+  inhouse.translate = tr;
+  // The birth date was asked, format-checked and (when records exist) matched exactly by the records
+  // server; the age comes from it in code. A free-text copy ("nací el 9 de septiembre de 1999") would
+  // only be re-read by number heuristics, in any language.
+  if (d.birthDate) inhouse.settledByIntake = listOf(inhouse).flatMap((x, i) => (x === AGE_ITEM ? [i + 1] : []));
+  c.inhouse = inhouse;
+  c.start = { request: { productId: p.id } };
+  return inhouse;
 }
 
 export async function turn3(c: R3Consult, text: string, deps: Deps = {}): Promise<TurnOut & { chart?: ChartIn }> {
@@ -163,24 +190,9 @@ export async function turn3(c: R3Consult, text: string, deps: Deps = {}): Promis
   }
 
   // 4. Hand over to the round 2 flow with the chosen product and the records in its shape.
-  const p = product(t.productId)!;
-  const d = c.front.draft;
-  const inhouseRecords = toInhouseRecords(c.pulled, { asOf: c.start3.asOf, productId: p.id, productName: p.name, kind: t.requestKind, legalFirstName: d.given ?? c.start3.patient.name, legalLastName: d.family ?? "", dateOfBirth: d.birthDate ?? "", state: c.start3.patient.state });
-  const start = ConsultStart.parse({ asOf: c.start3.asOf, timeZone: c.start3.timeZone, request: { kind: t.requestKind, productId: p.id, note: c.front.need.join("; ") || c.start3.opening }, records: inhouseRecords, opening: c.start3.opening });
-  const inhouse = openInhouse(c.id, start);
-  inhouse.lines = c.lines.slice(0, -1).map((l) => ({ role: l.role, text: l.text }));
-  inhouse.language = lang();
-  inhouse.disclosed = true;
-  inhouse.hardTurns = Math.max(2, TOTAL_TURNS - c.replies + 1);
-  inhouse.softTurns = Math.max(1, inhouse.hardTurns - 2);
-  inhouse.translate = tr;
-  // The birth date was asked, format-checked and (when records exist) matched exactly by the records
-  // server; the age comes from it in code. A free-text copy ("nací el 9 de septiembre de 1999") would
-  // only be re-read by number heuristics, in any language.
-  if (d.birthDate) inhouse.settledByIntake = listOf(inhouse).flatMap((x, i) => (x === AGE_ITEM ? [i + 1] : []));
-  c.inhouse = inhouse;
-  c.start = { request: { productId: p.id } };
-  log("handover", 0, `${t.requestKind} ${p.id}; interview turns left ${inhouse.hardTurns}`);
+  c.product = { id: t.productId, kind: t.requestKind, at: c.replies };
+  const inhouse = buildInhouse(c, deps);
+  log("handover", 0, `${t.requestKind} ${t.productId}; interview turns left ${inhouse.hardTurns}`);
   const out = await inhouseTurn(inhouse, text, deps.chat);
   for (const l of inhouse.log) c.log.push(l);
   inhouse.log = [];

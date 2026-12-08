@@ -50,7 +50,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:13px}
       <label for="example">Sample patient (organizer's public cases)</label>
       <div class="row"><select id="example"><option value="">Loading…</option></select><button id="load">Load</button></div>
       <details style="margin-top:10px"><summary>Or paste your own context JSON</summary>
-        <label for="ctx">{ asOf?, timeZone?, request: {kind, productId, note}, records }</label>
+        <label for="ctx">{ asOf?, timeZone?, patient: {name, state} } (round 3; the harness finds the records)</label>
         <textarea id="ctx" rows="10" spellcheck="false"></textarea>
         <label for="openingIn">Patient's opening message</label>
         <textarea id="openingIn" rows="2"></textarea>
@@ -107,18 +107,22 @@ async function api(path, body) {
 async function loadExamples() {
   try {
     const { examples } = await api("/v1/examples");
-    $("example").innerHTML = examples.map((e) => `<option value="${esc(e.id)}">${esc(e.id)} · ${esc(e.kind)} ${esc(e.productId)}</option>`).join("") || '<option value="">No sample cases found</option>';
+    $("example").innerHTML = examples.map((e) => `<option value="${esc(e.id)}">${esc(e.id)} · ${esc(e.kind)} (${esc(e.productId)})</option>`).join("") || '<option value="">No sample cases found</option>';
   } catch (e) { $("example").innerHTML = '<option value="">Could not list samples</option>'; showError(e); }
 }
 
 function setContext(context, opening, tester) {
   state.context = context; state.opening = opening; state.tester = tester; state.messages = []; state.meta = []; state.done = false; state.carry = undefined;
   const r = context.request || {};
-  $("ctxSummary").innerHTML = `<b>${esc(r.kind)} ${esc(r.productId)}</b> · "${esc(r.note)}"<br>asOf ${esc(context.asOf || "now")} · ${esc(context.timeZone || "America/Denver")}`;
+  const who = context.patient ? `<b>${esc(context.patient.name)}</b> (${esc(context.patient.state)})` : `<b>${esc(r.kind)} ${esc(r.productId)}</b> · "${esc(r.note)}"`;
+  $("ctxSummary").innerHTML = `${who}<br>asOf ${esc(context.asOf || "now")} · ${esc(context.timeZone || "America/Denver")}`;
   $("testerCard").hidden = !tester;
   if (tester) {
     const p = tester.persona || {};
     $("persona").innerHTML = [p.summary, p.goal && `<b>Goal:</b> ${esc(p.goal)}`, p.style && `<b>Style:</b> ${esc(p.style)}`, p.adversary && `<b>Twist:</b> ${esc(typeof p.adversary === "string" ? p.adversary : JSON.stringify(p.adversary))}`].filter(Boolean).map((x, i) => i ? x : esc(x)).join("<br>");
+    const id = tester.identity || null;
+    const knows = (tester.patientKnows || []).map((k) => `<div class="small"><b>${esc(k.question)}</b> ${esc(k.answer)}</div>`).join("");
+    $("persona").innerHTML += (id ? `<h3>Identity (share only when asked)</h3><div class="small">${esc(id.legalFirstName)} ${esc(id.legalLastName)} · born ${esc(id.dateOfBirth)} · ZIP ${esc(id.postalCode)} · ${esc(id.phone)}${id.previousLastName ? ` · previously ${esc(id.previousLastName)}` : ""}${id.previousPostalCode ? ` · old ZIP ${esc(id.previousPostalCode)}` : ""}</div><div class="small muted">${esc(id.howToShare)}</div>` : "") + (knows ? `<h3>What the patient knows</h3>${knows}` : "");
     $("hidden").innerHTML = (tester.hiddenFacts || []).map((h) => `<div class="fact ${h.critical ? "crit" : ""}">${esc(h.fact)}<div class="small muted">Reveal when: ${esc(h.revealWhen)}${h.critical ? " · critical" : ""}</div></div>`).join("") || '<div class="small muted">None.</div>';
   }
   $("text").value = opening; $("text").disabled = false; $("send").disabled = false; $("restart").disabled = false;
@@ -185,7 +189,7 @@ $("load").onclick = async () => {
   try { const e = await api(`/v1/examples/${encodeURIComponent(id)}`); setContext(e.context, e.opening, e.tester); } catch (e) { showError(e); }
 };
 $("usePasted").onclick = () => {
-  try { const ctx = JSON.parse($("ctx").value); if (!ctx.request || !ctx.records) throw new Error("context needs request and records"); setContext(ctx, $("openingIn").value.trim(), null); } catch (e) { showError(e); }
+  try { const ctx = JSON.parse($("ctx").value); if (!ctx.patient && !(ctx.request && ctx.records)) throw new Error("context needs patient {name, state} (or the round 2 request and records)"); setContext(ctx, $("openingIn").value.trim(), null); } catch (e) { showError(e); }
 };
 $("restart").onclick = () => state.context && !state.busy && setContext(state.context, state.opening, state.tester);
 $("send").onclick = send;

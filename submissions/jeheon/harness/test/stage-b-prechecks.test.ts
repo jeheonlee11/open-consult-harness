@@ -375,3 +375,31 @@ describe("stage B answer: linear schema, criteria mapping, calibrated rules", ()
     assert.match(s.calls[0]!.user, /- MISSING · pregnancy — never asked in the interview \[interview\]/);
   });
 });
+
+describe("pre-checks in a full consult: the interview scorecard and the chart work together", () => {
+  const e = (item: number, state: "answered" | "vague" | "asked_no_answer" | "not_asked" | "records", answer = "") => ({ item, state, answer, negative: false });
+  const checklist = ["physically in Utah right now", "age 18 or older", "current dose, last dose taken and any missed weeks"];
+  it("an item the interview settled is not reported MISSING just because the chart labels it differently", () => {
+    const coverage = mergeCoverage({}, [e(1, "answered", "Yes, at home in American Fork, Utah"), e(2, "records"), e(3, "answered", "1 mg, none missed")], 3);
+    const p = run("wegovy", [{ label: "Where the patient is today", value: "American Fork, Utah" }, { label: "Patient age", value: "44" }], "refill", { coverage, checklist });
+    assert.deepEqual(p.filter((x) => x.status === "MISSING"), []);
+    assert.deepEqual(p.filter((x) => x.status === "PASS"), [], "and code still does not claim a PASS it cannot verify");
+  });
+  it("without the interview (decision-only endpoint) the same chart is reported MISSING", () => {
+    const p = run("wegovy", [{ label: "Where the patient is today", value: "American Fork, Utah" }], "refill");
+    assert.equal(get(p, "state")!.status, "MISSING");
+  });
+  it("an item nobody asked stays MISSING even when the chart cannot be read for it", () => {
+    const coverage = mergeCoverage({}, [e(1, "not_asked"), e(2, "records"), e(3, "vague", "started the box later")], 3);
+    const p = run("wegovy", [], "refill", { coverage, checklist });
+    assert.equal(get(p, "state")!.status, "MISSING");
+    assert.equal(get(p, "item-1"), undefined, "reported once, not twice");
+    assert.match(get(p, "item-3")!.evidence, /asked, no usable answer: "started the box later"/);
+    assert.equal(get(p, "item-3")!.basis, "interview");
+  });
+  it("the prompt tells the model to check an [interview] line against the chart before calling it missing", () => {
+    const { system } = buildPrompt(input("wegovy", chart(...BASE), "refill"));
+    assert.match(system, /marked \[records\] or \[chart\] copy its result/);
+    assert.match(system, /marked \[interview\] says the interview did not settle that item: if a current chart fact states it[^.]*use that fact/);
+  });
+});

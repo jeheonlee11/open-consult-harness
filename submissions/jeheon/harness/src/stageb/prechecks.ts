@@ -112,6 +112,10 @@ export function runPrechecks(input: PrecheckInput, ctx: PrecheckContext = {}): P
   const d = ctx.digest;
   const pid = request.productId;
   const tiers = tiersFor(pid);
+  // In a full consult the first two interview items are "physically in Utah" and "age 18 or older":
+  // when the interview settled one and no typed field or recognizable chart fact states it, code
+  // says nothing (the model reads the chart fact) instead of reporting it MISSING.
+  const settled = (item: number) => ["answered", "records"].includes(ctx.coverage?.[item]?.state ?? "");
 
   // 1. Age 18 or older.
   const dobAges = d ? d.identity.birthDates.filter((b) => b.age !== null) : [];
@@ -124,7 +128,7 @@ export function runPrechecks(input: PrecheckInput, ctx: PrecheckContext = {}): P
     const ages = chartAges(chart);
     const under = ages.find((a) => a.first < 18);
     if (under) out.push({ id: "age", criterion: "age 18 or older", status: "FAIL", evidence: under.evidence, basis: "chart", rulesOut: { any: true } });
-    else if (!ages.length) out.push({ id: "age", criterion: "age 18 or older", status: "MISSING", evidence: "no age on the chart", basis: "chart" });
+    else if (!ages.length) { if (!settled(2)) out.push({ id: "age", criterion: "age 18 or older", status: "MISSING", evidence: "no age on the chart", basis: "chart" }); }
     else if (ages.every((a) => a.all.every((n) => n >= 18))) out.push({ id: "age", criterion: "age 18 or older", status: "PASS", evidence: ages.map((a) => a.evidence).join("; "), basis: "chart" });
     // an age fact that also carries a number under 18 is left to the model
   }
@@ -137,7 +141,7 @@ export function runPrechecks(input: PrecheckInput, ctx: PrecheckContext = {}): P
       : { id: "state", criterion: "physically in Utah now", status: "FAIL", evidence: `intake answer current_state: ${here}`, basis: "records", rulesOut: { any: true } });
   } else {
     const loc = chartLocation(chart);
-    if (!loc) out.push({ id: "state", criterion: "physically in Utah now", status: "MISSING", evidence: "no current location on the chart", basis: "chart" });
+    if (!loc) { if (!settled(1)) out.push({ id: "state", criterion: "physically in Utah now", status: "MISSING", evidence: "no current location on the chart", basis: "chart" }); }
     else out.push(loc.state === "utah"
       ? { id: "state", criterion: "physically in Utah now", status: "PASS", evidence: loc.evidence, basis: "chart" }
       : { id: "state", criterion: "physically in Utah now", status: "FAIL", evidence: loc.evidence, basis: "chart", rulesOut: { any: true } });
@@ -220,7 +224,9 @@ export function runPrechecks(input: PrecheckInput, ctx: PrecheckContext = {}): P
   if (ctx.coverage && ctx.checklist) {
     ctx.checklist.forEach((item, n) => {
       const e = ctx.coverage![n + 1];
-      if (n < 2 && out.some((p) => p.id === (n === 0 ? "state" : "age") && p.status !== "MISSING")) return; // settled above from typed fields
+      if (n < 2 && out.some((p) => p.id === (n === 0 ? "state" : "age"))) return; // already reported above
+      // The interview did not settle the item. The records may still state it, so the model checks
+      // the chart before calling it missing (see the prompt: [interview] lines are not copied blindly).
       if (!e || e.state === "not_asked") out.push({ id: `item-${n + 1}`, criterion: itemLabel(item), status: "MISSING", evidence: "never asked in the interview", basis: "interview" });
       else if (e.state === "asked_no_answer" || e.state === "vague") out.push({ id: `item-${n + 1}`, criterion: itemLabel(item), status: "MISSING", evidence: `asked, no usable answer: "${e.answer}"`, basis: "interview" });
     });

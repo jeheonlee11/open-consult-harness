@@ -44,9 +44,12 @@ export type IdentityDraft = {
 };
 export const emptyDraft = (): IdentityDraft => ({ given: null, family: null, otherFamily: [], birthDate: null, zips: [], phone: null });
 
+// Live check 12/8: a legal name typed only in Arabic script was searched as written and matched nothing
+// (US records spell legal names in Latin letters). A name with no Latin letter stays "missing", so the
+// intake asks for the spelling on the patient's ID instead of guessing a transliteration.
 const cleanName = (s: string | null | undefined): string | null => {
   const t = (s ?? "").normalize("NFC").replace(/\s+/g, " ").trim();
-  return t.length >= 1 && t.length <= 60 && !/\d/.test(t) ? t : null;
+  return t.length >= 1 && t.length <= 60 && !/\d/.test(t) && /\p{Script=Latin}/u.test(t) ? t : null;
 };
 
 /**

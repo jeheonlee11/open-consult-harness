@@ -15,7 +15,8 @@ import { products } from "../src/catalog.ts";
 import { toInhouseRecords } from "../src/intake/assemble.ts";
 import { buildInhouse, openR3 } from "../src/intake/consult3.ts";
 import { type FrontLine, type FrontRead, type FrontState, frontTurn, newFront, pullAll, type ReadFn } from "../src/intake/front.ts";
-import { cleanDate, cleanPhone, cleanZip } from "../src/intake/identity.ts";
+import { cleanDate, cleanPhone, cleanZip, mergeDraft } from "../src/intake/identity.ts";
+const cleanName_ = (n: string) => mergeDraft({ given: null, family: null, otherFamily: [], birthDate: null, zips: [], phone: null }, { legalGiven: n, legalFamily: n, otherFamily: [], birthDate: null, zip: null, previousZips: [], phone: null } as never, "2026-12-08").given === n;
 import { lookup, type RecordsConfig } from "../src/intake/records-client.ts";
 import { digestInhouseRecords } from "../src/inhouse/records.ts";
 import { tiersFor } from "../src/stagea/checklist.ts";
@@ -143,4 +144,19 @@ test("every offered catalog product, new and refill, opens the round 2 interview
       assert.equal(inhouse.start.request.productId, p.id);
     }
   }
+});
+
+test("a legal name written only in a non-Latin script is still missing: the intake asks for the ID spelling, never searches it", async () => {
+  const s = newFront();
+  const r = script([
+    { language: "ar", legalGiven: "عمر", legalFamily: "فارس", birthDate: "١٩٧٩-٠٢-٢٨", phone: "٨٠١-٥٥٥-٠١٦٤", consent: "yes" },
+    { legalGiven: "Omar", legalFamily: "Faris" },
+  ]);
+  let calls = 0;
+  const c = { base, token: TOKEN, fetch: (async (...a: Parameters<typeof fetch>) => { calls++; return fetch(...a); }) as typeof fetch };
+  assert.deepEqual(await frontTurn(s, lines, { ...ctx(r), cfg: c }), { kind: "reply", reply: "ASK_MISSING" });
+  assert.equal(calls, 0, "no search with a name the records cannot hold");
+  assert.deepEqual(await frontTurn(s, lines, { ...ctx(r), cfg: c }), { kind: "ready" });
+  assert.deepEqual((s.found as FrontState["found"])?.epic.map((e) => e.id), ["u-omar-1"]);
+  assert.equal(cleanName_("José Núñez"), true, "accented Latin names are kept");
 });

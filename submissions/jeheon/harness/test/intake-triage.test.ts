@@ -120,3 +120,22 @@ test("records server down after identity: hand-off, not an empty chart", async (
   const out = await turn3(c, "...", { cfg: { base: "http://127.0.0.1:9", token: TOKEN, timeoutMs: 200 }, read: async () => ({ value: reads(), costUsd: 0 }), translate: async (s: string) => s });
   assert.equal(out.decision?.outcome, "defer_to_physician");
 });
+
+// Live canary 12/8: "cinco años" charted as "5 years" was dropped by the made-up-number filter.
+test("spoken numbers in any language are kept when the words are in the patient's message; never for measurements", async () => {
+  const { groundChart } = await import("../src/stagea/flow.ts");
+  const src = "Patient: Tengo la misma pareja desde hace cinco años. Mi presión era alta. 我打了两次针。";
+  const fact = (value: string, spoken?: { digits: string; said: string }[]) => ({ label: "x", value, source: "conversation", date: null, status: "patient-reported", quote: "", ...(spoken ? { spoken } : {}) });
+  const g = groundChart({ facts: [
+    fact("same partner for 5 years", [{ digits: "5", said: "cinco" }]),
+    fact("2 injections", [{ digits: "2", said: "两次" }]),
+    fact("same partner for 6 years", [{ digits: "6", said: "seis" }]),
+    fact("same partner for 5 years"),
+    fact("BP 150/95", [{ digits: "150", said: "alta" }, { digits: "95", said: "alta" }]),
+    fact("BP 95/60", [{ digits: "95", said: "alta" }, { digits: "60", said: "alta" }]),
+    fact("weight 1234 lb", [{ digits: "1234", said: "cinco" }]),
+  ], conflicts: [] }, src);
+  assert.deepEqual(g.chart.facts.map((f) => f.value), ["same partner for 5 years", "2 injections"]);
+  assert.equal(g.dropped.length, 5);
+  assert.ok(g.chart.facts.every((f) => !("spoken" in f)), "spoken is not part of the chart");
+});

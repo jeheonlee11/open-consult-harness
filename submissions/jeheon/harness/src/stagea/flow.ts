@@ -110,7 +110,7 @@ ${c.lines.map((l) => `${l.role === "patient" ? "Patient" : "Clinic"}: ${l.text}`
 
 // ---------- chart ----------
 const ChartOut = z.object({
-  facts: z.array(z.object({ label: z.string(), value: z.string(), source: z.string(), date: z.string().nullable(), status: z.string(), quote: z.string(), items: z.array(z.number()).optional() })),
+  facts: z.array(z.object({ label: z.string(), value: z.string(), source: z.string(), date: z.string().nullable(), status: z.string(), quote: z.string(), items: z.array(z.number()).optional(), spoken: z.array(z.object({ digits: z.string(), said: z.string() })).optional() })),
   recordStatus: z.array(z.object({ ref: z.string(), status: z.enum(STATUS_UPDATES), note: z.string() })).optional(),
   conflicts: z.array(z.object({ about: z.string(), detail: z.string(), resolution: z.string() })),
 });
@@ -128,6 +128,7 @@ The RECORD FACTS listed below (each with a ref) are already in the chart, copied
 - Pertinent negatives the patient or records state are facts too, written like a chart: label names the item, value "none" (or "no"), quote the patient's or record's words (e.g. label "Migraine", value "none", quote "No"). A question asked but not answered: value = the patient's words (e.g. "not sure"), status "asked-no-answer". Never write a fact for an item that was not asked: on this chart, a missing item means it was not checked.
 - Use standard clinical terms with the patient's words where they differ, e.g. "dysuria (burning with urination)", "flank pain (right side/back ache)", "copper IUD (intrauterine device)", "E. coli (Escherichia coli)".
 - Time since an event (e.g., hours since unprotected sex): write what the patient said and put the event's date and time in date; the physician works out the interval.
+- Numbers the patient said in words, in any language (e.g. "cinco años", "两次", "trois jours"): write digits in value ("5 years") and list each in spoken as {digits: "5", said: "cinco"}, with said copied exactly from the patient's message. Numbers the patient wrote as digits need no spoken entry.
 - source: where it came from (e.g. "epic Condition 2024-06-18", "care answers.C5", "conversation").
 - quote: the exact words from the source (the record text or the patient's words).
 - Insurance: include only when it bears on the decision (e.g., a dependent on a parent's plan when age is in question).
@@ -146,12 +147,24 @@ export function groundChart(chart: z.infer<typeof ChartOut>, sourceText: string)
   const src = norm(withDigits(sourceText));
   const dropped: { label: string; value: string; numbers: string[] }[] = [];
   const facts = chart.facts.filter((f) => {
-    const numbers = (f.value.match(NUM) ?? []).filter((n) => !hasToken(src, n));
+    const numbers = (f.value.match(NUM) ?? []).filter((n) => !hasToken(src, n) && !spokenBacked(f, n, src, f.value));
     if (numbers.length === 0) return true;
     dropped.push({ label: f.label, value: f.value, numbers });
     return false;
   });
-  return { chart: { facts, conflicts: chart.conflicts }, dropped };
+  return { chart: { facts: facts.map(({ spoken: _spoken, ...f }) => f), conflicts: chart.conflicts }, dropped };
+}
+
+/** A number the patient said in words, in any language: allowed when the chart writer names the
+ *  words (`spoken`) and those words are in the patient's messages verbatim. Bounded so it can never
+ *  carry a measurement: words only (no digits), at most 4 of them, a small whole number (≤ 2
+ *  digits, not a date) and never part of a reading like 95/60. Blood pressure, labs and dates still need the digits in a source. */
+export function spokenBacked(f: { spoken?: { digits: string; said: string }[] | undefined }, n: string, src: string, value = ""): boolean {
+  if (!/^\d{1,2}$/.test(n) || value.includes(`${n}/`) || value.includes(`/${n}`)) return false;
+  return (f.spoken ?? []).some((sp) => {
+    const said = norm(sp.said).trim();
+    return sp.digits.trim() === n && said.length > 0 && !/\d/.test(said) && said.split(" ").length <= 4 && src.includes(said);
+  });
 }
 
 function sourceTextOf(c: InhouseConsult): string {

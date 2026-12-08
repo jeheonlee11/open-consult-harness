@@ -225,10 +225,13 @@ const askModel: Ask = (system, user, opts) =>
 // Live 12/4: high effort timed out on 12 of 24 charts at 110 s; medium answered most in ~25 s but
 // 2 of 12 still ran past 150 s; canary 12/5 medium answered in 14-43 s or not at all (75 s).
 // So: medium first with a 45 s timeout, then one low-effort try, to keep the turn well under 180 s.
-// Output cap (thinking included) for medium-effort calls. Live 12/6: medium wrote P50 ~2.1k output
-// tokens but the stalls ran long; a 12/5 probe with a 2,500 cap answered in 20 s. A call that hits
-// the cap fails at once and the backup answers. 0 = no cap. Default to be set from the gold check.
-const DECIDE_MAX_TOKENS = Number(process.env.HARNESS_DECIDE_MAX_TOKENS ?? 4_500);
+// Output cap (thinking included) for medium-effort calls; 0 = no cap. A call that runs out is not
+// repeated: the quick rescue answers (a twin already running stays in the race).
+// Why 3,000 (live 12/7, 24 gold charts): 19 charts finish in 9-26 s under it; the same 5 ran out of
+// it on both tries, and again at 4,500 (51-88 s, same answers). On bv-2 one call finished cleanly
+// with 2,925 tokens while a parallel call on the same chart passed 4,500: a clean answer fits under
+// 3,000, and a call past it is a runaway that more room only lets run longer.
+const DECIDE_MAX_TOKENS = Number(process.env.HARNESS_DECIDE_MAX_TOKENS ?? 3_000);
 const FIRST: AskOpts = { effort: process.env.HARNESS_DECIDE_EFFORT ?? "medium", timeoutMs: Number(process.env.HARNESS_DECIDE_TIMEOUT_MS ?? 45_000), ...(DECIDE_MAX_TOKENS > 0 ? { maxTokens: DECIDE_MAX_TOKENS } : {}) };
 const FALLBACK_EFFORT = process.env.HARNESS_DECIDE_FALLBACK_EFFORT ?? "low";
 // Canary 12/6 (8 consults): medium answered in P50 27 s, but 3 of 8 calls hung to the 45 s timeout

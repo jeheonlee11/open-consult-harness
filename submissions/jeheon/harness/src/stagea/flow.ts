@@ -52,6 +52,9 @@ export type InhouseConsult = {
   /** Round 3: turn limits for this consult (the intake used some of the patient's turns). */
   softTurns?: number;
   hardTurns?: number;
+  /** Round 3: checklist items (1-based) the intake already settled with a code-checked value (the
+   *  birth date): the patient's free-text answer is not copied into the chart again. */
+  settledByIntake?: number[];
   /** Round 3: translate a code-written English message into the patient's language. */
   translate?: (text: string) => Promise<string>;
 };
@@ -229,7 +232,7 @@ export function assembleChart(c: InhouseConsult, out: z.infer<typeof ChartOut>, 
   const list = listOf(c);
   const records = applyStatus(recordFacts(c.digest), out.recordStatus ?? []).map(({ ref: _ref, ...f }) => f);
   const charted = new Set(out.facts.filter((f) => modelFacts.some((m) => m.label === f.label && m.value === f.value)).flatMap((f) => f.items ?? []));
-  return { facts: [...records, ...modelFacts.map(({ items: _items, ...f }) => f), ...backfill(list, c.coverage, charted)], conflicts: out.conflicts };
+  return { facts: [...records, ...modelFacts.map(({ items: _items, ...f }) => f), ...backfill(list, c.coverage, new Set([...charted, ...(c.settledByIntake ?? [])]))], conflicts: out.conflicts };
 }
 
 // ---------- final reply ----------

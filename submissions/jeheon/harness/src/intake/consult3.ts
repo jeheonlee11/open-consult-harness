@@ -13,7 +13,9 @@ import { digestInhouseRecords, renderDigest } from "../inhouse/records.ts";
 import { llm } from "../llm.ts";
 import { plannerModel } from "../planner.ts";
 import type { ChartIn } from "../stageb/decide.ts";
-import { DISCLOSURE, type InhouseConsult, inhouseTurn, openInhouse } from "../stagea/flow.ts";
+import { DISCLOSURE, type InhouseConsult, inhouseTurn, listOf, openInhouse } from "../stagea/flow.ts";
+
+const AGE_ITEM = "age 18 or older";
 import { type Pulled, toInhouseRecords } from "./assemble.ts";
 import { type FrontLine, type FrontState, frontTurn, newFront, pullAll, type ReadFn } from "./front.ts";
 import { type RecordsConfig, recordsConfig, RecordsError } from "./records-client.ts";
@@ -172,6 +174,10 @@ export async function turn3(c: R3Consult, text: string, deps: Deps = {}): Promis
   inhouse.hardTurns = Math.max(2, TOTAL_TURNS - c.replies + 1);
   inhouse.softTurns = Math.max(1, inhouse.hardTurns - 2);
   inhouse.translate = tr;
+  // The birth date was asked, format-checked and (when records exist) matched exactly by the records
+  // server; the age comes from it in code. A free-text copy ("nací el 9 de septiembre de 1999") would
+  // only be re-read by number heuristics, in any language.
+  if (d.birthDate) inhouse.settledByIntake = listOf(inhouse).flatMap((x, i) => (x === AGE_ITEM ? [i + 1] : []));
   c.inhouse = inhouse;
   c.start = { request: { productId: p.id } };
   log("handover", 0, `${t.requestKind} ${p.id}; interview turns left ${inhouse.hardTurns}`);

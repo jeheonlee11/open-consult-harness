@@ -87,6 +87,9 @@ test("full consult: identity → records → triage → round 2 interview → ch
   assert.equal(c.inhouse!.start.request.productId, "uti-treatment");
   assert.equal(c.inhouse!.language, "es");
   assert.match(c.inhouse!.digestText, /Sulfa/i);
+  // Live canary 12/8: the patient's spoken birth date ("9 de septiembre de 1999") was copied into an
+  // "age 18 or older" fact and read as age 9. The intake's checked birth date settles that item.
+  assert.deepEqual(c.inhouse!.settledByIntake, [2]);
   // Mock chat asks once, then is ready; the mock decide hands off. Either way a decision arrives with a chart.
   let out = o2;
   for (let k = 0; k < 8 && !out.decision; k++) out = await turn3(c, "No.", deps);

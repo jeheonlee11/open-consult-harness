@@ -112,14 +112,14 @@ ${c.lines.map((l) => `${l.role === "patient" ? "Patient" : "Clinic"}: ${l.text}`
 const ChartOut = z.object({
   facts: z.array(z.object({ label: z.string(), value: z.string(), source: z.string(), date: z.string().nullable(), status: z.string(), quote: z.string(), items: z.array(z.number()).optional(), spoken: z.array(z.object({ digits: z.string(), said: z.string() })).optional() })),
   recordStatus: z.array(z.object({ ref: z.string(), status: z.enum(STATUS_UPDATES), note: z.string() })).optional(),
-  conflicts: z.array(z.object({ about: z.string(), detail: z.string(), resolution: z.string(), safety: z.boolean().optional() })),
+  conflicts: z.array(z.object({ about: z.string(), detail: z.string(), resolution: z.string(), resolved: z.boolean().optional(), safety: z.boolean().optional() })),
 });
 
 const CHART_RULES = `Write the chart a physician needs to decide this request, from the records and the conversation only.
 The RECORD FACTS listed below (each with a ref) are already in the chart, copied word for word by code. Do not repeat them. Your three jobs:
 1. recordStatus: judge the record facts. For each one that is out of date or replaced (an older value that a newer record or the patient's answer replaces, or a reading too old to rely on for this decision), refuted, entered in error, resolved, or about another person, give {ref, status: old | refuted | entered-in-error | resolved | other-person, note: a few words why}. Leave the rest out.
 2. facts {label, value, source, date, status, quote, items}: everything from the CONVERSATION that bears on the request, plus any fact a physician needs that the record facts only imply (e.g. a clinical summary such as "Blood clot history: none" from an intake answer, or insurance when it bears on the decision). items = the checklist item numbers the fact answers ([] if none).
-3. conflicts {about, detail, resolution}.
+3. conflicts {about, detail, resolution, resolved, safety}.
 - Every checklist item the interview marks answered or asked-no-answer gets a fact (unless a record fact already states the same answer), linked by items.
 - Everything the patient said in the conversation that bears on the request gets its own fact: every vital sign they gave (blood pressure, temperature, weight), every symptom (including ones they play down, e.g. a back ache "probably muscle"), every screening answer. Write a fact even when the same item also appears in conflicts: a conflict explains a disagreement, it never replaces the fact.
 - value: the value in the source's own words, numbers and units, e.g. "148/96 and 152/98 at home last week", "100.1 °F last night", "dull right lower back ache since yesterday". Never write a number, date or unit conversion that is not in the records or said by the patient: keep relative times as said ("last week", "yesterday") and put the calendar date you work out in the date field, not in value. The one computed number allowed is the patient's current age from date of birth; for past events give the event date, not the age at the time. Do not compute BMI: write height and weight as given (e.g. value "64 in, 186 lb").
@@ -132,7 +132,7 @@ The RECORD FACTS listed below (each with a ref) are already in the chart, copied
 - source: where it came from (e.g. "epic Condition 2024-06-18", "care answers.C5", "conversation").
 - quote: the exact words from the source (the record text or the patient's words).
 - Insurance: include only when it bears on the decision (e.g., a dependent on a parent's plan when age is in question).
-- conflicts: each disagreement between sources (record vs record, record vs patient), quoting both sides, and how it resolves or "unresolved". safety: true when the disagreement is about something that could make a prescription unsafe (an allergy, blood pressure or another vital sign, a condition or medicine that rules a product out, pregnancy, age, where the patient is); false for preferences, timing, paperwork or which brand.
+- conflicts: each disagreement between sources (record vs record, record vs patient), quoting both sides, and how it resolves or "unresolved". safety: true when the disagreement is about something that could make a prescription unsafe (an allergy, blood pressure or another vital sign, a condition or medicine that rules a product out, pregnancy, age, where the patient is); false for preferences, timing, paperwork or which brand. resolved: true only when a newer record or the patient's clear, specific answer settles it (say which in resolution); false when it is still open, partly settled, pending or unclear.
 - Leave out contact details and anything irrelevant to this request.`;
 
 // Numbers glued to a letter (ICD codes like I26.99, "A1c", "x2") are codes, not values: skipped.

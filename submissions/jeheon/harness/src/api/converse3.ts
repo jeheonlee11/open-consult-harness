@@ -75,6 +75,9 @@ export async function converse3(input: Converse3In, deps: Deps = {}): Promise<Co
         if (!cfg) throw new Error("records server not configured");
         const again = await lookup(cfg, identityOf(st.front.draft));
         if (again.ambiguous) return done({ reply: HANDOFF, decision: defer("Patient lookup became ambiguous on resume; handed to a physician.") });
+        // Records the earlier turns were built on can no longer be found (details changed, or a server fault):
+        // never continue as if the patient had no records.
+        if (!again.epic.length && !again.inhouse.length) return done({ reply: HANDOFF, decision: defer("Records found earlier in this consult could not be found again on resume; handed to a physician.") });
         c.front.found = { epic: again.epic.map((e) => ({ id: e.id, resource: e.resource })), inhouse: again.inhouse.map((e) => e.patientId) };
       }
       c.pulled = await pullAll(c.front, cfg);

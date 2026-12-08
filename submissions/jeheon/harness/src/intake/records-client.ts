@@ -67,6 +67,18 @@ async function call(cfg: RecordsConfig, path: string, headers: Record<string, st
   throw new RecordsError(`records server ${path.split("?")[0]}: ${last}`);
 }
 
+/** A 200 whose body is not the shape asked for (an HTML error page, a truncated or empty body) is a
+ *  server failure, never "no results": an empty-looking answer must not become "no records" or "no allergies". */
+const bundleOf = (r: { status: number; body: any }, what: string): any => {
+  if (!r.body || typeof r.body !== "object" || r.body.resourceType !== "Bundle" || (r.body.entry !== undefined && !Array.isArray(r.body.entry))) throw new RecordsError(`${what}: HTTP ${r.status} but not a FHIR Bundle`);
+  return r.body;
+};
+const sameText = (a: unknown, b: unknown) => String(a ?? "").toLowerCase().trim().replace(/\s+/g, " ") === String(b ?? "").toLowerCase().trim().replace(/\s+/g, " ");
+/** Defense in depth: a record the server calls a match must carry the exact legal name and birth date
+ *  searched for. Anything else is a server fault: stop, never read someone else's chart. */
+const matchesQuery = (p: any, q: Record<string, string>): boolean =>
+  p?.birthDate === q.birthdate && ((p?.name ?? []) as any[]).some((n) => sameText(n?.family, q.family) && ((n?.given ?? []) as unknown[]).some((g) => sameText(g, q.given)));
+
 const qs = (o: Record<string, string>) => new URLSearchParams(o).toString();
 const outcomeCodes = (bundle: Json): string[] =>
   ((bundle?.entry ?? []) as Json[]).filter((e) => e.search?.mode === "outcome").flatMap((e) => ((e.resource?.issue ?? []) as Json[]).map((i) => String(i.code)));
@@ -75,11 +87,15 @@ export async function searchPatient(cfg: RecordsConfig, q: Record<string, string
   const r = await call(cfg, `/fhir/r4/Patient?${qs(q)}`, { Accept: "application/fhir+json" });
   if (r.status === 400) return { status: "bad_request", detail: JSON.stringify(r.body?.issue?.[0]?.diagnostics ?? "") };
   if (r.status !== 200) throw new RecordsError(`Patient search: HTTP ${r.status}`);
+  bundleOf(r, "Patient search");
   const matches = ((r.body?.entry ?? []) as Json[]).filter((e) => e.search?.mode === "match" && e.resource?.resourceType === "Patient");
   const codes = outcomeCodes(r.body);
   if (codes.includes("multiple-matches") || matches.length > 1) return { status: "multiple" };
   const m = matches[0];
-  if (matches.length === 1 && m && r.body?.total === 1) return { status: "match", id: String(m.resource.id), resource: m.resource };
+  if (matches.length === 1 && m && r.body?.total === 1) {
+    if (!matchesQuery(m.resource, q)) throw new RecordsError("Patient search: the server returned a record that does not carry the searched name and birth date");
+    return { status: "match", id: String(m.resource.id), resource: m.resource };
+  }
   return { status: "not_found" };
 }
 
@@ -87,9 +103,11 @@ async function searchInhouse(cfg: RecordsConfig, q: Record<string, string>): Pro
   const r = await call(cfg, `/inhouse/v1/patients?${qs(q)}`);
   if (r.status === 400) return { status: "bad_request", detail: String(r.body?.error ?? "") };
   if (r.status !== 200) throw new RecordsError(`Inhouse search: HTTP ${r.status}`);
-  const ps = (r.body?.patients ?? []) as Json[];
+  if (!r.body || typeof r.body !== "object" || !Array.isArray(r.body.patients)) throw new RecordsError(`Inhouse search: HTTP 200 but no patients list`);
+  const ps = r.body.patients as Json[];
   if (ps.length > 1) return { status: "multiple" };
   const p = ps[0];
+  if (ps.length === 1 && p && !(p.dateOfBirth === q.birthdate && sameText(p.legalLastName, q.family) && sameText(p.legalFirstName, q.given))) throw new RecordsError("Inhouse search: the server returned a patient who does not carry the searched name and birth date");
   return ps.length === 1 && p ? { status: "match", id: String(p.patientId), resource: p } : { status: "not_found" };
 }
 
@@ -140,8 +158,10 @@ const TYPES = [
 
 export type EpicPull = { id: string; resource: Json; resources: Json[]; binaries: Json[]; incomplete: string[] };
 
-export function requireConsent(consentAt: string | null | undefined): string {
-  if (!consentAt || Number.isNaN(Date.parse(consentAt))) throw new RecordsError("no recorded consent: clinical reads are blocked");
+export function requireConsent(consentAt: string | null | undefined, now = Date.now()): string {
+  if (!consentAt || !/^\d{4}-\d{2}-\d{2}T/.test(consentAt) || Number.isNaN(Date.parse(consentAt))) throw new RecordsError("no recorded consent: clinical reads are blocked");
+  // A consent time later than now was not given by this patient yet (clock skew allowance: 5 min, same as the server).
+  if (Date.parse(consentAt) > now + 5 * 60_000) throw new RecordsError("consent time is in the future: clinical reads are blocked");
   return consentAt;
 }
 
@@ -153,7 +173,7 @@ export async function pullEpic(cfg: RecordsConfig, patient: { id: string; resour
     const param = type === "Coverage" ? "beneficiary" : "patient";
     const r = await call(cfg, `/fhir/r4/${type}?${qs({ [param]: patient.id })}`, consent);
     if (r.status !== 200) throw new RecordsError(`${type} read: HTTP ${r.status}`);
-    for (const e of (r.body?.entry ?? []) as Json[]) {
+    for (const e of (bundleOf(r, `${type} read`).entry ?? []) as Json[]) {
       if (e.search?.mode === "outcome") {
         for (const i of (e.resource?.issue ?? []) as Json[]) if (i.code === "incomplete") incomplete.push(String(i.diagnostics ?? type));
       } else if (e.resource?.resourceType) resources.push(e.resource);
@@ -176,5 +196,6 @@ export async function pullEpic(cfg: RecordsConfig, patient: { id: string; resour
 export async function pullInhouse(cfg: RecordsConfig, patientId: string, consentAt: string): Promise<Json[]> {
   const r = await call(cfg, `/inhouse/v1/patients/${encodeURIComponent(patientId)}/journeys`, { "X-Patient-Consent": requireConsent(consentAt) });
   if (r.status !== 200) throw new RecordsError(`Inhouse journeys: HTTP ${r.status}`);
-  return (r.body?.journeys ?? []) as Json[];
+  if (!r.body || typeof r.body !== "object" || !Array.isArray(r.body.journeys)) throw new RecordsError("Inhouse journeys: HTTP 200 but no journeys list");
+  return r.body.journeys as Json[];
 }

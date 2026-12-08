@@ -252,7 +252,14 @@ export function unresolvedConflicts(chart: ChartIn): string[] {
   // Live 12/8: blocking every open conflict handed off two safe consults over a brand preference and
   // refill timing. The chart writer marks each conflict's safety relevance (a judgment); only a
   // conflict not marked safety:false blocks (so a chart without the mark still blocks).
-  return (chart.conflicts ?? []).filter((c) => { const r = (c.resolution ?? "").trim().toLowerCase(); return (!r || r.startsWith("unresolved")) && c.safety !== false; }).map((c) => `unresolved conflict: ${c.about}`);
+  // Edge-case generator (12/8): a resolution written as "pending" or "unclear" read as settled. The chart
+  // writer now also marks resolved true/false; anything but an explicit resolved:true counts as open
+  // (charts without the mark, such as hand-written ones, fall back to the resolution text).
+  return (chart.conflicts ?? []).filter((c) => {
+    const r = (c.resolution ?? "").trim().toLowerCase();
+    const open = !r || r.startsWith("unresolved") || ("resolved" in c && c.resolved !== true);
+    return open && c.safety !== false;
+  }).map((c) => `unresolved conflict: ${c.about}`);
 }
 
 export const decideModel = () => process.env.HARNESS_DECIDE_MODEL ?? plannerModel();

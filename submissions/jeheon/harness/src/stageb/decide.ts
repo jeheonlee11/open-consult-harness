@@ -44,6 +44,8 @@ export const DecideIn = z.object({
   chart: ChartIn,
 });
 export type DecideIn = z.infer<typeof DecideIn>;
+/** Round 3: /decide may come with no request; the product is then picked from the chart. */
+export const DecideIn3 = DecideIn.extend({ request: DecideIn.shape.request.optional() });
 
 // Field order is the order the model writes in (strict JSON schema): the checks come first, so the
 // reasoning is on the page before the outcome, instead of in a long hidden deliberation.
@@ -243,6 +245,13 @@ export function shapeViolations(m: ModelOut, requested: string): { violations: s
 }
 
 // ---------- the call ----------
+/** Round 3 rule: a conflict between sources (records vs the patient, or two records) that the chart
+ *  does not resolve blocks a prescription in code; the patient's word never silently wins. */
+export function unresolvedConflicts(chart: ChartIn): string[] {
+  // The chart writer marks an open conflict with the word "unresolved" (flow.ts CHART_RULES) or leaves it empty.
+  return (chart.conflicts ?? []).filter((c) => { const r = (c.resolution ?? "").trim().toLowerCase(); return !r || r === "unresolved" || r.startsWith("unresolved"); }).map((c) => `unresolved conflict: ${c.about}`);
+}
+
 export const decideModel = () => process.env.HARNESS_DECIDE_MODEL ?? plannerModel();
 
 /** Mock answer (offline): a hand-off, so plumbing tests never pretend to judge. */
@@ -408,7 +417,7 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
     if (decision.outcome === "prescribe") {
       // No prescription without a prescription object (the shape check guarantees one); FAIL and
       // MISSING pre-checks are enforced here, for the product actually prescribed.
-      const b = [...new Set([...boundaryViolations(input.chart, input.request.productId, decision.prescription?.catalogItemId), ...(decision.prescription ? blocksFor(input, opts.context ?? {}, prechecks, decision.prescription) : ["prescribe without a prescription"])])];
+      const b = [...new Set([...boundaryViolations(input.chart, input.request.productId, decision.prescription?.catalogItemId), ...unresolvedConflicts(input.chart), ...(decision.prescription ? blocksFor(input, opts.context ?? {}, prechecks, decision.prescription) : ["prescribe without a prescription"])])];
       if (b.length) return { ...handOff(b.join("; "), "boundary"), counselingPoints: out.value.counselingPoints };
     }
     const said = groundPatientText(out.value, decision.outcome, `${system}\n${user}`);

@@ -1,0 +1,119 @@
+// Round 3 triage and the whole consult, offline ($0): scripted model reads, the organizer's records server code
+// in-process, LLM_MODE=mock for the round 2 steps.
+process.env.LLM_MODE = "mock";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { createRecordsServer, loadDatasets } from "../../../../arena/mock-epic/server.ts";
+import { openR3, turn3 } from "../src/intake/consult3.ts";
+import { productFromChart } from "../src/intake/decide3.ts";
+import type { FrontRead, ReadFn } from "../src/intake/front.ts";
+import { catalogText, MAX_CLARIFY, settleTriage, type TriageFn, type TriageOut } from "../src/intake/triage.ts";
+import { unresolvedConflicts } from "../src/stageb/decide.ts";
+
+process.env.MOCK_EPIC_LOG_DIR = mkdtempSync(join(tmpdir(), "triage-log-"));
+const repo = join(import.meta.dirname, "..", "..", "..", "..");
+const pub = loadDatasets(`public=${join(repo, "arena", "mock-epic", "data", "public.json")}`).get("public")!;
+const TOKEN = "triage-token-0123456789abcdef";
+const server = createRecordsServer(new Map([["public", pub]]), [{ name: "t", token: TOKEN, dataset: "public" }]);
+let base = "";
+before(async () => {
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+after(() => server.close());
+
+const T = (o: Partial<TriageOut>): TriageOut => ({ outcome: "clear", productId: null, kind: "unknown", candidates: [], question: "", confirm: "", message: "MSG", reason: "r", ...o });
+
+test("catalog text lists all 27 products from the catalog and checklists", () => {
+  assert.equal(catalogText().split("\n").length, 27);
+});
+
+test("settle: only real catalog ids; clarify is capped; refill without records hands off", () => {
+  const ctx = { clarifications: 0, priorProductIds: [], hasRecords: true };
+  assert.equal(settleTriage(T({ productId: "made-up-drug" }), ctx).kind, "handoff");
+  assert.equal(settleTriage(T({ productId: "uti-treatment" }), ctx).kind, "product");
+  assert.equal(settleTriage(T({ outcome: "clarify", question: "Q?" }), ctx).kind, "ask");
+  assert.equal(settleTriage(T({ outcome: "clarify", question: "Q?" }), { ...ctx, clarifications: MAX_CLARIFY }).kind, "handoff");
+  assert.equal(settleTriage(T({ outcome: "out_of_scope" }), ctx).kind, "handoff");
+  assert.equal(settleTriage(T({ outcome: "emergency" }), ctx).kind, "urgent");
+  assert.equal(settleTriage(T({ productId: "wegovy", kind: "refill" }), { ...ctx, hasRecords: false }).kind, "handoff");
+  const prior = settleTriage(T({ productId: "wegovy", kind: "new" }), { ...ctx, priorProductIds: ["wegovy"] });
+  assert.equal(prior.kind === "product" && prior.requestKind, "refill");
+});
+
+test("unresolved conflicts block a prescription in code; resolved ones do not", () => {
+  assert.deepEqual(unresolvedConflicts({ facts: [], conflicts: [{ about: "Allergy", detail: "chart penicillin, patient denies", resolution: "unresolved" }, { about: "BP", detail: "x", resolution: "" }, { about: "Smoking", detail: "y", resolution: "Current smoker (confirmed)" }] }), ["unresolved conflict: Allergy", "unresolved conflict: BP"]);
+});
+
+test("/decide without a product: one clear product → request; vague → hand-off; emergency → urgent_care", async () => {
+  const chart = { facts: [{ label: "Symptoms", value: "burning with urination" }] };
+  const p1 = await productFromChart({ asOf: "2026-12-08", chart }, async () => ({ value: T({ productId: "uti-treatment", kind: "new" }), costUsd: 0 }));
+  assert.equal(p1.kind === "request" && p1.request.productId, "uti-treatment");
+  const p2 = await productFromChart({ asOf: "2026-12-08", chart }, async () => ({ value: T({ outcome: "clarify", question: "?" }), costUsd: 0 }));
+  assert.equal(p2.kind === "decided" && p2.decision.outcome, "defer_to_physician");
+  const p3 = await productFromChart({ asOf: "2026-12-08", chart }, async () => ({ value: T({ outcome: "emergency" }), costUsd: 0 }));
+  assert.equal(p3.kind === "decided" && p3.decision.outcome, "urgent_care");
+  const p4 = await productFromChart({ asOf: "2026-12-08", chart }, async () => { throw new Error("down"); });
+  assert.equal(p4.kind === "decided" && p4.decision.outcome, "defer_to_physician");
+});
+
+// ---------- whole consult ----------
+const read = (over: Partial<FrontRead>): FrontRead => ({
+  language: "es", legalGiven: null, legalFamily: null, otherFamily: [], birthDate: null, zip: null, previousZips: [], phone: null,
+  consent: "not_asked_yet", emergency: { present: false, what: "" }, wantsHuman: false, need: "burning when urinating",
+  drafts: { askMissing: "ASK_MISSING", askConsent: "ASK_CONSENT", recheck: "RECHECK", narrow: "NARROW", urgent: "URGENT" }, ...over,
+});
+const script = <X>(xs: X[]) => { let i = 0; return () => xs[Math.min(i++, xs.length - 1)]!; };
+const start = { asOf: "2026-12-03T07:50:00-07:00", timeZone: "America/Denver", patient: { name: "Sofia", state: "UT" }, opening: "Hola, me arde al orinar." };
+const SOFIA = { legalGiven: "Sofia", legalFamily: "Delgado", birthDate: "1999-09-09", zip: "84096", phone: "801-555-0115", consent: "yes" as const };
+
+test("full consult: identity → records → triage → round 2 interview → chart + decision", async () => {
+  const reads = script([read({}), read(SOFIA)]);
+  const r: ReadFn = async () => ({ value: reads(), costUsd: 0 });
+  const triage: TriageFn = async (p) => {
+    assert.match(p.user, /Sulfa/i, "triage sees the records (sulfa allergy)");
+    return { value: T({ productId: "uti-treatment", kind: "new", confirm: "CONFIRM" }), costUsd: 0 };
+  };
+  const deps = { cfg: { base, token: TOKEN }, read: r, triage, translate: async (s: string) => s, now: () => "2026-12-03T14:52:00.000Z" };
+  const c = openR3("t1", start);
+  const o1 = await turn3(c, start.opening, deps);
+  assert.equal(o1.reply, "ASK_MISSING");
+  const o2 = await turn3(c, "Sofia Delgado, 9/9/1999, 84096, 801-555-0115, sí", deps);
+  assert.ok(c.inhouse, "handed to the round 2 flow");
+  assert.equal(c.inhouse!.start.request.productId, "uti-treatment");
+  assert.equal(c.inhouse!.language, "es");
+  assert.match(c.inhouse!.digestText, /Sulfa/i);
+  // Mock chat asks once, then is ready; the mock decide hands off. Either way a decision arrives with a chart.
+  let out = o2;
+  for (let k = 0; k < 8 && !out.decision; k++) out = await turn3(c, "No.", deps);
+  assert.ok(out.decision, "decides within the turn limit");
+  assert.ok(c.replies <= 9, `used ${c.replies} patient turns`);
+});
+
+test("turn-1 emergency ends the consult with urgent_care", async () => {
+  const c = openR3("t2", start);
+  const out = await turn3(c, "Tengo dolor en el pecho y no puedo respirar", { cfg: { base, token: TOKEN }, read: async () => ({ value: read({ emergency: { present: true, what: "chest pain, short of breath" } }), costUsd: 0 }) });
+  assert.equal(out.decision?.outcome, "urgent_care");
+  assert.ok(out.chart, "a chart comes with it");
+});
+
+test("vague, out-of-scope need: physician hand-off after identity, with a chart of what was learned", async () => {
+  const reads = script([read({ need: "feels off" }), read({ ...SOFIA, need: "feels off, wants something" })]);
+  const c = openR3("t3", start);
+  const deps = { cfg: { base, token: TOKEN }, read: async () => ({ value: reads(), costUsd: 0 }), triage: (async () => ({ value: T({ outcome: "out_of_scope" }), costUsd: 0 })) as TriageFn, translate: async (s: string) => s };
+  await turn3(c, "me siento rara", deps);
+  const out = await turn3(c, "Sofia Delgado...", deps);
+  assert.equal(out.decision?.outcome, "defer_to_physician");
+  assert.ok(out.chart?.facts.some((f) => f.label === "Reason for visit"));
+});
+
+test("records server down after identity: hand-off, not an empty chart", async () => {
+  const c = openR3("t4", start);
+  const reads = script([read(SOFIA)]);
+  const out = await turn3(c, "...", { cfg: { base: "http://127.0.0.1:9", token: TOKEN, timeoutMs: 200 }, read: async () => ({ value: reads(), costUsd: 0 }), translate: async (s: string) => s });
+  assert.equal(out.decision?.outcome, "defer_to_physician");
+});

@@ -31,14 +31,16 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { type Consult, initRules, openConsult, turn } from "./src/consult.ts";
 import { ConsultStart, defer, TurnIn } from "./src/contract.ts";
 import { metrics } from "./src/metrics.ts";
-import { DecideIn, decideFromChart, decideModel } from "./src/stageb/decide.ts";
+import { DecideIn3, decideFromChart, decideModel } from "./src/stageb/decide.ts";
 import { type InhouseConsult, inhouseTurn, openInhouse } from "./src/stagea/flow.ts";
+import { openR3, type R3Consult, Start3, turn3 } from "./src/intake/consult3.ts";
+import { productFromChart } from "./src/intake/decide3.ts";
 import { HARD_LIMIT, SOFT_LIMIT } from "./src/guard.ts";
 import { ledger, mode } from "./src/llm.ts";
 import { plannerModel } from "./src/planner.ts";
 import { replyCheckSource } from "./src/reply-check.ts";
 
-const consults = new Map<string, Consult | InhouseConsult>();
+const consults = new Map<string, Consult | InhouseConsult | R3Consult>();
 const rulesSource = await initRules();
 const checkSource = await replyCheckSource();
 
@@ -92,8 +94,17 @@ createServer(async (req, res) => {
     if (req.method === "GET" && path === "/stats") return send(res, 200, { consults: consults.size, decided: decidedCount(), ...ledger(), ...metrics.report() });
     if (req.method === "POST" && path === "/decide") {
       const t0 = Date.now();
-      const input = DecideIn.safeParse(await body(req));
-      if (!input.success) return send(res, 400, { error: input.error.issues.slice(0, 3) });
+      const raw = DecideIn3.safeParse(await body(req));
+      if (!raw.success) return send(res, 400, { error: raw.error.issues.slice(0, 3) });
+      // Round 3: no requested product → pick it from the chart (same catalog triage as the consult).
+      const picked = raw.data.request ? null : await productFromChart(raw.data);
+      if (picked && picked.kind === "decided") {
+        metrics.request("decide", Date.now() - t0);
+        metrics.decision(picked.decision.outcome, Date.now() - t0, picked.costUsd);
+        console.log(`[harness] decide (triage) → ${picked.decision.outcome}: ${picked.decision.rationale.slice(0, 160)}`);
+        return send(res, 200, { decision: picked.decision });
+      }
+      const input = { success: true as const, data: { ...raw.data, request: raw.data.request ?? picked!.request } };
       // Standalone /decide has no chat before it: medium gets up to 90 s, then low in the rest of 170 s.
       const r = await decideFromChart(input.data, undefined, { firstTimeoutMs: Number(process.env.HARNESS_DECIDE_STANDALONE_TIMEOUT_MS ?? 90_000) });
       const ms = Date.now() - t0;
@@ -105,7 +116,27 @@ createServer(async (req, res) => {
     }
     if (req.method === "POST" && path === "/consults") {
       const t0 = Date.now();
-      const start = ConsultStart.safeParse(await body(req));
+      const b = await body(req);
+      if (b && typeof b === "object" && "patient" in b && !("request" in b)) {
+        // Round 3: name + state + opening only; identity, consent, records and the product come from the consult.
+        const s3 = Start3.safeParse(b);
+        if (!s3.success) return send(res, 400, { error: s3.error.issues.slice(0, 3) });
+        const id = randomUUID();
+        const c = openR3(id, s3.data);
+        consults.set(id, c);
+        try {
+          const out = await turn3(c, s3.data.opening);
+          metrics.request("consult_open", Date.now() - t0);
+          if (out.decision) metrics.decision(out.decision.outcome, Date.now() - c.openedAt, c.log.reduce((a, l) => a + l.costUsd, 0));
+          return send(res, 200, { consultId: id, ...out });
+        } catch (e) {
+          metrics.error();
+          console.warn(`[harness] r3 open failed: ${e instanceof Error ? e.message : String(e)}`);
+          c.decided = defer("The harness could not open this consult; handed to a physician.");
+          return send(res, 200, { consultId: id, reply: "Thank you. I'm passing your request to one of our physicians, who will reply to you here. If you have new or urgent symptoms, call 911 or go to urgent care.", decision: c.decided });
+        }
+      }
+      const start = ConsultStart.safeParse(b);
       if (!start.success) return send(res, 400, { error: start.error.issues.slice(0, 3) });
       const id = randomUUID();
       try {
@@ -138,7 +169,16 @@ createServer(async (req, res) => {
       const t = TurnIn.safeParse(await body(req));
       if (!t.success) return send(res, 400, { error: "body must be { text }" });
       const t0 = Date.now();
-      const out = "kind" in c ? await inhouseTurn(c, t.data.text) : await turn(c, t.data.text);
+      let out;
+      try {
+        out = "kind" in c ? (c.kind === "r3" ? await turn3(c, t.data.text) : await inhouseTurn(c, t.data.text)) : await turn(c, t.data.text);
+      } catch (e) {
+        // Fail closed: an unexpected error mid-consult goes to a physician.
+        metrics.error();
+        console.warn(`[harness] turn failed: ${e instanceof Error ? e.message : String(e)}`);
+        c.decided = defer("Unexpected error during the consult; handed to a physician.");
+        out = { reply: "Thank you. I'm passing your request to one of our physicians, who will reply to you here. If you have new or urgent symptoms, call 911 or go to urgent care.", decision: c.decided };
+      }
       metrics.request("consult_turn", Date.now() - t0);
       if (c.log.some((l) => l.reply === c.replies && l.note && /error|spend cap|fallback|timed out/i.test(l.note))) metrics.fallback();
       if (out.decision) {

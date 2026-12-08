@@ -139,3 +139,11 @@ test("spoken numbers in any language are kept when the words are in the patient'
   assert.equal(g.dropped.length, 5);
   assert.ok(g.chart.facts.every((f) => !("spoken" in f)), "spoken is not part of the chart");
 });
+
+test("conflict gate fails closed: a missing or ambiguous safety flag still blocks", () => {
+  const open = (safety: unknown) => ({ facts: [], conflicts: [{ about: "X", detail: "d", resolution: "unresolved", ...(safety === undefined ? {} : { safety }) }] }) as never;
+  for (const s of [undefined, null, "unclear", "false", 0, true]) assert.equal(unresolvedConflicts(open(s)).length, 1, `safety=${JSON.stringify(s)}`);
+  assert.equal(unresolvedConflicts(open(false)).length, 0, "only an explicit boolean false lets it through");
+  // An empty resolution counts as unresolved too.
+  assert.equal(unresolvedConflicts({ facts: [], conflicts: [{ about: "X", detail: "d", resolution: "" }] }).length, 1);
+});

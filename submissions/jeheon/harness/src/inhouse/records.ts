@@ -287,6 +287,8 @@ export function digestInhouseRecords(records: unknown, asOf: string): InhouseDig
   const er = obj(epic.records);
   const patient = obj(er.patient);
   const patientId = str(patient.id);
+  // Other chart ids that the identity lookup matched to this same person (split records at another clinic).
+  const ownIds = new Set([patientId, ...arr(er.linkedPatientIds).map(str)].filter(Boolean));
 
   // identity, side by side
   const profile = obj(obj(arr(obj(rec.care).journeys).map(obj).at(-1)?.intake).profile);
@@ -316,7 +318,7 @@ export function digestInhouseRecords(records: unknown, asOf: string): InhouseDig
       const type = str(row.resourceType);
       const where = `epic ${type}/${str(row.id)}`;
       const subject = subjectOf(row);
-      if (subject && patientId && subject.split("/").pop() !== patientId) {
+      if (subject && patientId && !ownIds.has(subject.split("/").pop()!)) {
         otherPatient.push({ ref: where, subject });
         continue;
       }

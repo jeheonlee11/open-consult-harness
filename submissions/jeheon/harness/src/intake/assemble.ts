@@ -53,7 +53,7 @@ export function toInhouseRecords(p: Pulled, req: { asOf: string; productId: stri
     schemaVersion: "challenge.inhouse-records.v1",
     care: { journeys: [...p.journeys, current] },
     epic: first
-      ? { status: "connected", fetchedAt: req.asOf, records: { patient: first.resource, resources, coverage: "clinical_history", unavailable: p.epic.flatMap((e) => e.incomplete), binaries: p.epic.flatMap((e) => e.binaries) } }
+      ? { status: "connected", fetchedAt: req.asOf, records: { patient: first.resource, linkedPatientIds: p.epic.slice(1).map((e) => e.id), resources, coverage: "clinical_history", unavailable: p.epic.flatMap((e) => e.incomplete), binaries: p.epic.flatMap((e) => e.binaries) } }
       : { status: "not_connected", fetchedAt: null, records: null },
   };
 }

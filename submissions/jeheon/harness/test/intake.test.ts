@@ -265,3 +265,17 @@ test("asking for a human: hand-off", async () => {
   const out = await frontTurn(newFront(), lines, ctx(synCfg(), script([{ wantsHuman: true }])));
   assert.equal(out.kind === "decided" && out.decision.outcome, "defer_to_physician");
 });
+
+test("split records: rows from every matched record count as this patient; other ids stay out", () => {
+  const obs = (id: string, subject: string, text: string) => ({ resourceType: "Observation", id, status: "final", category: [{ coding: [{ code: "laboratory" }] }], code: { text }, subject: { reference: `Patient/${subject}` }, valueQuantity: { value: 1, unit: "x" }, effectiveDateTime: "2026-10-01" });
+  const pull = (id: string, rows: any[]) => ({ id, resource: { resourceType: "Patient", id, birthDate: "1990-01-01" }, resources: rows, binaries: [], incomplete: [] });
+  const rec = toInhouseRecords(
+    { epic: [pull("now1", [obs("a", "now1", "Current lab")]), pull("old2", [obs("b", "old2", "Old clinic lab"), obs("c", "stranger9", "Stranger lab")])], journeys: [], notes: [] },
+    { asOf: "2026-12-08", productId: null, productName: null, kind: "new", legalFirstName: "A", legalLastName: "B", dateOfBirth: "1990-01-01", state: "UT" },
+  );
+  const d = digestInhouseRecords(rec, "2026-12-08");
+  const labels = d.items.map((i) => i.label);
+  assert.ok(labels.includes("Current lab") && labels.includes("Old clinic lab"));
+  assert.ok(!labels.includes("Stranger lab"));
+  assert.equal(d.otherPatient.length, 1);
+});

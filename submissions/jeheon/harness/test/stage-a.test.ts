@@ -10,9 +10,10 @@ import { fileURLToPath } from "node:url";
 import { ConsultStart } from "../src/contract.ts";
 import { CHECKLIST } from "../src/stagea/checklist.ts";
 import { DISCLOSURE, inhouseTurn, finalReply, groundChart, openInhouse } from "../src/stagea/flow.ts";
+import { withRecords } from "./public-cases.ts";
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), "../../../../arena/cases/public");
-const cases = readdirSync(dir).filter((f) => f.endsWith(".json")).sort().map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")) as { id: string; request: { productId: string } });
+const cases = readdirSync(dir).filter((f) => f.endsWith(".json")).sort().map((f) => withRecords(JSON.parse(readFileSync(join(dir, f), "utf8"))) as { id: string; request: { productId: string } });
 
 describe("stage A flow (mock model)", () => {
   it("every public case: disclosure first, then a decision with a chart, never an exception", async () => {
@@ -87,7 +88,7 @@ describe("final message", () => {
 describe("stage A: chart fallback", async () => {
   const { openInhouse, recordsOnlyChart } = await import("../src/stagea/flow.ts");
   it("records-only chart is never empty and copies record values from the records", () => {
-    const cs = JSON.parse(readFileSync(new URL("../../../../arena/cases/public/estradiol-3.json", import.meta.url), "utf8"));
+    const cs = withRecords(JSON.parse(readFileSync(new URL("../../../../arena/cases/public/estradiol-3.json", import.meta.url), "utf8")));
     const c = openInhouse("t", { asOf: cs.asOf, timeZone: cs.timeZone, request: cs.request, records: {} as never, inhouse: cs.records } as never);
     const chart = recordsOnlyChart(c);
     assert.ok(chart.facts.length > 0);

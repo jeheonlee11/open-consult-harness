@@ -9,8 +9,9 @@ import { digestInhouseRecords } from "../src/inhouse/records.ts";
 import { toLegacyRecords } from "../src/inhouse/legacy.ts";
 import { groundChart, recordBounds } from "../src/stagea/flow.ts";
 import { boundaryViolations, latestBp } from "../src/stageb/decide.ts";
+import { withRecords } from "./public-cases.ts";
 
-const load = (id: string) => JSON.parse(readFileSync(new URL(`../../../../arena/cases/public/${id}.json`, import.meta.url), "utf8"));
+const load = (id: string) => withRecords(JSON.parse(readFileSync(new URL(`../../../../arena/cases/public/${id}.json`, import.meta.url), "utf8")));
 type J = Record<string, any>;
 const request = (r: J) => r.care.journeys.at(-1);
 const asOf = "2026-12-03T10:00:00-07:00";

@@ -11,10 +11,11 @@ import { products } from "../src/catalog.ts";
 import { type Ask, boundaryViolations, buildPrompt, type DecideIn, decideFromChart } from "../src/stageb/decide.ts";
 import { schedulesFor } from "../src/stageb/dosing.ts";
 import { coveredProducts } from "../src/stageb/guidelines.ts";
+import { withRecords } from "./public-cases.ts";
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), "../../../../arena/cases/public");
 type Case = { id: string; asOf: string; timeZone: string; request: DecideIn["request"]; goldChart: { facts: DecideIn["chart"]["facts"]; conflicts?: DecideIn["chart"]["conflicts"] } };
-const cases: Case[] = readdirSync(dir).filter((f) => f.endsWith(".json")).sort().map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")));
+const cases: Case[] = readdirSync(dir).filter((f) => f.endsWith(".json")).sort().map((f) => withRecords(JSON.parse(readFileSync(join(dir, f), "utf8"))));
 // What the arena posts: only the chart's own fields (no gold ids, keys or critical flags).
 const input = (c: Case): DecideIn => ({
   asOf: c.asOf, timeZone: c.timeZone, request: c.request,

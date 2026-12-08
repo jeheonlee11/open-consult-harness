@@ -8,9 +8,10 @@ import { backfill, coverageText, gateQuestion, holdFor, mergeCoverage, unasked }
 import { applyStatus, recordFacts } from "../src/stagea/record-facts.ts";
 import { assembleChart, openInhouse } from "../src/stagea/flow.ts";
 import { checklistFor } from "../src/stagea/checklist.ts";
+import { withRecords } from "./public-cases.ts";
 
 const e = (item: number, state: "answered" | "records" | "asked_no_answer" | "not_asked" | "not_applicable", answer = "", negative = false) => ({ item, state, answer, negative });
-const load = (id: string) => JSON.parse(readFileSync(new URL(`../../../../arena/cases/public/${id}.json`, import.meta.url), "utf8"));
+const load = (id: string) => withRecords(JSON.parse(readFileSync(new URL(`../../../../arena/cases/public/${id}.json`, import.meta.url), "utf8")));
 const open = (id: string) => { const cs = load(id); return openInhouse("t", { asOf: cs.asOf, timeZone: cs.timeZone, request: cs.request, records: {} as never, inhouse: cs.records } as never); };
 
 describe("coverage bookkeeping", () => {

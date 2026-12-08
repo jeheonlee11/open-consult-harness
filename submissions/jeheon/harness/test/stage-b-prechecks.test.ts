@@ -12,6 +12,7 @@ import { mergeCoverage } from "../src/stagea/coverage.ts";
 import { chartAge, chartAllergies, chartBmi, chartBpReadings, chartCodes, chartFlag, chartLocations, dateSpans, heightIn, weightLb, whenIs } from "../src/stageb/chart-extract.ts";
 import { type Ask, buildPrompt, criteriaText, decideFromChart, type DecideIn, ModelOut } from "../src/stageb/decide.ts";
 import { dateMath, type Precheck, precheckBlocks, precheckText, runPrechecks } from "../src/stageb/prechecks.ts";
+import { withRecords } from "./public-cases.ts";
 
 type F = { label: string; value: string; date?: string | null; status?: string; source?: string };
 const chart = (...facts: F[]) => ({ facts: facts.map((f) => ({ source: "test", date: null, status: "current", quote: "", ...f })), conflicts: [] });
@@ -20,7 +21,7 @@ const input = (productId: string, c: ReturnType<typeof chart>, kind: "new" | "re
 const BASE: F[] = [{ label: "Age", value: "29 (DOB 1997-08-09)" }, { label: "Location now", value: "Utah (Provo, UT home address)" }];
 const run = (productId: string, facts: F[], kind: "new" | "refill" = "new", ctx = {}) => runPrechecks(input(productId, chart(...facts), kind), ctx);
 const get = (list: Precheck[], id: string) => list.find((p) => p.id === id);
-const load = (id: string) => JSON.parse(readFileSync(new URL(`../../../../arena/cases/public/${id}.json`, import.meta.url), "utf8"));
+const load = (id: string) => withRecords(JSON.parse(readFileSync(new URL(`../../../../arena/cases/public/${id}.json`, import.meta.url), "utf8")));
 
 describe("chart-text extractors: a PASS needs one plain, usable, dated value", () => {
   const ages = (value: string, o: Partial<F> = {}) => chartAge(chart({ label: "Age", value, ...o })).map((a) => a.kind);

@@ -9,10 +9,11 @@ import { products } from "../src/catalog.ts";
 import { CHECKLIST, checklistFor, GLP1_PRODUCTS, hasChecklist, mustShowFor, tiersFor } from "../src/stagea/checklist.ts";
 import { backfill, clarifyQuestion, closedItems, coverageText, MAX_CLARIFY, mergeCoverage, noteClarified, vagueItems } from "../src/stagea/coverage.ts";
 import { type ChatReport, inhouseTurn, fixedQuestion, HARD_TURNS, listOf, openInhouse } from "../src/stagea/flow.ts";
+import { withRecords } from "./public-cases.ts";
 
 type St = "answered" | "records" | "asked_no_answer" | "vague" | "not_asked" | "not_applicable";
 const e = (item: number, state: St, answer = "", negative = false) => ({ item, state, answer, negative });
-const load = (id: string) => JSON.parse(readFileSync(new URL(`../../../../arena/cases/public/${id}.json`, import.meta.url), "utf8"));
+const load = (id: string) => withRecords(JSON.parse(readFileSync(new URL(`../../../../arena/cases/public/${id}.json`, import.meta.url), "utf8")));
 const open = (id: string, request?: { kind: "new" | "refill"; productId: string; note: string }) => {
   const cs = load(id);
   return openInhouse("t", { asOf: cs.asOf, timeZone: cs.timeZone, request: request ?? cs.request, records: {} as never, inhouse: cs.records } as never);

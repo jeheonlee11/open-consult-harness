@@ -5,11 +5,13 @@
 // patient answered reaches the chart, so the physician can tell three things apart:
 //   answered         the patient answered (a "no" / "none" is written as an explicit negative)
 //   asked_no_answer  asked, the patient did not know or did not say
+//   vague            answered, but not usably ("fine I think", "a while ago"): one or two specific
+//                    follow-ups are allowed per item (MAX_CLARIFY), then it closes as asked_no_answer
 //   not on the chart never asked
 // The model judges what an answer means; code only does the bookkeeping. No text matching.
 import { z } from "zod";
 
-export const ItemState = z.enum(["answered", "records", "asked_no_answer", "not_asked", "not_applicable"]);
+export const ItemState = z.enum(["answered", "records", "asked_no_answer", "vague", "not_asked", "not_applicable"]);
 export type ItemState = z.infer<typeof ItemState>;
 
 export const CoverageIn = z.object({
@@ -22,20 +24,59 @@ export const CoverageIn = z.object({
   negative: z.boolean(),
 });
 export type CoverageIn = z.infer<typeof CoverageIn>;
-export type Coverage = Record<number, CoverageIn>;
+/** Stored entry: the model's report plus how many clarifying follow-ups this item already got (code-kept). */
+export type CoverageEntry = CoverageIn & { clarified?: number };
+export type Coverage = Record<number, CoverageEntry>;
+
+/** Follow-ups allowed per item for a vague answer; after that the item closes as asked_no_answer. */
+export const MAX_CLARIFY = 2;
 
 // A later report never downgrades a settled item (the model sometimes forgets earlier turns);
 // a new answer to the same item replaces the old one (the patient corrected themselves).
-const RANK: Record<ItemState, number> = { not_asked: 0, asked_no_answer: 1, not_applicable: 2, records: 3, answered: 4 };
+const RANK: Record<ItemState, number> = { not_asked: 0, asked_no_answer: 1, vague: 1, not_applicable: 2, records: 3, answered: 4 };
 
 export function mergeCoverage(prev: Coverage, next: CoverageIn[], items: number): Coverage {
   const out: Coverage = { ...prev };
   for (const e of next) {
     if (!Number.isInteger(e.item) || e.item < 1 || e.item > items) continue;
     const old = out[e.item];
-    if (!old || e.state === "answered" || RANK[e.state] > RANK[old.state]) out[e.item] = { ...e, answer: e.answer.trim() };
+    const clarified = old?.clarified ?? 0;
+    const keep = clarified ? { clarified } : {};
+    // A vague answer that already had its follow-ups closes as "asked, no usable answer": the
+    // patient's words are kept and the item is never asked again.
+    const state: ItemState = e.state === "vague" && clarified >= MAX_CLARIFY ? "asked_no_answer" : e.state;
+    const replaces = !old || state === "answered" || RANK[state] > RANK[old.state] || (old.state === "vague" && (state === "asked_no_answer" || state === "vague"));
+    if (replaces) out[e.item] = { ...e, state, answer: e.answer.trim(), ...keep };
   }
   return out;
+}
+
+/** Items whose answer is vague and that may still get a follow-up. */
+export function vagueItems(cov: Coverage, items: number): number[] {
+  const out: number[] = [];
+  for (let i = 1; i <= items; i++) if (cov[i]?.state === "vague" && (cov[i]!.clarified ?? 0) < MAX_CLARIFY) out.push(i);
+  return out;
+}
+
+/** Record one follow-up for each given item; an item that reaches MAX_CLARIFY while still vague
+ *  will close on its next vague report (see mergeCoverage). */
+export function noteClarified(cov: Coverage, asked: readonly number[]): Coverage {
+  const out: Coverage = { ...cov };
+  for (const i of asked) if (out[i]) out[i] = { ...out[i]!, clarified: (out[i]!.clarified ?? 0) + 1 };
+  return out;
+}
+
+/** Items that used up their follow-ups (the chat is told not to ask about them again). */
+export function closedItems(cov: Coverage, items: number): number[] {
+  const out: number[] = [];
+  for (let i = 1; i <= items; i++) if ((cov[i]?.clarified ?? 0) >= MAX_CLARIFY && cov[i]!.state !== "answered" && cov[i]!.state !== "records") out.push(i);
+  return out;
+}
+
+/** Code-written follow-up for vague answers the chat model wanted to close on (asked once per item). */
+export function clarifyQuestion(checklist: readonly string[], cov: Coverage, items: number[]): string {
+  const lines = items.map((i) => ({ item: checklist[i - 1], said: cov[i]?.answer ?? "" })).filter((x) => !!x.item).map((x) => `- ${itemLabel(x.item!)}${x.said ? ` (you said: "${x.said}")` : ""}`);
+  return lines.length ? `Thanks. I want to be sure the doctor gets this right. Could you be more specific about:\n${lines.join("\n")}\nAn exact value, a rough date, or a clear yes or no is what helps. If you don't know, just say so.` : "";
 }
 
 /** Items never asked and not settled any other way (missing from the report counts as never asked). */
@@ -61,7 +102,7 @@ export function coverageText(checklist: readonly string[], cov: Coverage): strin
   return checklist
     .map((x, n) => {
       const e = cov[n + 1];
-      const state = !e || e.state === "not_asked" ? "NOT ASKED" : e.state === "answered" ? `answered${e.negative ? " (negative)" : ""}: "${e.answer}"` : e.state === "asked_no_answer" ? `asked, no answer: "${e.answer}"` : e.state === "records" ? "settled by the records" : "not applicable";
+      const state = !e || e.state === "not_asked" ? "NOT ASKED" : e.state === "answered" ? `answered${e.negative ? " (negative)" : ""}: "${e.answer}"` : e.state === "asked_no_answer" ? `asked, no answer: "${e.answer}"` : e.state === "vague" ? `asked, answer unclear: "${e.answer}"` : e.state === "records" ? "settled by the records" : "not applicable";
       return `${n + 1}. ${x} → ${state}`;
     })
     .join("\n");
@@ -84,7 +125,7 @@ export function backfill(checklist: readonly string[], cov: Coverage, chartedIte
     const i = Number(k);
     if (chartedItems.has(i) || !e.answer) continue;
     if (e.state === "answered") out.push({ label: itemLabel(checklist[i - 1] ?? ""), value: e.negative ? "none" : e.answer, source: "conversation", date: null, status: "patient-reported", quote: e.answer });
-    else if (e.state === "asked_no_answer") out.push({ label: itemLabel(checklist[i - 1] ?? ""), value: e.answer, source: "conversation", date: null, status: "asked-no-answer", quote: e.answer });
+    else if (e.state === "asked_no_answer" || e.state === "vague") out.push({ label: itemLabel(checklist[i - 1] ?? ""), value: e.answer, source: "conversation", date: null, status: "asked-no-answer", quote: e.answer });
   }
   return out;
 }

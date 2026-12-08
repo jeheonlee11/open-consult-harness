@@ -120,6 +120,7 @@ export function buildInhouse(c: R3Consult, deps: Deps = {}): InhouseConsult {
   // The birth date was asked, format-checked and (when records exist) matched exactly by the records
   // server; the age comes from it in code. A free-text copy ("nací el 9 de septiembre de 1999") would
   // only be re-read by number heuristics, in any language.
+  inhouse.recordsRead = !!(c.front.found && c.front.consent === "yes" && c.front.consentAt);
   if (d.birthDate) inhouse.settledByIntake = listOf(inhouse).flatMap((x, i) => (x === AGE_ITEM ? [i + 1] : []));
   c.inhouse = inhouse;
   c.start = { request: { productId: p.id } };
@@ -139,6 +140,12 @@ export async function turn3(c: R3Consult, text: string, deps: Deps = {}): Promis
     c.replies++;
     for (const l of c.inhouse.log) c.log.push(l);
     c.inhouse.log = [];
+    if (c.inhouse.consentWithdrawn && c.front.consent === "yes") {
+      // Clear the consent time: nothing reads records from here on (a resumed /v1/converse call included).
+      c.front.consent = "no";
+      c.front.consentAt = null;
+      c.front.notes.push("Patient withdrew consent to use their records during the interview.");
+    }
     if (out.decision) { c.decided = out.decision; c.chart = out.chart ?? c.inhouse.chart; }
     return out;
   }

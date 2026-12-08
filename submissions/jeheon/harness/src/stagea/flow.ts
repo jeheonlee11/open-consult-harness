@@ -55,6 +55,10 @@ export type InhouseConsult = {
   /** Round 3: checklist items (1-based) the intake already settled with a code-checked value (the
    *  birth date): the patient's free-text answer is not copied into the chart again. */
   settledByIntake?: number[];
+  /** Round 3: records were read with the patient's consent (they are in the digest). */
+  recordsRead?: boolean;
+  /** Round 3: the patient took back consent to use their records during the interview. */
+  consentWithdrawn?: boolean;
   /** Round 3: translate a code-written English message into the patient's language. */
   translate?: (text: string) => Promise<string>;
 };
@@ -72,6 +76,9 @@ const ChatOut = z.object({
   reply: z.string(),
   stillMissing: z.array(z.string()),
   coverage: z.array(CoverageIn),
+  /** Round 3: read from the same call (no extra model call). True only when the patient's latest
+   *  message clearly takes back permission to look at or use their medical records. */
+  consentWithdrawn: z.boolean().optional(),
 });
 
 function chatPrompt(c: InhouseConsult, phase: "ask" | "wrap_up"): { system: string; user: string } {
@@ -89,6 +96,7 @@ coverage: report EVERY checklist item by number, every turn, with its state so f
 - vague: the patient answered, but not usably, where the item needs a specific value, a date or a clear yes or no (e.g. "normal I think", "a while ago", "maybe"). answer = their words. Ask ONE specific follow-up for that item in your reply (e.g. "Do you remember the numbers, or roughly when it was taken?"). If they still cannot say, report asked_no_answer.
 - not_asked: nobody has asked it yet.
 - not_applicable: it does not apply to this request (e.g. a refill-only item on a new start).
+consentWithdrawn: true only when the patient's latest message clearly takes back their permission to look at or use their medical records (for example "don't use my records", "I take back my permission"); otherwise false.
 How to ask:
 - 1 to 3 short, grouped, plain-language questions per message; warm and direct. Ask, don't lecture: no drug facts, doses, side effects or risks in your own words.
 - Red flags (any item about bleeding or spotting, blood clots or stroke, cancer, chest pain, fever, severe or new pain, pregnancy): ask about each one yourself in plain, specific words even when the intake form already answered it, because forms are filled in quickly (e.g. "Have you had any bleeding at all, even light spotting?"). Combine them into one question when you can.
@@ -338,6 +346,20 @@ export async function inhouseTurn(c: InhouseConsult, patientText: string, opts: 
       // (a provider hang, not long thinking). Cap at 25 s and start a twin call at 10 s; first wins.
       const out = await firstOf([() => ask(CHAT_TIMEOUT_MS), () => ask(CHAT_TIMEOUT_MS - CHAT_HEDGE_MS)], CHAT_HEDGE_MS);
       c.log.push({ reply: c.replies, phase: "chat", costUsd: out.costUsd });
+      if (out.value.consentWithdrawn) {
+        // Consent taken back: no more record reads (the caller clears the consent time). A chart and
+        // decision already built on those records cannot be un-read, so a physician takes over.
+        c.consentWithdrawn = true;
+        c.log.push({ reply: c.replies, phase: "chat:consent", costUsd: 0, note: "patient withdrew consent to use their records" });
+        if (c.recordsRead) {
+          const d = defer("The patient withdrew consent to use their medical records after they were read; a physician must review without them.");
+          c.decided = d;
+          let text = "Understood. We will not use your medical records. I'm passing your request to one of our physicians, who will reply to you here. If you have new or urgent symptoms, call 911 or go to urgent care.";
+          if (c.translate) text = await c.translate(text);
+          c.lines.push({ role: "assistant", text });
+          return { reply: text, decision: d };
+        }
+      }
       ready = out.value.ready || !out.value.reply.trim();
       reply = out.value.reply.trim();
       const list = listOf(c);

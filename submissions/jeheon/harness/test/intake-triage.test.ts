@@ -147,3 +147,52 @@ test("conflict gate fails closed: a missing or ambiguous safety flag still block
   // An empty resolution counts as unresolved too.
   assert.equal(unresolvedConflicts({ facts: [], conflicts: [{ about: "X", detail: "d", resolution: "" }] }).length, 1);
 });
+
+test("consent withdrawn mid-interview: consent time cleared, no more record reads, physician hand-off (records were read)", async () => {
+  let fetches = 0;
+  const counting = (async (...a: Parameters<typeof fetch>) => { fetches++; return fetch(...a); }) as typeof fetch;
+  const reads = script([read({}), read(SOFIA)]);
+  const chatOuts = script([
+    { ready: false, reply: "¿Está en Utah ahora?", stillMissing: [], coverage: [] },
+    { ready: false, reply: "ok", stillMissing: [], coverage: [], consentWithdrawn: true },
+  ]);
+  let chatCalls = 0;
+  const deps = {
+    cfg: { base, token: TOKEN, fetch: counting }, read: async () => ({ value: reads(), costUsd: 0 }),
+    triage: async () => ({ value: T({ productId: "uti-treatment", kind: "new", confirm: "CONFIRM" }), costUsd: 0 }),
+    translate: async (s: string) => s, now: () => "2026-12-03T14:52:00.000Z",
+    chat: { chat: async () => { chatCalls++; return { value: chatOuts() as never, costUsd: 0 }; } },
+  };
+  const c = openR3("cw1", start);
+  await turn3(c, start.opening, deps);
+  await turn3(c, "Sofia Delgado, 9/9/1999, 84096, 801-555-0115, sí", deps);
+  assert.ok(c.inhouse?.recordsRead);
+  await turn3(c, "Sí, en Utah.", deps);
+  const before = fetches;
+  const out = await turn3(c, "Mejor no use mis registros médicos, por favor.", deps);
+  assert.equal(out.decision?.outcome, "defer_to_physician");
+  assert.equal(c.front.consentAt, null);
+  assert.equal(c.front.consent, "no");
+  assert.equal(fetches, before, "no record read on the withdrawal turn");
+  assert.equal(chatCalls, 2, "read from the existing interview call: no extra model call");
+});
+
+test("consent withdrawn when no records were found: consent cleared, the interview goes on", async () => {
+  const reads = script([read({}), read({ ...SOFIA, birthDate: "1999-09-10" }), read({ ...SOFIA, birthDate: "1999-09-10" })]);
+  const chatOuts = script([{ ready: false, reply: "Q1", stillMissing: [], coverage: [] }, { ready: false, reply: "Q2", stillMissing: [], coverage: [], consentWithdrawn: true }]);
+  const deps = {
+    cfg: { base, token: TOKEN }, read: async () => ({ value: reads(), costUsd: 0 }),
+    triage: async () => ({ value: T({ productId: "uti-treatment", kind: "new", confirm: "CONFIRM" }), costUsd: 0 }),
+    translate: async (s: string) => s, now: () => "2026-12-03T14:52:00.000Z",
+    chat: { chat: async () => ({ value: chatOuts() as never, costUsd: 0 }) },
+  };
+  const c = openR3("cw2", start);
+  await turn3(c, start.opening, deps);
+  for (let k = 0; k < 3 && !c.inhouse; k++) await turn3(c, "Sofia Delgado, 10/9/1999, 84096, 801-555-0115, sí", deps);
+  assert.ok(c.inhouse && !c.inhouse.recordsRead, "no records matched the (wrong) birth date");
+  await turn3(c, "Sí.", deps);
+  const out = await turn3(c, "No quiero que miren mis registros.", deps);
+  assert.equal(out.decision, null);
+  assert.equal(out.reply, "Q2");
+  assert.equal(c.front.consentAt, null);
+});

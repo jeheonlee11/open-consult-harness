@@ -328,6 +328,9 @@ describe("6. web/index.html: parses, uses the real /v1/converse fields, keeps no
     assert.match(js, /\$\("sideToggle"\)\.onclick/);
     for (const id of ["example", "load", "ctx", "pacing", "answered", "lookup", "restart"]) assert.match(html, new RegExp(`id="${id}"`), id);
     assert.match(js, /const DRAWER_KEY = "consultTester\.drawerOpen"/);
+    assert.doesNotMatch(js, /pill: "Saved"/, "no inline Saved cards in the chat");
+    assert.match(js, /pill: "Matched"/); assert.match(js, /pill: "Submitted"/);
+    assert.match(js, /\$\("answeredN"\)\.textContent = res\.alreadyAnswered\.length/, "the sidebar tracker stays");
     assert.doesNotMatch(js, /sessionStorage/);
   });
   it("compact sidebar: no intro blurb or sample label, one header line 'Name · ST · Mon D, YYYY', short ledger title, no Consent row, no most-questions stat", () => {

@@ -238,17 +238,14 @@ function renderLookup(front, notes) {
   $("lookup").innerHTML = `<div>${status}</div><div class="stat"><span class="muted">Lookups run</span><b>${front.lookups ?? 0}</b></div>${(notes || front.notes || []).length ? `<ul class="ledger" style="margin-top:6px">${(notes || front.notes).map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}`;
 }
 
-/** Inline event cards: what changed this turn (records matched, items saved, chart submitted). */
+/** Inline event cards: what changed this turn (records matched or checked, chart submitted). */
 function addEvents(res, prev) {
   const at = state.messages.length - 1;
   const was = prev && prev.front, now = res.state && res.state.front;
   if (now && now.found && !(was && was.found)) state.events.push({ after: at, pill: "Matched", text: "Records found and read with the patient's consent" });
   else if (now && was && was.stage === "identify" && now.stage !== "identify" && !now.found && now.lookups) state.events.push({ after: at, pill: "Checked", tone: "hold", text: "No matching records; continuing on the conversation" });
-  if (Array.isArray(res.alreadyAnswered)) {
-    const fresh = res.alreadyAnswered.filter((x) => !state.answered.includes(x));
-    if (fresh.length) state.events.push({ after: at, pill: "Saved", text: fresh.length > 3 ? `${fresh.slice(0, 3).join(", ")} and ${fresh.length - 3} more` : fresh.join(", ") });
-    state.answered = res.alreadyAnswered;
-  }
+  // What was answered shows only in the sidebar's Already answered tracker (no inline card).
+  if (Array.isArray(res.alreadyAnswered)) state.answered = res.alreadyAnswered;
   if (res.status === "decided") state.events.push({ after: at, pill: "Submitted", tone: STOP[res.decision.outcome] || "", text: `Chart and decision: ${res.decision.outcome.replace(/_/g, " ")}` });
 }
 

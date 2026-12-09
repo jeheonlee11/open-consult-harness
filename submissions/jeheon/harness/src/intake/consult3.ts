@@ -118,7 +118,8 @@ export function buildInhouse(c: R3Consult, deps: Deps = {}): InhouseConsult {
   inhouse.disclosed = true;
   inhouse.hardTurns = Math.max(2, TOTAL_TURNS - c.product!.at + 1);
   inhouse.softTurns = Math.max(1, inhouse.hardTurns - 2);
-  inhouse.translate = tr;
+  // Code-written lines follow the patient's CURRENT language (the interview updates it when they switch).
+  inhouse.translate = (s: string) => (deps.translate ?? translateText)(s, inhouse.language || c.front.language || "en");
   // The birth date was asked, format-checked and (when records exist) matched exactly by the records
   // server; the age comes from it in code. A free-text copy ("nací el 9 de septiembre de 1999") would
   // only be re-read by number heuristics, in any language.
@@ -143,6 +144,7 @@ export async function turn3(c: R3Consult, text: string, deps: Deps = {}): Promis
     c.replies++;
     for (const l of c.inhouse.log) c.log.push(l);
     c.inhouse.log = [];
+    if (c.inhouse.language) c.front.language = c.inhouse.language; // carried in the stateless state
     if (!out.decision && c.inhouse.lateIdentity) {
       // Records already read, and the patient now corrects their legal name or birth date: the records
       // were matched on details the patient says are wrong. Look up again with the corrected details

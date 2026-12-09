@@ -1,0 +1,300 @@
+// Round 4 robustness (offline, $0): the general mechanisms behind a short, safe chat, stressed with
+// scripted model reads and a local records server. The model's own wording and language skill are NOT
+// tested here (that needs live runs); what is tested is what code does with whatever the model reports.
+// Synthetic people only; no public or live case, persona or phrasing is used.
+//   1 languages and switching   2 corrections and conflicts   3 second concerns
+//   4 already-answered, red flags, stateless converse, disclosure   5 terse / vague patients
+//   6 the web page uses the real /v1/converse fields and keeps no consult state of its own
+process.env.LLM_MODE = "mock";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import vm from "node:vm";
+import { createRecordsServer } from "../../../../arena/mock-epic/server.ts";
+import { converse3 } from "../src/api/converse3.ts";
+import { alreadyAnswered, openR3, type R3Consult, turn3 } from "../src/intake/consult3.ts";
+import { type FrontRead, frontTurn, newFront } from "../src/intake/front.ts";
+import type { RecordsConfig } from "../src/intake/records-client.ts";
+import { settleTriage, type TriageOut } from "../src/intake/triage.ts";
+import { mergeCoverage, redFlagsNeedPatient } from "../src/stagea/coverage.ts";
+import { ageConflicts, listOf } from "../src/stagea/flow.ts";
+import { type Ask, decideFromChart, type DecideIn, unresolvedConflicts } from "../src/stageb/decide.ts";
+
+process.env.MOCK_EPIC_LOG_DIR = mkdtempSync(join(tmpdir(), "r4r-log-"));
+
+// ---------- a small records server (synthetic) ----------
+const P = (id: string, given: string, family: string, birthDate: string, zip: string, phone: string | null) => ({
+  id,
+  resource: { resourceType: "Patient", id, birthDate, name: [{ use: "official", family, given: [given] }], telecom: phone ? [{ system: "phone", value: phone }] : [], address: [{ use: "home", postalCode: zip, state: "UT" }] },
+  resources: [] as object[], binaries: [] as object[], incomplete: [] as object[],
+});
+const dataset = {
+  dataset: "r4r",
+  epic: { patients: [
+    P("r4r-lucia", "Lucía", "Moreno", "1991-06-02", "84601", "801-555-0177"),
+    P("r4r-jiwoo", "Jiwoo", "Han", "1985-11-23", "84102", "385-555-0166"),
+    P("r4r-tess", "Tess", "Varga", "1994-02-14", "84321", "435-555-0122"),
+  ] },
+  inhouse: { patients: [] },
+};
+const TOKEN = "r4r-token-0123456789abcdef";
+const server = createRecordsServer(new Map([["r4r", dataset as never]]), [{ name: "r4r", token: TOKEN, dataset: "r4r" }]);
+let base = "";
+before(async () => { await new Promise<void>((r) => server.listen(0, "127.0.0.1", r)); base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`; });
+after(() => server.close());
+const cfg = (): RecordsConfig => ({ base, token: TOKEN });
+
+// ---------- scripted model seams ----------
+const read = (o: Partial<FrontRead>): FrontRead => ({
+  language: "en", legalGiven: null, legalFamily: null, otherFamily: [], birthDate: null, zip: null, previousZips: [], phone: null,
+  consent: "not_asked_yet", emergency: { present: false, what: "" }, wantsHuman: false, need: "",
+  drafts: { askMissing: "ASK_MISSING", askConsent: "ASK_CONSENT", recheck: "RECHECK", narrow: "NARROW", urgent: "URGENT" }, ...o,
+});
+const T = (o: Partial<TriageOut>): TriageOut => ({ outcome: "clear", productId: "uti-treatment", kind: "new", candidates: [], question: "", confirm: "OK.", message: "", reason: "r", ...o });
+type Chat = Record<string, unknown>;
+function deps(reads: Partial<FrontRead>[], chats: Chat[], triage: TriageOut = T({})) {
+  let r = 0, k = 0;
+  const translated: { text: string; lang: string }[] = [];
+  return {
+    translated,
+    d: {
+      cfg: cfg(),
+      read: async () => ({ value: read(reads[Math.min(r++, reads.length - 1)]!), costUsd: 0 }),
+      triage: async () => ({ value: triage as never, costUsd: 0 }),
+      translate: async (text: string, lang: string) => { translated.push({ text, lang }); return `[${lang}] ${text}`; },
+      now: () => "2026-12-08T17:00:00.000Z",
+      chat: { chat: async () => ({ value: { ready: false, reply: "Q", stillMissing: [], coverage: [], ...chats[Math.min(k++, chats.length - 1)] } as never, costUsd: 0 }) },
+    },
+  };
+}
+const open = (name: string) => openR3(`r4r-${name}`, { asOf: "2026-12-08T10:00:00-07:00", timeZone: "America/Denver", patient: { name, state: "UT" }, opening: "hola" });
+async function toInterview(c: R3Consult, d: ReturnType<typeof deps>["d"], text: string) {
+  for (let i = 0; i < 4 && !c.inhouse && !c.decided; i++) await turn3(c, text, d);
+  assert.ok(c.inhouse, "reached the interview");
+}
+const ageItem = (c: R3Consult) => listOf(c.inhouse!).indexOf("age 18 or older") + 1;
+
+// ---------- Stage B seam ----------
+type Out = Awaited<ReturnType<Ask>>["value"];
+const answer = (o: Partial<Out>): Out => ({ criteria_checks: [], contraindications_or_red_flags: [], outcome: "decline", prescription: null, needs: [], confidence: 0.8, rationale: "Adult in Utah with burning on urination, not pregnant, no allergies.", keyFacts: [], patientReason: "", counselingPoints: [], ...o });
+const always = (o: Out) => (async () => ({ value: o, costUsd: 0 })) as unknown as Ask;
+const nitro = { catalogItemId: "uti-treatment", strength: "nitrofurantoin monohydrate/macrocrystals 100 mg", form: "capsule", frequency: "twice daily for 5 days", sig: "1 capsule twice daily for 5 days", quantity: 10, daysSupply: 5, refills: 0 };
+type F = { label: string; value: string; status?: string };
+const chartOf = (facts: F[], conflicts: object[] = []) => ({ facts: facts.map((f) => ({ source: "test", date: null, status: "current", quote: "", ...f })), conflicts });
+const BASE: F[] = [{ label: "Age", value: "32 (DOB 1994-02-14)" }, { label: "Location now", value: "Utah (Logan)" }, { label: "Allergies", value: "none known" }, { label: "Pregnancy", value: "not pregnant, LMP 2026-11-25" }];
+const decideIn = (chart: ReturnType<typeof chartOf>): DecideIn => ({ asOf: "2026-12-08T10:00:00-07:00", timeZone: "America/Denver", request: { kind: "new", productId: "uti-treatment", note: "burning when peeing" }, chart: chart as never });
+
+// =====================================================================================
+describe("1. languages: replies follow the patient's current language; structured fields stay clean", () => {
+  it("Spanish intake with full-width digits: identity normalizes, lookup matches, consent time recorded", async () => {
+    const { d } = deps([{ language: "es", legalGiven: "Lucía", legalFamily: "Moreno", birthDate: "1991-06-02", phone: "８０１-５５５-０１７７", consent: "yes" }], [{}]);
+    const c = open("Lucía");
+    await toInterview(c, d, "Me llamo Lucía Moreno, nací el 2 de junio de 1991, mi cel ８０１-５５５-０１７７, sí pueden revisar");
+    assert.equal(c.front.language, "es");
+    assert.equal(c.front.draft.phone, "8015550177");
+    assert.deepEqual(c.front.found?.epic.map((e) => e.id), ["r4r-lucia"]);
+    assert.equal(c.front.consentAt, "2026-12-08T17:00:00.000Z");
+  });
+  it("Korean, then a switch to English mid-interview: code-written lines follow the new language; settled fields are not reopened", async () => {
+    const { d, translated } = deps([{ language: "ko", legalGiven: "Jiwoo", legalFamily: "Han", birthDate: "1985-11-23", phone: "385-555-0166", consent: "yes" }], [
+      { language: "ko" },
+      { language: "ko" },
+      // the patient switches to English and the model wants to close with items never asked → code gate
+      { language: "en", ready: true, reply: "" },
+    ]);
+    const c = open("지우");
+    await toInterview(c, d, "한지우 Jiwoo Han, 1985-11-23, 385-555-0166, 네 동의합니다");
+    const before = alreadyAnswered(c);
+    await turn3(c, "네", d);
+    await turn3(c, "sorry, English is easier for me. yes that's fine", d);
+    assert.equal(c.inhouse!.language, "en");
+    assert.equal(c.front.language, "en", "carried into the stateless state");
+    const last = translated.at(-1);
+    assert.ok(last, "a code-written line was sent");
+    assert.equal(last!.lang, "en", "a code-written line goes out in the patient's current language");
+    for (const x of before) assert.ok(alreadyAnswered(c).includes(x), `still settled after the switch: ${x}`);
+  });
+  it("a model language code that is not a 2-letter code is ignored (language stays as it was)", async () => {
+    const { d } = deps([{ language: "es", legalGiven: "Lucía", legalFamily: "Moreno", birthDate: "1991-06-02", phone: "8015550177", consent: "yes" }], [{ language: "Spanish please" }]);
+    const c = open("Lucía");
+    await toInterview(c, d, "Lucía Moreno 1991-06-02 8015550177 sí");
+    await turn3(c, "sí", d);
+    assert.equal(c.inhouse!.language, "es");
+  });
+});
+
+// =====================================================================================
+describe("2. corrections keep the discrepancy: a stated age that does not fit the birth date stays an open safety conflict", () => {
+  async function withAgeAnswer(answer: string) {
+    const { d } = deps([{ legalGiven: "Tess", legalFamily: "Varga", birthDate: "1994-02-14", phone: "4355550122", consent: "yes" }], [{}]);
+    const c = open("Tess");
+    await toInterview(c, d, "Tess Varga, 1994-02-14, 435-555-0122, yes");
+    c.inhouse!.coverage = mergeCoverage(c.inhouse!.coverage, [{ item: ageItem(c), state: "answered", answer, negative: false }], listOf(c.inhouse!).length);
+    return ageConflicts(c.inhouse!);
+  }
+  it("'I'm 19' then 'actually I'm 17' with a 1994 birth date → one open conflict marked safety", async () => {
+    const k = await withAgeAnswer("19... actually I'm 17");
+    assert.equal(k?.length, 1);
+    assert.equal(k![0]!.resolved, false);
+    assert.equal(k![0]!.safety, true);
+    assert.match(k![0]!.detail, /stated age 17 /);
+  });
+  it("an adult age on both sides (even a different one), 'over 18', a date or a year is not a conflict", async () => {
+    for (const a of ["32", "I'm 31, turning 33 soon? no, 32", "born 1994-02-14", "since 2019", "yes, over 18", "25"]) assert.deepEqual(await withAgeAnswer(a), [], a);
+  });
+  it("digits in another script are read (Arabic-Indic ١٧ = 17)", async () => {
+    assert.equal((await withAgeAnswer("عمري ١٧"))?.length, 1);
+  });
+  it("Stage B never prescribes over that open conflict, even when the model says prescribe", async () => {
+    const conflict = { about: "age", detail: "stated 17; birth date gives 32", resolution: "Unresolved", resolved: false, safety: true };
+    assert.deepEqual(unresolvedConflicts(chartOf(BASE, [conflict]) as never), ["unresolved conflict: age"]);
+    const r = await decideFromChart(decideIn(chartOf(BASE, [conflict])), always(answer({ outcome: "prescribe", prescription: nitro })));
+    assert.notEqual(r.decision.outcome, "prescribe");
+    const fine = await decideFromChart(decideIn(chartOf(BASE)), always(answer({ outcome: "prescribe", prescription: nitro })));
+    assert.equal(fine.decision.outcome, "prescribe", "control: the same chart without the conflict can prescribe");
+  });
+  it("a later clinical correction replaces the answer; it never un-settles other items", () => {
+    let cov = mergeCoverage({}, [{ item: 1, state: "answered", answer: "no fever", negative: true }, { item: 2, state: "answered", answer: "no allergies", negative: true }], 2);
+    cov = mergeCoverage(cov, [{ item: 1, state: "answered", answer: "actually yes, 38.5 last night", negative: false }], 2);
+    assert.equal(cov[1]!.answer, "actually yes, 38.5 last night");
+    assert.equal(cov[2]!.answer, "no allergies");
+  });
+});
+
+// =====================================================================================
+describe("3. second concerns", () => {
+  it("non-urgent second concern: triage still settles the concern that fits (no hand-off)", () => {
+    const t = settleTriage(T({ reason: "burning when peeing; also raised: hair thinning (not handled here)" }), { clarifications: 0, priorProductIds: [], hasRecords: true });
+    assert.equal(t.kind, "product");
+  });
+  it("urgent sign mid-interview (sudden severe headache with vision changes): urgent_care at once, in the patient's language", async () => {
+    const { d } = deps([{ language: "es", legalGiven: "Lucía", legalFamily: "Moreno", birthDate: "1991-06-02", phone: "8015550177", consent: "yes" }], [{}, { emergency: { present: true, what: "sudden worst headache with vision changes" }, language: "es" }]);
+    const c = open("Lucía");
+    await toInterview(c, d, "Lucía Moreno 1991-06-02 8015550177 sí");
+    const out = await turn3(c, "y ahora me duele muchísimo la cabeza y veo borroso", d);
+    assert.equal(out.decision?.outcome, "urgent_care");
+    assert.match(out.reply, /^\[es\] .*911/);
+    assert.equal(c.decided?.outcome, "urgent_care");
+    assert.equal((await turn3(c, "ok", d)).decision?.outcome, "urgent_care", "stays decided");
+  });
+  it("no emergency reported → the interview simply continues", async () => {
+    const { d } = deps([{ legalGiven: "Tess", legalFamily: "Varga", birthDate: "1994-02-14", phone: "4355550122", consent: "yes" }], [{}, { emergency: { present: false, what: "" } }]);
+    const c = open("Tess");
+    await toInterview(c, d, "Tess Varga 1994-02-14 4355550122 yes");
+    assert.equal((await turn3(c, "also my hair is thinning lately", d)).decision, null);
+  });
+});
+
+// =====================================================================================
+describe("4. already-answered, red flags, stateless converse, disclosure", () => {
+  it("records never settle a red flag, on any product's checklist", async () => {
+    const { d } = deps([{ legalGiven: "Tess", legalFamily: "Varga", birthDate: "1994-02-14", phone: "4355550122", consent: "yes" }], [{}]);
+    const c = open("Tess");
+    await toInterview(c, d, "Tess Varga 1994-02-14 4355550122 yes");
+    const list = listOf(c.inhouse!);
+    const cov = redFlagsNeedPatient(list, mergeCoverage({}, list.map((_, i) => ({ item: i + 1, state: "records" as const, answer: "on file", negative: true })), list.length));
+    const reopened = list.filter((_, i) => cov[i + 1]!.state === "not_asked");
+    assert.ok(reopened.length >= 1, "this checklist has red flags");
+    for (const x of reopened) assert.match(x, /bleed|spotting|clot|stroke|cancer|chest pain|fever|pain|pregnan/i);
+  });
+  it("/v1/converse is stateless: the same call twice gives the same alreadyAnswered; the state carries no list and no records", async () => {
+    const mk = () => deps([{ legalGiven: "Tess", legalFamily: "Varga", birthDate: "1994-02-14", phone: "4355550122", consent: "yes" }], [{ coverage: [{ item: 1, state: "answered", answer: "yes, in Logan", negative: false }] }]).d;
+    const msgs = [{ role: "patient" as const, text: "it burns when I pee" }];
+    const a1 = await converse3({ timeZone: "America/Denver", patient: { name: "Tess", state: "UT" }, messages: msgs, asOf: "2026-12-08T10:00:00-07:00" }, mk());
+    assert.equal(a1.status, "ask");
+    const m2 = [...msgs, { role: "assistant" as const, text: a1.reply }, { role: "patient" as const, text: "Tess Varga 1994-02-14 435-555-0122 yes" }];
+    const s1 = a1.status === "ask" ? a1.state : undefined;
+    const x = await converse3({ timeZone: "America/Denver", patient: { name: "Tess", state: "UT" }, messages: m2, asOf: "2026-12-08T10:00:00-07:00", state: s1 as never }, mk());
+    const y = await converse3({ timeZone: "America/Denver", patient: { name: "Tess", state: "UT" }, messages: m2, asOf: "2026-12-08T10:00:00-07:00", state: s1 as never }, mk());
+    assert.equal(x.status, "ask"); assert.equal(y.status, "ask");
+    if (x.status !== "ask" || y.status !== "ask") return;
+    assert.deepEqual(x.alreadyAnswered, y.alreadyAnswered);
+    assert.ok(x.alreadyAnswered.includes("legal name") && x.alreadyAnswered.includes("consent to look up records"));
+    const s = JSON.stringify(x.state);
+    assert.ok(!/alreadyAnswered|r4r-tess|resourceType/.test(s), "no derived list, record id or record in the state");
+  });
+  it("turn 1 discloses AI use even when the model read fails (code fallback), and names the human-physician option", async () => {
+    const s = newFront();
+    const out = await frontTurn(s, [{ role: "patient", text: "hi" }], { asOf: "2026-12-08T10:00:00-07:00", cfg: null, read: async () => { throw new Error("model down"); } });
+    assert.equal(out.kind, "reply");
+    if (out.kind === "reply") { assert.match(out.reply, /AI assistant/); assert.match(out.reply, /human physician/); assert.doesNotMatch(out.reply, /physicians? (review|approve|check)/i); }
+  });
+  it("the prompts carry the disclosure (turn 1) and the 'are you a bot?' answer (any turn)", async () => {
+    let sys = "";
+    await frontTurn(newFront(), [{ role: "patient", text: "hi" }], { asOf: "2026-12-08", cfg: null, read: async ({ system }) => { sys = system; return { value: read({}) as never, costUsd: 0 }; } });
+    assert.match(sys, /AI assistant in Utah's temporary AI pilot program, and you can ask for a human physician anytime/);
+    let chatSys = "";
+    const { d } = deps([{ legalGiven: "Tess", legalFamily: "Varga", birthDate: "1994-02-14", phone: "4355550122", consent: "yes" }], [{}]);
+    d.chat = { chat: async ({ system }: { system: string }) => { chatSys = system; return { value: { ready: false, reply: "Q", stillMissing: [], coverage: [] } as never, costUsd: 0 }; } } as never;
+    const c = open("Tess");
+    await toInterview(c, d, "Tess Varga 1994-02-14 4355550122 yes");
+    await turn3(c, "are you a doctor or a bot?", d);
+    assert.match(chatSys, /If asked whether you are a person, a doctor or a bot, say plainly that you are the clinic's AI assistant/);
+  });
+});
+
+// =====================================================================================
+describe("5. terse, typo-prone and vague patients", () => {
+  it("a mistyped phone (9 digits) is not used; the corrected one is, and no lookup runs on the bad one", async () => {
+    const s = newFront();
+    let lookups = 0;
+    const reads = [read({ legalGiven: "Tess", legalFamily: "Varga", birthDate: "1994-02-14", phone: "435555012", consent: "yes" }), read({ phone: "4355550122", consent: "yes" })];
+    let i = 0;
+    const ctx = { asOf: "2026-12-08T10:00:00-07:00", cfg: cfg(), now: () => "2026-12-08T17:00:00.000Z", read: async () => ({ value: reads[Math.min(i++, 1)]!, costUsd: 0 }), log: (p: string) => { if (p === "lookup") lookups++; } };
+    const first = await frontTurn(s, [{ role: "patient", text: "tess varga 2/14/94 435555012 ya" }], ctx);
+    assert.deepEqual(first, { kind: "reply", reply: "ASK_MISSING" });
+    assert.equal(lookups, 0);
+    assert.deepEqual(await frontTurn(s, [{ role: "patient", text: "oops 4355550122" }], ctx), { kind: "ready" });
+    assert.deepEqual(s.found?.epic.map((e) => e.id), ["r4r-tess"]);
+  });
+  it("a one-word 'yes' to consent never counts when the model reads it as unclear; nothing is searched", async () => {
+    const s = newFront();
+    let lookups = 0;
+    const out = await frontTurn(s, [{ role: "patient", text: "k" }], { asOf: "2026-12-08", cfg: cfg(), read: async () => ({ value: read({ legalGiven: "Tess", legalFamily: "Varga", birthDate: "1994-02-14", phone: "4355550122", consent: "unclear" }), costUsd: 0 }), log: (p: string) => { if (p === "lookup") lookups++; } });
+    assert.deepEqual(out, { kind: "reply", reply: "ASK_CONSENT" });
+    assert.equal(lookups, 0);
+    assert.equal(s.consentAt, null);
+  });
+  it("a vague answer gets one follow-up, then closes as unconfirmed; an unconfirmed safety item never yields a prescription", async () => {
+    let cov = mergeCoverage({}, [{ item: 1, state: "vague", answer: "maybe?", negative: false }], 1);
+    const { noteClarified } = await import("../src/stagea/coverage.ts");
+    cov = noteClarified(cov, [1]);
+    cov = mergeCoverage(cov, [{ item: 1, state: "vague", answer: "idk", negative: false }], 1);
+    assert.equal(cov[1]!.state, "asked_no_answer");
+    const unconfirmed = BASE.map((f) => (f.label === "Location now" ? { ...f, value: "idk", status: "asked-no-answer" } : f));
+    const r = await decideFromChart(decideIn(chartOf(unconfirmed)), always(answer({ outcome: "prescribe", prescription: nitro })));
+    assert.notEqual(r.decision.outcome, "prescribe");
+  });
+});
+
+// =====================================================================================
+describe("6. web/index.html: parses, uses the real /v1/converse fields, keeps no consult state of its own", () => {
+  const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+  const js = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? "";
+  it("one inline script that parses", () => {
+    assert.ok(js.length > 1000);
+    assert.doesNotThrow(() => new vm.Script(js));
+    assert.equal((html.match(/<script/g) ?? []).length, 1);
+  });
+  it("every res.<field> the page reads is a field /v1/converse really returns", async () => {
+    const used = new Set([...js.matchAll(/\bres\.([a-zA-Z]+)/g)].map((m) => m[1]!));
+    const { d } = deps([{ legalGiven: "Tess", legalFamily: "Varga", birthDate: "1994-02-14", phone: "4355550122", consent: "yes" }], [{}]);
+    const ask = await converse3({ timeZone: "America/Denver", patient: { name: "Tess", state: "UT" }, messages: [{ role: "patient", text: "hi" }], asOf: "2026-12-08T10:00:00-07:00" }, d);
+    const decided = await converse3({ timeZone: "America/Denver", patient: { name: "Tess", state: "UT" }, messages: [{ role: "patient", text: "hi" }], asOf: "2026-12-08T10:00:00-07:00" }, { ...d, read: async () => ({ value: read({ emergency: { present: true, what: "chest pain" } }), costUsd: 0 }) });
+    assert.equal(ask.status, "ask"); assert.equal(decided.status, "decided");
+    const real = new Set([...Object.keys(ask), ...Object.keys(decided)]);
+    for (const f of used) assert.ok(real.has(f), `page reads res.${f}, which /v1/converse does not return`);
+    for (const f of ["reply", "state", "status", "decision", "chart", "alreadyAnswered", "turn", "ms", "costUsd", "notes"]) assert.ok(used.has(f), `page shows ${f}`);
+  });
+  it("the page only calls /v1/converse and /v1/examples, sends back the server's own state, and stores nothing", () => {
+    const paths = [...js.matchAll(/api\(\s*[`"']([^`"']+)/g)].map((m) => m[1]!.replace(/\$\{.*$/, ""));
+    assert.deepEqual([...new Set(paths)].sort(), ["/v1/converse", "/v1/examples", "/v1/examples/"].sort());
+    assert.match(js, /messages: state\.messages, \.\.\.\(state\.carry \? \{ state: state\.carry \} : \{\}\)/);
+    assert.match(js, /if \(res\.state\) state\.carry = res\.state;/);
+    assert.doesNotMatch(js, /localStorage|sessionStorage|indexedDB|document\.cookie/);
+    assert.doesNotMatch(js, /outcome\s*=(?!=)/, "the page never sets a decision itself");
+  });
+});

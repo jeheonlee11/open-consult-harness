@@ -18,6 +18,7 @@ import { llm } from "../llm.ts";
 import { plannerModel } from "../planner.ts";
 import { type ChartIn, decideFromChart } from "../stageb/decide.ts";
 import { checklistFor, tiersFor } from "./checklist.ts";
+import { asciiDigits } from "../intake/identity.ts";
 import { backfill, clarifyQuestion, closedItems, type Coverage, CoverageIn, coverageText, gateQuestion, holdFor, isRedFlagItem, mergeCoverage, noteClarified, redFlagsNeedPatient, vagueItems } from "./coverage.ts";
 import { applyStatus, recordFacts, recordFactsText, STATUS_UPDATES } from "./record-facts.ts";
 
@@ -69,6 +70,8 @@ export type InhouseConsult = {
   translate?: (text: string) => Promise<string>;
 };
 
+const URGENT = "What you describe needs emergency care now. Please call 911 or go to the nearest emergency department. This chat cannot help with an emergency. If you are having thoughts of harming yourself, call or text 988.";
+
 const hardOf = (c: InhouseConsult) => c.hardTurns ?? HARD_TURNS;
 const softOf = (c: InhouseConsult) => c.softTurns ?? SOFT_TURNS;
 const langLine = (c: InhouseConsult) => (c.language && c.language !== "en" ? `\nLANGUAGE: the patient writes in "${c.language}". Write your reply in that language. Report coverage answers in the patient's own words.` : "");
@@ -87,6 +90,10 @@ const ChatOut = z.object({
   consentWithdrawn: z.boolean().optional(),
   /** Round 3: identity details in the patient's latest message (same call, no extra model call). */
   identityUpdate: z.object({ legalGiven: z.string().nullable(), legalFamily: z.string().nullable(), otherFamily: z.array(z.string()), birthDate: z.string().nullable(), previousZips: z.array(z.string()) }).optional(),
+  /** Round 4: ISO 639-1 code of the language of the patient's latest message (same call). */
+  language: z.string().optional(),
+  /** Round 4: signs in the latest message that need emergency care now (same call). */
+  emergency: z.object({ present: z.boolean(), what: z.string() }).optional(),
 });
 
 /** Checklist items already settled (by the patient in this chat or by the records), as the model must
@@ -120,9 +127,12 @@ coverage: report EVERY checklist item by number, every turn, with its state so f
 - not_asked: nobody has asked it yet.
 - not_applicable: it does not apply to this request (e.g. a refill-only item on a new start).
 consentWithdrawn: true only when the patient's latest message clearly takes back their permission to look at or use their medical records (for example "don't use my records", "I take back my permission"); otherwise false.
+language: ISO 639-1 code of the language the patient's LATEST message is written in; write your reply in that language (patients may switch).
+emergency: present=true only when the patient's latest message shows signs that need emergency care now (chest pain, trouble breathing, fainting, severe allergic reaction, heavy bleeding, a sudden severe headache or one with vision loss, weakness or trouble speaking, severe abdominal or pelvic pain, high fever with back or flank pain, pregnancy with severe pain or bleeding, thoughts of suicide or self-harm), whether or not it is about this request; say what. Otherwise leave it out.
 identityUpdate: only when the patient's latest message gives identity details (legal first or last name, another last name their records may be under, a previous ZIP code, or birth date as YYYY-MM-DD), copied exactly as written; otherwise leave it out.${c.replies === 1 && c.introduced ? "\nYour reply comes right after a short line that already acknowledged the patient and restated their need: do not thank, greet or restate it again; start with your question." : ""}
 How to ask:
 - One topic per message: one clear question, or two short ones about the same thing. Items that belong together go in ONE natural question (e.g. "Any bleeding between periods or after sex?"); unrelated topics wait for the next message. No numbered lists, no walls of text, no recap of what they already told you.
+- If asked whether you are a person, a doctor or a bot, say plainly that you are the clinic's AI assistant and that they can ask for a human physician at any time; then continue.
 - Warm and steady: when the patient shares something uncomfortable or sounds frustrated, open with a few words that respond to it (not a stock "thank you"), then ask. Ask, don't lecture: no drug facts, doses, side effects or risks in your own words.
 - Never ask again about an item under ALREADY ANSWERED below, unless the patient's latest message contradicts it (then ask once, neutrally, which is right).
 - Update as you go: when the patient corrects an earlier answer, report that item with the corrected answer (the latest clear answer wins; other items stay as they were). When they bring up a new symptom or concern, acknowledge it in a few words; ask about it only where it touches a checklist item or a red flag, and report those items.
@@ -273,7 +283,26 @@ export function recordBounds(d: InhouseDigest): string[] {
  *  chart model fails twice. No patient answers are paraphrased into it. */
 export function recordsOnlyChart(c: InhouseConsult): ChartIn {
   const list = listOf(c);
-  return { facts: [...recordFacts(c.digest).map(({ ref: _ref, ...f }) => f), ...(c.intakeFacts ?? []), ...backfill(list, c.coverage, new Set())], conflicts: [] };
+  return { facts: [...recordFacts(c.digest).map(({ ref: _ref, ...f }) => f), ...(c.intakeFacts ?? []), ...backfill(list, c.coverage, new Set())], conflicts: ageConflicts(c) };
+}
+
+/** A stated age that puts the patient on the other side of 18 from the birth date on file (code, not the chart writer): kept as an open
+ *  safety conflict, so a later correction can never silently replace it (the conflict gate blocks a
+ *  prescription until a physician looks). Ages are read only as plain numbers in the patient's answer
+ *  to the age item, in any digit script; a date or a year is not an age. */
+export function ageConflicts(c: Pick<InhouseConsult, "coverage" | "digest" | "start">): ChartIn["conflicts"] {
+  const list = listOf(c);
+  const i = list.indexOf("age 18 or older") + 1;
+  const e = i ? c.coverage[i] : undefined;
+  const dobAges = [...new Set(c.digest.identity.birthDates.map((b) => b.age).filter((a): a is number => typeof a === "number"))];
+  if (!e || !e.answer || !dobAges.length) return [];
+  const plain = asciiDigits(e.answer);
+  const stated = [...plain.matchAll(/(?<!\d)(?<!\d[/.\-])(\d{1,3})(?!\d)(?![/.\-]\d)/g)].map((m) => Number(m[1])).filter((n) => n >= 10 && n <= 110);
+  // Only the disagreement that matters for safety: the stated age and the birth date put the patient on
+  // different sides of 18 ("over 18" with a 1994 birth date is no conflict; "actually I'm 17" is).
+  const off = stated.filter((n) => dobAges.some((a) => (a >= 18) !== (n >= 18)));
+  if (!off.length) return [];
+  return [{ about: "age", detail: `Patient stated age ${off.join(" / ")} ("${e.answer.slice(0, 120)}"); the birth date on file gives ${dobAges.join(" / ")}.`, resolution: "Unresolved: stated age and birth date disagree.", resolved: false, safety: true }];
 }
 
 /** The chart that goes to Stage B: record facts (code-copied, statuses judged by the model), then
@@ -282,7 +311,7 @@ export function assembleChart(c: InhouseConsult, out: z.infer<typeof ChartOut>, 
   const list = listOf(c);
   const records = applyStatus(recordFacts(c.digest), out.recordStatus ?? []).map(({ ref: _ref, ...f }) => f);
   const charted = new Set(out.facts.filter((f) => modelFacts.some((m) => m.label === f.label && m.value === f.value)).flatMap((f) => f.items ?? []));
-  return { facts: [...records, ...(c.intakeFacts ?? []), ...modelFacts.map(({ items: _items, ...f }) => f), ...backfill(list, c.coverage, new Set([...charted, ...(c.settledByIntake ?? [])]))], conflicts: out.conflicts };
+  return { facts: [...records, ...(c.intakeFacts ?? []), ...modelFacts.map(({ items: _items, ...f }) => f), ...backfill(list, c.coverage, new Set([...charted, ...(c.settledByIntake ?? [])]))], conflicts: [...(out.conflicts ?? []), ...(ageConflicts(c) ?? [])] };
 }
 
 // ---------- final reply ----------
@@ -388,6 +417,18 @@ export async function inhouseTurn(c: InhouseConsult, patientText: string, opts: 
           c.lines.push({ role: "assistant", text });
           return { reply: text, decision: d };
         }
+      }
+      if (out.value.language && /^[a-z]{2}$/i.test(out.value.language.trim())) c.language = out.value.language.trim().toLowerCase();
+      if (out.value.emergency?.present) {
+        // An emergency sign, at any point in the interview and about anything: stop and send to
+        // emergency care now (code decides; the model only reports what it read).
+        const d: Decision = { outcome: "urgent_care", prescription: null, needs: [], confidence: 0.9, rationale: `Emergency signs reported during the interview: ${out.value.emergency.what || "see conversation"}`.slice(0, 500) };
+        c.decided = d;
+        let text = URGENT;
+        if (c.translate) text = await c.translate(text);
+        c.lines.push({ role: "assistant", text });
+        c.log.push({ reply: c.replies, phase: "chat:emergency", costUsd: 0, note: out.value.emergency.what.slice(0, 200) });
+        return { reply: text, decision: d };
       }
       c.lateIdentity = out.value.identityUpdate ?? null;
       ready = out.value.ready || !out.value.reply.trim();

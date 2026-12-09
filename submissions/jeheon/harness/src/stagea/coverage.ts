@@ -6,7 +6,7 @@
 //   answered         the patient answered (a "no" / "none" is written as an explicit negative)
 //   asked_no_answer  asked, the patient did not know or did not say
 //   vague            answered, but not usably ("fine I think", "a while ago"): one or two specific
-//                    follow-ups are allowed per item (MAX_CLARIFY), then it closes as asked_no_answer
+//                    follow-up is allowed per item (MAX_CLARIFY = 1), then it closes as asked_no_answer
 //   not on the chart never asked
 // The model judges what an answer means; code only does the bookkeeping. No text matching.
 import { z } from "zod";
@@ -29,7 +29,7 @@ export type CoverageEntry = CoverageIn & { clarified?: number };
 export type Coverage = Record<number, CoverageEntry>;
 
 /** Follow-ups allowed per item for a vague answer; after that the item closes as asked_no_answer. */
-export const MAX_CLARIFY = 2;
+export const MAX_CLARIFY = 1;
 
 // A later report never downgrades a settled item (the model sometimes forgets earlier turns);
 // a new answer to the same item replaces the old one (the patient corrected themselves).
@@ -75,9 +75,13 @@ export function closedItems(cov: Coverage, items: number): number[] {
 
 /** Code-written follow-up for vague answers the chat model wanted to close on (asked once per item). */
 export function clarifyQuestion(checklist: readonly string[], cov: Coverage, items: number[]): string {
-  const lines = items.map((i) => ({ item: checklist[i - 1], said: cov[i]?.answer ?? "" })).filter((x) => !!x.item).map((x) => `- ${itemLabel(x.item!)}${x.said ? ` (you said: "${x.said}")` : ""}`);
-  return lines.length ? `Thanks. I want to be sure the doctor gets this right. Could you be more specific about:\n${lines.join("\n")}\nAn exact value, a rough date, or a clear yes or no is what helps. If you don't know, just say so.` : "";
+  const parts = items.map((i) => ({ item: checklist[i - 1], said: cov[i]?.answer ?? "" })).filter((x) => !!x.item).map((x) => `${itemLabel(x.item!)}${x.said ? ` (you said "${x.said}")` : ""}`);
+  // One sentence, no bullet list: the patient answers in one go, or says they don't know.
+  return parts.length ? `I want to be sure the doctor gets this right. Could you be more specific about ${joinList(parts)}? A number, a rough date, or a clear yes or no is perfect, and "I don't know" is fine too.` : "";
 }
+
+/** "a", "a and b", "a, b and c" (code-written copy stays one sentence). */
+export const joinList = (xs: readonly string[]): string => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
 /** Items never asked and not settled any other way (missing from the report counts as never asked). */
 export function unasked(cov: Coverage, items: number): number[] {
@@ -93,8 +97,8 @@ export function holdFor(cov: Coverage, items: number, gated: readonly number[], 
 
 /** Code-written follow-up for items the chat model wanted to close without asking. */
 export function gateQuestion(checklist: readonly string[], items: number[]): string {
-  const lines = items.map((i) => checklist[i - 1]).filter((x): x is string => !!x).map((x) => `- ${x[0]!.toUpperCase()}${x.slice(1)}`);
-  return lines.length ? `Thanks. Before I pass this to the doctor, a few more things they will need:\n${lines.join("\n")}` : "";
+  const parts = items.map((i) => checklist[i - 1]).filter((x): x is string => !!x);
+  return parts.length ? `Before I pass this to the doctor, a few more things they will need: ${joinList(parts)}. Could you tell me about ${parts.length === 1 ? "that" : "those"}?` : "";
 }
 
 /** One line per checklist item for the chart writer: what the interview established. */

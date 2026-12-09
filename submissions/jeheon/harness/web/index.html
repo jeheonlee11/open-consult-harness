@@ -136,11 +136,24 @@ function renderChat() {
   state.messages.forEach((m, i) => {
     out.push(`<div class="msg ${m.role}">${esc(m.text)}</div>`);
     const meta = state.meta[i];
-    if (meta) out.push(`<div class="meta">turn ${meta.turn} · ${(meta.ms / 1000).toFixed(1)} s · $${meta.costUsd.toFixed(4)}${meta.status === "decided" ? " · decided" : ""}</div>`);
+    if (meta) { const p = pacing(m.text); out.push(`<div class="meta">turn ${meta.turn} · ${p.q} question${p.q === 1 ? "" : "s"} · ${p.words} words · ${(meta.ms / 1000).toFixed(1)} s · $${meta.costUsd.toFixed(4)}${meta.status === "decided" ? " · decided" : ""}</div>`); }
   });
-  if (state.busy) out.push('<div class="typing">The assistant is thinking… (the decision turn can take up to ~3 minutes)</div>');
+  const asked = state.messages.filter((m) => m.role === "assistant").map((m) => pacing(m.text));
+  if (asked.length) {
+    const cov = Object.values((state.carry && state.carry.coverage) || {});
+    const settled = cov.filter((e) => ["answered", "records", "not_applicable"].includes(e.state)).length;
+    const words = Math.round(asked.reduce((n, p) => n + p.words, 0) / asked.length);
+    out.unshift(`<div class="meta" style="text-align:left">Pacing: ${state.messages.filter((m) => m.role === "patient").length} patient messages · avg ${words} words per reply · most questions in one reply: ${Math.max(...asked.map((p) => p.q))}${cov.length ? ` · checklist already answered: ${settled}/${cov.length}` : ""}</div>`);
+  }
+  if (state.busy) out.push('<div class="typing">The assistant is writing… (the final chart and decision can take up to ~3 minutes)</div>');
   if (!out.length) out.push('<div class="muted small">Send the opening message to start.</div>');
   $("chat").innerHTML = out.join(""); $("chat").scrollTop = $("chat").scrollHeight;
+}
+
+/** Rough pacing numbers for one reply: question marks (any script) and words. */
+function pacing(text) {
+  const t = String(text || "");
+  return { q: (t.match(/[?？؟]/g) || []).length, words: t.split(/\s+/).filter(Boolean).length };
 }
 
 function showError(e) { $("error").textContent = e ? `Error: ${e.message || e}` : ""; }

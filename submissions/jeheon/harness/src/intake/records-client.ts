@@ -146,7 +146,46 @@ export async function lookup(cfg: RecordsConfig, who: Identity): Promise<Lookup>
       if (system === "inhouse" && !out.inhouse.some((e) => e.patientId === r.id)) out.inhouse.push({ patientId: r.id, via });
     }
   }
+  if (!out.ambiguous) await followLinks(cfg, who, plan, out);
   return out;
+}
+
+/** Other last names and ZIP codes a matched hospital record itself lists for this person (a maiden or
+ *  previous name, an earlier address). Lets a split record be found without asking the patient. */
+export function linkedKeys(resources: readonly Json[]): { families: string[]; zips: string[] } {
+  const families = new Set<string>();
+  const zips = new Set<string>();
+  for (const r of resources) {
+    for (const n of Array.isArray(r?.name) ? r.name : []) if (typeof n?.family === "string" && n.family.trim() && n.use !== "nickname") families.add(n.family.trim());
+    for (const a of Array.isArray(r?.address) ? r.address : []) if (typeof a?.postalCode === "string" && /^\d{5}$/.test(a.postalCode.trim())) zips.add(a.postalCode.trim());
+  }
+  return { families: [...families], zips: [...zips] };
+}
+
+/** After a match: the same exact rule (legal first name + birth date + one last name + phone alone or
+ *  one ZIP alone), run with the names and ZIPs the matched record lists. A search that matches several
+ *  records adds nothing (never pick one of several); a server error still throws (caller hands off). */
+async function followLinks(cfg: RecordsConfig, who: Identity, done: { q: Record<string, string> }[], out: Lookup): Promise<void> {
+  if (!out.epic.length) return;
+  const seen = new Set(done.map((d) => JSON.stringify(d.q)));
+  const { families, zips } = linkedKeys(out.epic.map((e) => e.resource));
+  const extra: { label: string; q: Record<string, string> }[] = [];
+  for (const family of new Set([who.family, ...who.otherFamily, ...families])) {
+    const base = { family, given: who.given, birthdate: who.birthDate };
+    for (const q of [...(who.phone ? [{ ...base, phone: who.phone }] : []), ...[...new Set([...who.zips, ...zips])].map((zip) => ({ ...base, "address-postalcode": zip }))]) {
+      const k = JSON.stringify(q);
+      if (!seen.has(k)) { seen.add(k); extra.push({ label: "linked from matched record", q }); }
+    }
+  }
+  for (const s of extra.slice(0, 8)) {
+    for (const [system, search] of [["epic", searchPatient], ["inhouse", searchInhouse]] as const) {
+      const r = await search(cfg, s.q);
+      out.searches.push({ query: `${system} ${s.label}`, status: r.status });
+      if (r.status !== "match") continue;
+      if (system === "epic" && !out.epic.some((e) => e.id === r.id)) out.epic.push({ id: r.id, resource: r.resource, via: s.label });
+      if (system === "inhouse" && !out.inhouse.some((e) => e.patientId === r.id)) out.inhouse.push({ patientId: r.id, via: s.label });
+    }
+  }
 }
 
 // ---------- consented reads ----------

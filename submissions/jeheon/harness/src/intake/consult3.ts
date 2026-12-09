@@ -210,7 +210,8 @@ export async function turn3(c: R3Consult, text: string, deps: Deps = {}): Promis
   for (const l of inhouse.log) c.log.push(l);
   inhouse.log = [];
   if (out.decision) { c.decided = out.decision; c.chart = out.chart ?? inhouse.chart; }
-  const reply = !out.decision && t.confirm ? `${t.confirm}\n\n${out.reply}` : out.reply;
+  // One message, not two stacked blocks: the short restatement leads straight into the question.
+  const reply = !out.decision && t.confirm ? `${t.confirm.trim()} ${out.reply.trim()}`.trim() : out.reply;
   c.lines.push({ role: "assistant", text: reply });
   return { ...out, reply };
 }

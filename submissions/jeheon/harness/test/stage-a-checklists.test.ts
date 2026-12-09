@@ -121,7 +121,8 @@ describe("vague answers: bounded follow-ups", () => {
   });
   it("the code-written follow-up names the item and quotes the patient, nothing clinical", () => {
     const q = clarifyQuestion(["a blood pressure reading from the last 12 months (home or pharmacy readings count), with its date"], mergeCoverage({}, [e(1, "vague", "normal I think")], 1), [1]);
-    assert.match(q, /- a blood pressure reading from the last 12 months \(you said: "normal I think"\)/);
+    assert.match(q, /more specific about a blood pressure reading from the last 12 months \(you said "normal I think"\)\?/);
+    assert.ok(!/\n/.test(q), "one sentence, no bullet list");
     assert.ok(!/\d+\/\d+|mg|risk/.test(q));
   });
 
@@ -137,7 +138,7 @@ describe("vague answers: bounded follow-ups", () => {
     const seam = script(c, () => ({ ready: true, reply: "", stillMissing: [], coverage: all(c, { 5: e(5, "vague", "normal I think") }) }));
     const r1 = await inhouseTurn(c, "hi", seam);
     assert.equal(r1.decision, null);
-    assert.match(r1.reply, /Could you be more specific about:\n- a blood pressure reading from the last 12 months \(you said: "normal I think"\)/);
+    assert.match(r1.reply, /Could you be more specific about a blood pressure reading from the last 12 months \(you said "normal I think"\)/);
     assert.equal(c.coverage[5]!.clarified, 1);
     assert.equal(c.log.at(-1)!.phase, "chat:clarify");
     const r2 = await inhouseTurn(c, "it was fine, I don't remember numbers", seam);
@@ -156,8 +157,9 @@ describe("vague answers: bounded follow-ups", () => {
     assert.ok(turns <= HARD_TURNS, `ended in ${turns} turns`);
     assert.equal(c.coverage[5]!.state, "asked_no_answer");
     assert.equal(c.coverage[5]!.clarified, MAX_CLARIFY);
-    assert.match(systems.at(-1)!, /Items already followed up twice without a usable answer \(do not ask about them again; report them asked_no_answer\): 5\./);
-    assert.ok(!/Items already followed up/.test(systems[1]!));
+    assert.match(systems.at(-1)!, /Items already followed up without a usable answer \(do not ask about them again; report them asked_no_answer\): 5\./);
+    // One follow-up per item (MAX_CLARIFY = 1): the first prompt has nothing closed yet.
+    assert.ok(!/Items already followed up/.test(systems[0]!));
   });
   it("a clear answer after one follow-up settles the item and no further follow-up is asked", async () => {
     const c = open("coc-2");

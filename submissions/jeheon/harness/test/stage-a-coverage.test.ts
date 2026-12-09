@@ -37,7 +37,9 @@ describe("coverage bookkeeping", () => {
   });
   it("gate question quotes the checklist items, nothing else", () => {
     const q = gateQuestion(["physically in Utah right now", "age 18 or older", "pregnancy"], [1, 3]);
-    assert.match(q, /- Physically in Utah right now\n- Pregnancy$/);
+    assert.match(q, /things they will need: physically in Utah right now and pregnancy\. Could you tell me about those\?$/);
+    assert.ok(!/\n/.test(q), "one sentence, no bullet list");
+    assert.ok(!/age 18/.test(q));
   });
   it("coverage text shows never-asked items plainly for the chart writer", () => {
     const t = coverageText(["migraines", "smoking"], mergeCoverage({}, [e(1, "answered", "No", true)], 2));

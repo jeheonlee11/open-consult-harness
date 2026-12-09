@@ -304,6 +304,13 @@ describe("6. web/index.html: parses, uses the real /v1/converse fields, keeps no
     for (const t of ts) assert.doesNotMatch(t, /turn|question|words|\bs\b|ms/, t);
     assert.match(html, /<aside[\s\S]*id="pacing"[\s\S]*<\/aside>/);
   });
+  it("no status strip above the composer; latency and cost live in the sidebar's Pacing; loading is just dots", () => {
+    assert.doesNotMatch(html, /id="strip|stripLine|stripMore/);
+    assert.match(js, /\["Last reply latency", /);
+    assert.match(js, /\["This consult cost", /);
+    assert.match(js, /class="typing"><span><\/span><span><\/span><span><\/span><\/div>/);
+    assert.doesNotMatch(html, /writing…|up to ~3 minutes/);
+  });
 });
 
 // =====================================================================================

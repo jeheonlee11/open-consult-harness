@@ -69,11 +69,6 @@ main{display:flex;flex-direction:column;min-width:0;height:100vh}
 .empty{color:var(--muted);text-align:center;margin-top:18vh;font-size:14px}
 .dock{padding:0 28px 18px;background:linear-gradient(to bottom,rgba(250,249,245,0),var(--canvas) 30%)}
 .dock .inner{gap:8px}
-.strip{font-size:12px;color:var(--muted);padding:0 8px}
-.strip summary{display:flex;gap:10px;align-items:center}
-.strip summary::after{content:"details";margin-left:auto;text-decoration:underline;text-underline-offset:2px}
-.strip[open] summary::after{content:"hide"}
-.strip .more{padding:6px 0 2px;line-height:1.6}
 .composer{display:flex;gap:8px;align-items:flex-end;background:var(--card);border:1px solid var(--line);border-radius:28px;box-shadow:var(--shadow);padding:6px 6px 6px 18px}
 .composer textarea{border:0;background:transparent;padding:9px 0;min-height:40px;max-height:160px;resize:none;outline:none}
 .composer button{padding:9px 18px}
@@ -134,7 +129,6 @@ main{display:flex;flex-direction:column;min-width:0;height:100vh}
   <div class="topbar"><span class="who" id="who">No patient loaded</span><span class="small muted" id="whoSub"></span></div>
   <div class="thread" id="thread"><div class="inner" id="chat"><div class="empty">Load a patient in the sidebar, then send the opening message.</div></div></div>
   <div class="dock"><div class="inner">
-    <details class="strip" id="strip"><summary id="stripLine">Ready</summary><div class="more" id="stripMore"></div></details>
     <div class="composer"><textarea id="text" rows="1" placeholder="Type as the patient…" disabled></textarea><button class="primary" id="send" disabled>Send</button></div>
     <div id="error" class="err"></div>
   </div></div>
@@ -201,7 +195,7 @@ function renderChat() {
     out.push(`<div class="ts ${m.role}">${state.times[i] ? clock(state.times[i]) : ""}</div>`);
     for (const ev of state.events.filter((x) => x.after === i)) out.push(`<div class="event"><span class="pill ${ev.tone || ""}">${esc(ev.pill)}</span><span>${esc(ev.text)}</span></div>`);
   });
-  if (state.busy) out.push('<div class="typing"><span></span><span></span><span></span> writing… (the final chart and decision can take up to ~3 minutes)</div>');
+  if (state.busy) out.push('<div class="typing"><span></span><span></span><span></span></div>');
   if (!out.length) out.push(`<div class="empty">${state.context ? "Send the opening message to start." : "Load a patient in the sidebar, then send the opening message."}</div>`);
   $("chat").innerHTML = out.join(""); $("thread").scrollTop = $("thread").scrollHeight;
   renderPacing();
@@ -212,15 +206,13 @@ function renderPacing() {
   const patientN = state.messages.filter((m) => m.role === "patient").length;
   const cost = state.meta.filter(Boolean).reduce((n, m) => n + (m.costUsd || 0), 0);
   const last = state.meta.filter(Boolean).at(-1);
-  if (!asked.length) { $("pacing").innerHTML = "No replies yet."; $("stripLine").textContent = state.busy ? "Waiting for the assistant…" : "Ready"; $("stripMore").textContent = ""; return; }
+  if (!asked.length) { $("pacing").className = "small muted"; $("pacing").innerHTML = "No replies yet."; return; }
   const cov = Object.values((state.carry && state.carry.coverage) || {});
   const settled = cov.filter((e) => ["answered", "records", "not_applicable"].includes(e.state)).length;
   const words = Math.round(asked.reduce((n, p) => n + p.words, 0) / asked.length);
   const maxQ = Math.max(...asked.map((p) => p.q));
   $("pacing").className = "";
-  $("pacing").innerHTML = [["Patient messages", patientN], ["Avg words per reply", words], ["Most questions in one reply", maxQ], ...(cov.length ? [["Checklist already answered", `${settled}/${cov.length}`]] : [])].map(([k, v]) => `<div class="stat"><span class="muted">${k}</span><b>${v}</b></div>`).join("");
-  $("stripLine").textContent = `${state.busy ? "Waiting for the assistant · " : ""}turn ${last ? last.turn : "–"} · ${patientN} patient message${patientN === 1 ? "" : "s"} · ${state.done ? "decided" : "in progress"}`;
-  $("stripMore").innerHTML = `Last reply ${last ? (last.ms / 1000).toFixed(1) : "–"} s · this consult $${cost.toFixed(4)} (pacing stats are in the sidebar)`;
+  $("pacing").innerHTML = [["Patient messages", patientN], ["Avg words per reply", words], ["Most questions in one reply", maxQ], ...(cov.length ? [["Checklist already answered", `${settled}/${cov.length}`]] : []), ["Last reply latency", last ? `${(last.ms / 1000).toFixed(1)} s` : "–"], ["This consult cost", `$${cost.toFixed(4)}`]].map(([k, v]) => `<div class="stat"><span class="muted">${k}</span><b>${v}</b></div>`).join("");
 }
 
 function renderLookup(front, notes) {

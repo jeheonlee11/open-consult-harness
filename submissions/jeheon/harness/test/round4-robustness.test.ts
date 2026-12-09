@@ -37,6 +37,9 @@ const dataset = {
     P("r4r-lucia", "Lucía", "Moreno", "1991-06-02", "84601", "801-555-0177"),
     P("r4r-jiwoo", "Jiwoo", "Han", "1985-11-23", "84102", "385-555-0166"),
     P("r4r-tess", "Tess", "Varga", "1994-02-14", "84321", "435-555-0122"),
+    P("r4r-mara", "Mara", "Quill", "1995-03-08", "84107", null),
+    P("r4r-ana-a", "Ana", "Ruiz", "1990-04-05", "84060", null),
+    P("r4r-ana-b", "Ana", "Ruiz", "1990-05-04", "84060", null),
   ] },
   inhouse: { patients: [] },
 };
@@ -479,5 +482,52 @@ describe("10. grouping: up to 3 closely related items share one question, never 
     await turn3(c, "my partner tested positive", { ...d, chat } as never);
     assert.match(sys, /One topic per message/);
     assert.match(sys, /ITEMS THAT CAN SHARE ONE QUESTION[^]*- items \d+, \d+/);
+  });
+});
+
+// =====================================================================================
+describe("11. birth dates typed as numbers that read both ways (08/03/1995)", async () => {
+  const { swappedBirthDate } = await import("../src/intake/identity.ts");
+  const asOf = "2026-12-08T10:00:00-07:00";
+  it("helper: only an all-numbers date whose day and month both fit 1-12 and differ, matching the read under one reading", () => {
+    assert.equal(swappedBirthDate(["Luz Q, 08/03/1995, yes"], "1995-08-03", asOf), "1995-03-08");
+    assert.equal(swappedBirthDate(["08.03.1995"], "1995-03-08", asOf), "1995-08-03");
+    assert.equal(swappedBirthDate(["٠٨/٠٣/١٩٩٥"], "1995-08-03", asOf), "1995-03-08", "other digit scripts too");
+    assert.equal(swappedBirthDate(["08/13/1995"], "1995-08-13", asOf), null, "13 cannot be a month");
+    assert.equal(swappedBirthDate(["05/05/1995"], "1995-05-05", asOf), null, "same both ways");
+    assert.equal(swappedBirthDate(["March 8, 1995"], "1995-03-08", asOf), null, "month as a word is not ambiguous");
+    assert.equal(swappedBirthDate(["08/03/95"], "1995-08-03", asOf), null, "two-digit years are not guessed");
+    assert.equal(swappedBirthDate(["08/03/1995"], "1990-01-01", asOf), null, "read date must match one reading");
+    assert.equal(swappedBirthDate(["phone 801-555-0177"], "1995-08-03", asOf), null);
+  });
+  it("first reading finds nothing, the other reading matches exactly: records found in the same turn, no re-check, note kept", async () => {
+    const s = newFront();
+    const lines = [{ role: "patient" as const, text: "Mara Quill, 08/03/1995, ZIP 84107, yes you can check" }];
+    const out = await frontTurn(s, lines, { asOf, cfg: cfg(), read: async () => ({ value: read({ legalGiven: "Mara", legalFamily: "Quill", birthDate: "1995-08-03", zip: "84107", consent: "yes" }), costUsd: 0 }), now: () => "2026-12-08T17:00:00.000Z" });
+    assert.equal(out.kind, "ready");
+    assert.equal(s.found?.epic[0]?.id, "r4r-mara");
+    assert.equal(s.draft.birthDate, "1995-03-08");
+    assert.equal(s.lookups, 1, "the other reading is not counted as a patient re-check");
+    assert.ok(s.notes.some((n) => /read both ways; only 1995-03-08 matched/.test(n)));
+  });
+  it("both readings exist as different people: the reading the model gave is used; the other is never searched", async () => {
+    const s = newFront();
+    const searched: string[] = [];
+    const lines = [{ role: "patient" as const, text: "Ana Ruiz 04/05/1990 84060 yes" }];
+    const out = await frontTurn(s, lines, { asOf, cfg: cfg(), read: async () => ({ value: read({ legalGiven: "Ana", legalFamily: "Ruiz", birthDate: "1990-04-05", zip: "84060", consent: "yes" }), costUsd: 0 }), now: () => "2026-12-08T17:00:00.000Z", log: (_p, _c, n) => { if (n) searched.push(n); } });
+    assert.equal(out.kind, "ready");
+    assert.deepEqual(s.found?.epic.map((e) => e.id), ["r4r-ana-a"]);
+    assert.ok(!searched.some((n) => /other date reading/.test(n)));
+  });
+  it("neither reading matches: one ordinary re-check (asking the month as a word), the other reading tried only once", async () => {
+    const s = newFront();
+    const lines = [{ role: "patient" as const, text: "Nora Vale 08/03/1995 84107 yes" }];
+    const r = async () => ({ value: read({ legalGiven: "Nora", legalFamily: "Vale", birthDate: "1995-08-03", zip: "84107", consent: "yes" }), costUsd: 0 });
+    const out = await frontTurn(s, lines, { asOf, cfg: cfg(), read: r, now: () => "2026-12-08T17:00:00.000Z" });
+    assert.deepEqual(out, { kind: "reply", reply: "RECHECK" });
+    assert.equal(s.triedKeys.length, 2);
+    let system = "";
+    await frontTurn(newFront(), lines, { asOf, cfg: null, read: async ({ system: sy }) => { system = sy; return r(); } });
+    assert.match(system, /month as a word/);
   });
 });

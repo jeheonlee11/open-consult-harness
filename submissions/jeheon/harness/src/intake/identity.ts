@@ -79,6 +79,29 @@ export function cleanDate(s: string | null | undefined, asOf: string): string | 
   return `${m[1]}-${m[2]}-${m[3]}`;
 }
 
+/**
+ * The other reading of an all-numbers birth date whose day and month could be swapped (08/03/1995 is
+ * August 3 in the US and 8 March in most other places). Returns the swapped YYYY-MM-DD only when the
+ * patient's own words hold such a date that the read birth date matches under one reading; else null.
+ * Used for one extra EXACT search, never to loosen the match.
+ */
+export function swappedBirthDate(patientTexts: readonly string[], birthDate: string | null, asOf: string): string | null {
+  if (!birthDate) return null;
+  for (const t of patientTexts) {
+    for (const m of asciiDigits(t).matchAll(/(?<!\d)(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4}|\d{2})(?!\d)/g)) {
+      const a = Number(m[1]), b = Number(m[2]);
+      if (a === b || a < 1 || b < 1 || a > 12 || b > 12) continue;
+      const y = m[3]!.length === 4 ? m[3]! : null;
+      if (!y) continue;
+      const iso = (mo: number, d: number) => `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      const us = iso(a, b), intl = iso(b, a);
+      const other = birthDate === us ? intl : birthDate === intl ? us : null;
+      if (other && cleanDate(other, asOf)) return other;
+    }
+  }
+  return null;
+}
+
 export const cleanZip = (s: string | null | undefined): string | null => {
   const d = asciiDigits(s ?? "").replace(/\D/g, "");
   return d.length === 5 || d.length === 9 ? d.slice(0, 5) : null;

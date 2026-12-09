@@ -19,7 +19,7 @@ import { z } from "zod";
 import { type Decision, defer } from "../contract.ts";
 import { llm, mode } from "../llm.ts";
 import { plannerModel } from "../planner.ts";
-import { draftKey, emptyDraft, type IdentityDraft, IntakeRead, mergeDraft, missingItems } from "./identity.ts";
+import { draftKey, emptyDraft, type IdentityDraft, IntakeRead, mergeDraft, missingItems, swappedBirthDate } from "./identity.ts";
 import { type Identity, lookup, pullInhouse, pullEpic, type RecordsConfig, RecordsError } from "./records-client.ts";
 import type { Pulled } from "./assemble.ts";
 
@@ -91,7 +91,7 @@ Drafts (in the patient's language; never diagnose, never name a medicine, never 
 - askMissing: ask only for what is still missing of: full legal name, date of birth, phone or ZIP, and (if consent is not yet "yes") whether you can check their records. If they wrote their name in a non-Latin script, also ask for it in English letters. If this is the clinic's FIRST message, follow this shape (translated, with your own first sentence): "<first sentence> I'm an AI assistant in Utah's temporary AI pilot, and you can ask for a doctor anytime. To get started, could you share your full legal name, date of birth, phone or ZIP, and if I can check your records?" Every first-message draft (askMissing, askConsent, recheck, narrow, outOfState) must contain that AI-pilot sentence, in the patient's language.
 - disclosure: on the clinic's FIRST message, copy here, character for character, the AI-pilot sentence exactly as you wrote it in the drafts; otherwise "".
 - askConsent: one short sentence asking if you can check their medical records and earlier orders with the clinic.
-- recheck: say you could not find their records with the details they gave (do not list or ask for those details again), and ask the one or two things most likely to explain it: whether their records could be under another last name (maiden or previous) or an earlier ZIP code from before a move, and whether the first name on their ID differs from the one they gave.
+- recheck: say you could not find their records with the details they gave (do not list or ask for those details again, except: if their birth date was typed only in numbers, ask them to write it with the month as a word, e.g. "March 8, 1995"), and ask the one or two things most likely to explain it: whether their records could be under another last name (maiden or previous) or an earlier ZIP code from before a move, and whether the first name on their ID differs from the one they gave.
 - narrow: say more than one record matched and ask for whichever of ZIP code and mobile phone they have not given yet.
 - urgent: tell them to call 911 or go to the nearest emergency department now, and that this chat cannot help with an emergency. If self-harm: also give the 988 Suicide & Crisis Lifeline (call or text 988).
 - outOfState: say kindly that this service can only care for patients who are physically in Utah during the visit, so this consult cannot continue, and suggest a clinician where they are now; 911 or urgent care for urgent symptoms.
@@ -213,6 +213,30 @@ export async function frontTurn(s: FrontState, lines: FrontLine[], ctx: FrontCtx
     return close(s, HANDOFF, defer("Records server error during patient lookup; handed to a physician."));
   }
   log("lookup", 0, found.searches.map((x) => `${x.query}: ${x.status}`).join("; "));
+  // Nothing matched and the birth date was typed as numbers that read both ways (08/03/1995): one
+  // more EXACT search with the other reading, before spending a turn on a re-check. It is used only
+  // when it matches on its own (same name, same phone or ZIP); both readings never compete, since the
+  // first found nothing. The re-lookup is not counted as a patient re-check.
+  const swapped = !found.ambiguous && !found.epic.length && !found.inhouse.length ? swappedBirthDate(lines.filter((l) => l.role === "patient").map((l) => l.text), s.draft.birthDate, ctx.asOf) : null;
+  if (swapped) {
+    const alt = { ...s.draft, birthDate: swapped };
+    const altKey = draftKey(alt);
+    if (!s.triedKeys.includes(altKey)) {
+      s.triedKeys.push(altKey);
+      try {
+        const f2 = await lookup(ctx.cfg, identityOf(alt));
+        log("lookup", 0, `other date reading ${swapped}: ${f2.searches.map((x) => `${x.query}: ${x.status}`).join("; ")}`);
+        if (f2.ambiguous || f2.epic.length || f2.inhouse.length) {
+          s.notes.push(`Birth date typed as numbers that read both ways; only ${swapped} matched a record exactly.`);
+          s.draft = alt;
+          found = f2;
+        }
+      } catch (e) {
+        log("lookup", 0, e instanceof Error ? e.message : String(e));
+        return close(s, HANDOFF, defer("Records server error during patient lookup; handed to a physician."));
+      }
+    }
+  }
   if (found.ambiguous) {
     if (!s.narrowAsked && (!s.draft.phone || !s.draft.zips.length)) { s.narrowAsked = true; return { kind: "reply", reply: r.drafts.narrow }; }
     return close(s, HANDOFF, defer("More than one patient record matched and could not be narrowed to one; handed to a physician."));

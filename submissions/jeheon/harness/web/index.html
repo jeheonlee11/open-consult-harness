@@ -85,6 +85,9 @@ details summary{cursor:pointer;color:var(--muted);font-size:13px}
       <div id="chart" class="muted small">The chart appears with the decision.</div>
     </div>
     <div class="card">
+      <details id="answeredBox"><summary>Already answered, not asked again (<span id="answeredN">0</span>)</summary><ul id="answered" class="small"></ul></details>
+    </div>
+    <div class="card">
       <details><summary>Last API request and response</summary><h3>Request</h3><pre id="lastReq"></pre><h3>Response</h3><pre id="lastRes"></pre></details>
     </div>
   </section>
@@ -127,6 +130,7 @@ function setContext(context, opening, tester) {
   }
   $("text").value = opening; $("text").disabled = false; $("send").disabled = false; $("restart").disabled = false;
   $("decision").className = "muted small"; $("decision").textContent = "No decision yet.";
+  $("answeredN").textContent = "0"; $("answered").innerHTML = "";
   $("chart").className = "muted small"; $("chart").textContent = "The chart appears with the decision.";
   showError(""); renderChat();
 }
@@ -173,6 +177,7 @@ async function send() {
     state.meta[state.messages.length] = res;
     state.messages.push({ role: "assistant", text: res.reply });
     if (res.state) state.carry = res.state;
+    if (Array.isArray(res.alreadyAnswered)) { $("answeredN").textContent = res.alreadyAnswered.length; $("answered").innerHTML = res.alreadyAnswered.map((x) => `<li>${esc(x)}</li>`).join(""); }
     if (res.status === "decided") { state.done = true; renderDecision(res); }
   } catch (e) {
     state.messages.pop(); $("text").value = text; showError(e);

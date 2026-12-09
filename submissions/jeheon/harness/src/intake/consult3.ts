@@ -217,6 +217,30 @@ export async function turn3(c: R3Consult, text: string, deps: Deps = {}): Promis
 }
 
 export { DISCLOSURE };
+
+/** What the consult treats as settled and will not ask again: intake fields the patient gave (latest
+ *  correction wins), consent, and checklist items answered by the patient or the records. Derived from
+ *  the consult each call (nothing extra is stored), so a stateless caller sees the same list. */
+export function alreadyAnswered(c: R3Consult): string[] {
+  const d = c.front.draft;
+  const out = [
+    d.given && d.family ? "legal name" : "",
+    d.birthDate ? "date of birth" : "",
+    d.phone ? "mobile phone" : "",
+    d.zips.length ? "ZIP code" : "",
+    d.otherFamily.length ? "other last names" : "",
+    c.front.consent === "yes" ? "consent to look up records" : c.front.consent === "no" ? "records lookup declined" : "",
+    c.product ? "reason for visit" : "",
+  ].filter(Boolean);
+  if (c.inhouse) {
+    const list = listOf(c.inhouse);
+    for (let i = 1; i <= list.length; i++) {
+      const e = c.inhouse.coverage[i];
+      if (e && (e.state === "answered" || e.state === "records")) out.push(`${list[i - 1]} (${e.state === "records" ? "records" : "patient"})`);
+    }
+  }
+  return out;
+}
 export type { Start3 as Round3Start };
 
 /** Code-written chart line: what the records lookup actually searched and found (the chart writer is

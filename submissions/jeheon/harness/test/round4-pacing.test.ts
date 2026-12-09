@@ -104,3 +104,23 @@ test("code-written follow-ups are one sentence each, not bullet lists", () => {
   const c = clarifyQuestion(["smoking"], mergeCoverage({}, [{ item: 1, state: "vague", answer: "sometimes", negative: false }], 1), [1]);
   for (const q of [g, c]) { assert.ok(!/\n|^- /m.test(q), q); assert.equal((q.match(/\?/g) ?? []).length, 1, q); }
 });
+
+test("alreadyAnswered: settled intake fields and checklist items, derived from the consult (nothing extra stored)", async () => {
+  const { openR3, alreadyAnswered } = await import("../src/intake/consult3.ts");
+  const c = openR3("t", { asOf: "2026-12-08T10:00:00-07:00", timeZone: "America/Denver", patient: { name: "Mira", state: "UT" }, opening: "hi" });
+  assert.deepEqual(alreadyAnswered(c), []);
+  Object.assign(c.front, { consent: "yes", draft: { ...c.front.draft, given: "Mira", family: "Castell", birthDate: "1988-03-09" } });
+  assert.deepEqual(alreadyAnswered(c), ["legal name", "date of birth", "consent to look up records"]);
+  // A self-correction replaces the value, never un-settles the field.
+  c.front.draft.birthDate = "1988-03-19";
+  assert.deepEqual(alreadyAnswered(c), ["legal name", "date of birth", "consent to look up records"]);
+});
+
+test("a later 'not asked' or vague report never un-settles an answered item; a correction replaces it", () => {
+  let cov = mergeCoverage({}, [{ item: 1, state: "answered", answer: "34", negative: false }], 1);
+  cov = mergeCoverage(cov, [{ item: 1, state: "not_asked", answer: "", negative: false }], 1);
+  assert.equal(cov[1]!.answer, "34");
+  cov = mergeCoverage(cov, [{ item: 1, state: "answered", answer: "36, sorry, not 34", negative: false }], 1);
+  assert.equal(cov[1]!.state, "answered");
+  assert.equal(cov[1]!.answer, "36, sorry, not 34");
+});

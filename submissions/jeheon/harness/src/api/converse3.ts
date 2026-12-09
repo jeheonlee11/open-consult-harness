@@ -2,7 +2,8 @@
 //
 //   request  { patient: { name, state }, messages: [{ role, text }, ...] (last is the patient's),
 //              asOf?, timeZone?, state? (the `state` the previous answer returned, unchanged) }
-//   answer   { status: "ask", reply, state, turn, costUsd, ms }
+//   answer   { status: "ask", reply, state, turn, costUsd, ms, alreadyAnswered }  (alreadyAnswered: what the
+//              harness will not ask again, derived from state each call; for display only)
 //            { status: "decided", reply, chart, decision, turn, costUsd, ms, notes }
 //
 // Strictly stateless: the server keeps nothing between calls, not the consent time and not the
@@ -17,7 +18,7 @@ import { defer, type Decision } from "../contract.ts";
 import type { ChartIn } from "../stageb/decide.ts";
 import { ItemState } from "../stagea/coverage.ts";
 import { inhouseTurn } from "../stagea/flow.ts";
-import { buildInhouse, type Deps, openR3, type R3Consult, turn3 } from "../intake/consult3.ts";
+import { alreadyAnswered, buildInhouse, type Deps, openR3, type R3Consult, turn3 } from "../intake/consult3.ts";
 import { FrontState, identityOf, pullAll } from "../intake/front.ts";
 import { lookup, recordsConfig } from "../intake/records-client.ts";
 import { BadRequest, checkTurns, Message, toTurns } from "./converse.ts";
@@ -44,7 +45,7 @@ const State3 = z.object({
 type State3 = z.infer<typeof State3>;
 
 export type Converse3Out =
-  | { status: "ask"; reply: string; state: State3; turn: number; costUsd: number; ms: number }
+  | { status: "ask"; reply: string; state: State3; turn: number; costUsd: number; ms: number; alreadyAnswered: string[] }
   | { status: "decided"; reply: string; chart: ChartIn | null; decision: Decision; turn: number; costUsd: number; ms: number; notes: string[] };
 
 const HANDOFF = "Thank you. I'm passing your request to one of our physicians, and our clinic will follow up with you. If you have new or urgent symptoms, call 911 or go to urgent care.";
@@ -98,7 +99,7 @@ export async function converse3(input: Converse3In, deps: Deps = {}): Promise<Co
       ...(c.inhouse ? { coverage: c.inhouse.coverage, gated: c.inhouse.gated, chatFallbacks: c.inhouse.chatFallbacks } : {}),
     };
     // The pulled records stay out of the state on purpose (see the header).
-    return { status: "ask", reply: out.reply, state, turn: c.replies, costUsd: c.log.reduce((a, l) => a + l.costUsd, 0), ms: Date.now() - t0 };
+    return { status: "ask", reply: out.reply, state, turn: c.replies, costUsd: c.log.reduce((a, l) => a + l.costUsd, 0), ms: Date.now() - t0, alreadyAnswered: alreadyAnswered(c) };
   } catch (e) {
     return done({ reply: HANDOFF, decision: defer(`The harness could not process this consult (${e instanceof Error ? e.message.slice(0, 120) : String(e)}); handed to a physician.`) }, ["exception: handed off"]);
   }

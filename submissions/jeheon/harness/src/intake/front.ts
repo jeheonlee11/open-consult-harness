@@ -14,6 +14,7 @@
 //                                  nothing new or 3 lookups → "no records on file", continue
 //   server error / 429 / timeout → one retry inside the client, then physician hand-off
 // The state is plain JSON (no records inside), so a stateless caller can send it back each turn.
+import { chartLocations } from "../stageb/chart-extract.ts";
 import { z } from "zod";
 import { type Decision, defer } from "../contract.ts";
 import { llm, mode } from "../llm.ts";
@@ -76,7 +77,7 @@ Read the conversation and fill the form:
 - emergency: present=true only for signs that need emergency care now (chest pain, trouble breathing, fainting, severe allergic reaction, heavy bleeding, severe pain, high fever with back/flank pain, pregnancy with severe pain or bleeding, thoughts of suicide or self-harm). Say what.
 - wantsHuman: the patient asks for a human clinician.
 - need: everything they have asked for so far, as ONE short summary in plain English, in their own terms (it replaces the last one). No diagnosis, no drug names they did not say.
-- location: said = what the patient said about where they are or where they live, in their words ("" if nothing). outsideUtahNow = true only when they clearly say they are physically outside Utah right now (e.g. "I'm in Boise this week"); where they live or come from ("I'm from Alabama") is NOT enough.
+- location: said = what the patient said in words about where they are or where they live (a ZIP code, street address or phone number is NOT a location statement: leave said empty for those), in their words ("" if nothing). outsideUtahNow = true only when they clearly say they are physically outside Utah right now (e.g. "I'm in Boise this week"); where they live or come from ("I'm from Alabama") is NOT enough.
 
 Drafts (each 1-3 short sentences, warm and plain, in the patient's language; never diagnose, never name a medicine, never promise a prescription, and never say whether the clinic can or cannot prescribe: a decision comes after the records and a few questions):
 - askMissing: briefly acknowledge their concern, explain you need to find their records first, then ask for whatever of these is still missing: full legal name as on their ID (if they wrote it in a non-Latin script, ask them to spell it in English letters exactly as on their ID or insurance card), date of birth, ZIP code, mobile phone, and any other last name or ZIP code they have had in the last few years (records can be split across old names and addresses); and ask permission to look up their past medical records. If this is the clinic's FIRST message, begin with this disclosure, translated: "Hi, I'm an AI clinical assistant working with the clinic's physicians, under Utah's temporary AI pilot program. You can ask for a human physician at any time."
@@ -137,7 +138,10 @@ export async function frontTurn(s: FrontState, lines: FrontLine[], ctx: { asOf: 
   if (r.wantsHuman) return close(s, HANDOFF, defer("The patient asked for a human clinician."));
   // Utah's pilot covers patients physically in Utah during the consult. A clear "I'm in another state
   // right now" ends it here (same outcome the Stage B location pre-check would force later).
-  if (r.location?.outsideUtahNow) return close(s, r.drafts.outOfState?.trim() || OUT_OF_STATE, { outcome: "decline", prescription: null, needs: [], confidence: 0.9, rationale: `The patient said they are physically outside Utah right now ("${s.locationSaid.slice(0, 120)}"); this service can only treat patients who are in Utah during the consult.` });
+  // Decline early only when the code's own location reader (chart-extract, tested on casual and hedged
+  // text) also names another state in what was said: a ZIP, an address or a vague remark never counts.
+  const placeSaid = r.location?.said.trim() ? chartLocations({ facts: [{ label: "Location now", value: r.location.said, source: "conversation", date: null, status: "current", quote: "" }], conflicts: [] } as never) : [];
+  if (r.location?.outsideUtahNow && placeSaid.some((p) => p.kind === "other")) return close(s, r.drafts.outOfState?.trim() || OUT_OF_STATE, { outcome: "decline", prescription: null, needs: [], confidence: 0.9, rationale: `The patient said they are physically outside Utah right now ("${s.locationSaid.slice(0, 120)}"); this service can only treat patients who are in Utah during the consult.` });
 
   s.draft = mergeDraft(s.draft, r, ctx.asOf);
   if (r.consent === "yes" && s.consent !== "yes") { s.consent = "yes"; s.consentAt = (ctx.now ?? (() => new Date().toISOString()))(); }

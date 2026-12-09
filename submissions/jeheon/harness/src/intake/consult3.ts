@@ -17,8 +17,9 @@ import { DISCLOSURE, type InhouseConsult, inhouseTurn, listOf, openInhouse } fro
 
 const AGE_ITEM = "age 18 or older";
 import { type Pulled, toInhouseRecords } from "./assemble.ts";
-import { type FrontLine, type FrontState, frontTurn, newFront, pullAll, type ReadFn } from "./front.ts";
-import { type RecordsConfig, recordsConfig, RecordsError } from "./records-client.ts";
+import { type FrontLine, type FrontState, frontTurn, identityOf, MAX_LOOKUPS, newFront, pullAll, type ReadFn } from "./front.ts";
+import { draftKey, mergeDraft } from "./identity.ts";
+import { lookup, type RecordsConfig, recordsConfig, RecordsError } from "./records-client.ts";
 import { runTriage, settleTriage, type TriageFn } from "./triage.ts";
 
 export const Start3 = z.object({
@@ -122,6 +123,7 @@ export function buildInhouse(c: R3Consult, deps: Deps = {}): InhouseConsult {
   // server; the age comes from it in code. A free-text copy ("nací el 9 de septiembre de 1999") would
   // only be re-read by number heuristics, in any language.
   inhouse.recordsRead = !!(c.front.found && c.front.consent === "yes" && c.front.consentAt);
+  inhouse.intakeFacts = [lookupFact(c)];
   if (d.birthDate) inhouse.settledByIntake = listOf(inhouse).flatMap((x, i) => (x === AGE_ITEM ? [i + 1] : []));
   c.inhouse = inhouse;
   c.start = { request: { productId: p.id } };
@@ -141,11 +143,13 @@ export async function turn3(c: R3Consult, text: string, deps: Deps = {}): Promis
     c.replies++;
     for (const l of c.inhouse.log) c.log.push(l);
     c.inhouse.log = [];
+    if (!out.decision && c.inhouse.lateIdentity) await lateLookup(c, cfg, deps);
     if (c.inhouse.consentWithdrawn && c.front.consent === "yes") {
       // Clear the consent time: nothing reads records from here on (a resumed /v1/converse call included).
       c.front.consent = "no";
       c.front.consentAt = null;
       c.front.notes.push("Patient withdrew consent to use their records during the interview.");
+      c.inhouse.intakeFacts = [lookupFact(c)];
     }
     if (out.decision) { c.decided = out.decision; c.chart = out.chart ?? c.inhouse.chart; }
     return out;
@@ -200,6 +204,7 @@ export async function turn3(c: R3Consult, text: string, deps: Deps = {}): Promis
   // 4. Hand over to the round 2 flow with the chosen product and the records in its shape.
   c.product = { id: t.productId, kind: t.requestKind, at: c.replies };
   const inhouse = buildInhouse(c, deps);
+  inhouse.introduced = !!t.confirm;
   log("handover", 0, `${t.requestKind} ${t.productId}; interview turns left ${inhouse.hardTurns}`);
   const out = await inhouseTurn(inhouse, text, deps.chat);
   for (const l of inhouse.log) c.log.push(l);
@@ -212,3 +217,49 @@ export async function turn3(c: R3Consult, text: string, deps: Deps = {}): Promis
 
 export { DISCLOSURE };
 export type { Start3 as Round3Start };
+
+/** Code-written chart line: what the records lookup actually searched and found (the chart writer is
+ *  told not to describe the lookup, so the chart never states a search that did not happen). */
+export function lookupFact(c: R3Consult): ChartIn["facts"][number] {
+  const f = c.front;
+  const d = f.draft;
+  const who = [d.given && d.family ? `${d.given} ${d.family}` : "", d.otherFamily.length ? `also under ${d.otherFamily.join(", ")}` : "", d.birthDate ? `born ${d.birthDate}` : "", d.phone ? "by phone" : "", d.zips.length ? `ZIP ${d.zips.join(", ")}` : ""].filter(Boolean).join("; ");
+  const value =
+    f.consent === "no" && !f.found ? "patient declined the records lookup; no records were read"
+    : f.found && f.consent === "yes" ? `records found and read (${f.found.epic.length} hospital record${f.found.epic.length === 1 ? "" : "s"}${f.found.inhouse.length ? `, ${f.found.inhouse.length} clinic account` : ""}); searched: ${who}`
+    : f.found ? `records were found, but consent was withdrawn: not used after that; searched: ${who}`
+    : f.lookups ? `no matching records after ${f.lookups} exact search${f.lookups === 1 ? "" : "es"}: ${who}`
+    : "no records lookup was run";
+  return { label: "Records lookup", value, source: "records server (code)", date: c.start3.asOf.slice(0, 10), status: "current", quote: "" };
+}
+
+/** Identity details given after the intake gave up (e.g. a previous last name mentioned during the
+ *  interview): one more exact lookup, within the same lookup cap. A match brings the records in for the
+ *  rest of the interview; a server error hands off; nothing found or ambiguous changes nothing. */
+async function lateLookup(c: R3Consult, cfg: RecordsConfig | null, deps: Deps): Promise<void> {
+  const late = c.inhouse!.lateIdentity!;
+  c.inhouse!.lateIdentity = null;
+  const f = c.front;
+  if (f.found || f.consent !== "yes" || !f.consentAt || f.lookups >= MAX_LOOKUPS || !cfg) return;
+  const draft = mergeDraft(f.draft, { ...late, zip: null, phone: null }, c.start3.asOf);
+  const key = draftKey(draft);
+  if (f.triedKeys.includes(key)) return;
+  f.draft = draft;
+  f.triedKeys.push(key);
+  f.lookups++;
+  const found = await lookup(cfg, identityOf(draft)); // RecordsError → caller's hand-off path
+  c.log.push({ reply: c.replies, phase: "lookup", costUsd: 0, note: `late identity: ${found.searches.map((x) => `${x.query}: ${x.status}`).join("; ")}` });
+  if (found.ambiguous || (!found.epic.length && !found.inhouse.length)) return;
+  f.found = { epic: found.epic.map((e) => ({ id: e.id, resource: e.resource })), inhouse: found.inhouse.map((e) => e.patientId) };
+  f.notes.push("Records found during the interview after the patient gave more identity details.");
+  c.pulled = await pullAll(f, cfg);
+  const old = c.inhouse!;
+  const fresh = buildInhouse(c, deps);
+  fresh.lines = old.lines;
+  fresh.replies = old.replies;
+  fresh.coverage = old.coverage;
+  fresh.gated = old.gated;
+  fresh.chatFallbacks = old.chatFallbacks;
+  if (old.consentWithdrawn) fresh.consentWithdrawn = true;
+  c.inhouse = fresh;
+}

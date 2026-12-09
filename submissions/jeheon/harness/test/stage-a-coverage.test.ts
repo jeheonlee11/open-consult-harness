@@ -68,7 +68,7 @@ describe("record facts carried by code", () => {
       const f = recordFacts(c.digest);
       assert.ok(f.some((x) => x.label === "Age"), id);
       assert.ok(f.some((x) => x.ref === "R-request"), id);
-      for (const a of c.digest.request.answers.filter((a) => !["phone_number", "address", "address2", "zip"].includes(a.id) && a.answer.trim())) assert.ok(f.some((x) => x.source === `care answers.${a.id}` && x.value === a.answer), `${id} ${a.id}`);
+      for (const a of c.digest.request.answers.filter((a) => !["phone_number", "address", "address2", "zip"].includes(a.id) && a.answer.trim())) assert.ok(f.some((x) => x.value === a.answer && (c.digest.request.fromConversation ? /this consult|sign-up info/.test(x.source) : x.source === `care answers.${a.id}`)), `${id} ${a.id}`);
       assert.ok(!f.some((x) => /phone|zip/i.test(x.source)), id);
       assert.ok(!f.some((x) => /Coverage/.test(x.source)), id);
     }

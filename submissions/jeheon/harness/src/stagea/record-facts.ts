@@ -27,10 +27,10 @@ export function recordFacts(d: InhouseDigest): RecordFact[] {
     out.push({ ref: `R-dob${i + 1}`, label: "Age", value: e.age === null ? `DOB ${dob}` : `${e.age} (DOB ${dob})`, source: e.sources.join("; "), date: dob, status: "current", quote: dob }),
   );
   const j = d.request;
-  out.push({ ref: "R-request", label: "Request", value: `${j.kind}: ${j.medication}`, source: `care journey ${j.kind}`, date: day(j.createdAt), status: "current", quote: j.medication });
+  out.push({ ref: "R-request", label: "Request", value: `${j.kind}: ${j.medication}`, source: j.fromConversation ? "this consult (chosen from the patient's request)" : `care journey ${j.kind}`, date: day(j.createdAt), status: "current", quote: j.medication });
   for (const a of j.answers) {
     if (CONTACT.has(a.id) || !a.answer.trim()) continue;
-    out.push({ ref: `R-ans-${a.id}`, label: a.question, value: a.answer, source: `care answers.${a.id}`, date: day(j.createdAt), status: "patient-reported", quote: a.answer });
+    out.push({ ref: `R-ans-${a.id}`, label: a.question, value: a.answer, source: j.fromConversation ? (a.id === "state" ? "sign-up info (state)" : "this consult") : `care answers.${a.id}`, date: day(j.createdAt), status: "patient-reported", quote: a.answer });
   }
   d.history.forEach((h, i) => {
     const rx = h.prescribed ? `${h.prescribed.name} ${h.prescribed.strength} ${h.prescribed.form}, "${h.prescribed.directions}", qty ${h.prescribed.quantity}, ${h.prescribed.daysSupply} days, ${h.prescribed.refills} refills` : "nothing prescribed";

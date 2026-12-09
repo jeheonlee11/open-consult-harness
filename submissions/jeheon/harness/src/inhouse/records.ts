@@ -48,6 +48,8 @@ export type JourneySummary = {
   /** Last timeline event time (best available "when it happened"). */
   lastEventAt: string | null;
   answers: Answer[];
+  /** Round 3: the request under review built from this conversation (not an Inhouse care record). */
+  fromConversation: boolean;
 };
 
 export type InhouseDigest = {
@@ -181,6 +183,7 @@ function journey(j: O): JourneySummary {
     renewalOpensAt: facts.renewalWindow ? str(obj(facts.renewalWindow).opensAt) || null : null,
     lastEventAt: timeline.at(-1) ?? null,
     answers,
+    fromConversation: version === "round3-conversation",
   };
 }
 

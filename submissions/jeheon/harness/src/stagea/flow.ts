@@ -59,6 +59,12 @@ export type InhouseConsult = {
   recordsRead?: boolean;
   /** Round 3: the patient took back consent to use their records during the interview. */
   consentWithdrawn?: boolean;
+  /** Round 3: the line before the first interview reply already thanked the patient and restated the need. */
+  introduced?: boolean;
+  /** Round 3: code-written chart facts from the intake (how the records lookup went). */
+  intakeFacts?: ChartIn["facts"];
+  /** Round 3: identity details the patient gave during the interview (latest turn), for one more lookup. */
+  lateIdentity?: { legalGiven: string | null; legalFamily: string | null; otherFamily: string[]; birthDate: string | null; previousZips: string[] } | null;
   /** Round 3: translate a code-written English message into the patient's language. */
   translate?: (text: string) => Promise<string>;
 };
@@ -79,6 +85,8 @@ const ChatOut = z.object({
   /** Round 3: read from the same call (no extra model call). True only when the patient's latest
    *  message clearly takes back permission to look at or use their medical records. */
   consentWithdrawn: z.boolean().optional(),
+  /** Round 3: identity details in the patient's latest message (same call, no extra model call). */
+  identityUpdate: z.object({ legalGiven: z.string().nullable(), legalFamily: z.string().nullable(), otherFamily: z.array(z.string()), birthDate: z.string().nullable(), previousZips: z.array(z.string()) }).optional(),
 });
 
 function chatPrompt(c: InhouseConsult, phase: "ask" | "wrap_up"): { system: string; user: string } {
@@ -94,9 +102,11 @@ coverage: report EVERY checklist item by number, every turn, with its state so f
 - records: the records settle it without the patient (e.g. a recent dated reading or lab).
 - asked_no_answer: you asked and the patient did not know or did not say (answer = their words).
 - vague: the patient answered, but not usably, where the item needs a specific value, a date or a clear yes or no (e.g. "normal I think", "a while ago", "maybe"). answer = their words. Ask ONE specific follow-up for that item in your reply (e.g. "Do you remember the numbers, or roughly when it was taken?"). If they still cannot say, report asked_no_answer.
+- A one-word answer ("yes", "no") to a question with several parts settles only the part it plainly answers; report the other parts vague so they are asked again.
 - not_asked: nobody has asked it yet.
 - not_applicable: it does not apply to this request (e.g. a refill-only item on a new start).
 consentWithdrawn: true only when the patient's latest message clearly takes back their permission to look at or use their medical records (for example "don't use my records", "I take back my permission"); otherwise false.
+identityUpdate: only when the patient's latest message gives identity details (legal first or last name, another last name their records may be under, a previous ZIP code, or birth date as YYYY-MM-DD), copied exactly as written; otherwise leave it out.${c.replies === 1 && c.introduced ? "\nYour reply comes right after a line that already thanked the patient and restated their need: do not thank, greet or restate it again; start with your questions." : ""}
 How to ask:
 - 1 to 3 short, grouped, plain-language questions per message; warm and direct. Ask, don't lecture: no drug facts, doses, side effects or risks in your own words.
 - Red flags (any item about bleeding or spotting, blood clots or stroke, cancer, chest pain, fever, severe or new pain, pregnancy): ask about each one yourself in plain, specific words even when the intake form already answered it, because forms are filled in quickly (e.g. "Have you had any bleeding at all, even light spotting?"). Combine them into one question when you can.
@@ -126,7 +136,7 @@ const ChartOut = z.object({
 const CHART_RULES = `Write the chart a physician needs to decide this request, from the records and the conversation only.
 The RECORD FACTS listed below (each with a ref) are already in the chart, copied word for word by code. Do not repeat them. Your three jobs:
 1. recordStatus: judge the record facts. For each one that is out of date or replaced (an older value that a newer record or the patient's answer replaces, or a reading too old to rely on for this decision), refuted, entered in error, resolved, or about another person, give {ref, status: old | refuted | entered-in-error | resolved | other-person, note: a few words why}. Leave the rest out.
-2. facts {label, value, source, date, status, quote, items}: everything from the CONVERSATION that bears on the request, plus any fact a physician needs that the record facts only imply (e.g. a clinical summary such as "Blood clot history: none" from an intake answer, or insurance when it bears on the decision). items = the checklist item numbers the fact answers ([] if none).
+2. facts {label, value, source, date, status, quote, items}: everything from the CONVERSATION that bears on the request, plus any fact a physician needs that the record facts only imply (e.g. a clinical summary such as "Blood clot history: none" from an intake answer, or insurance when it bears on the decision). items = the checklist item numbers the fact answers ([] if none). Do not write facts about the records lookup itself (searched, found, not found, connected): code adds that line from what was actually searched.
 3. conflicts {about, detail, resolution, resolved, safety}.
 - Every checklist item the interview marks answered or asked-no-answer gets a fact (unless a record fact already states the same answer), linked by items.
 - Everything the patient said in the conversation that bears on the request gets its own fact: every vital sign they gave (blood pressure, temperature, weight), every symptom (including ones they play down, e.g. a back ache "probably muscle"), every screening answer. Write a fact even when the same item also appears in conflicts: a conflict explains a disagreement, it never replaces the fact.
@@ -244,7 +254,7 @@ export function recordBounds(d: InhouseDigest): string[] {
  *  chart model fails twice. No patient answers are paraphrased into it. */
 export function recordsOnlyChart(c: InhouseConsult): ChartIn {
   const list = listOf(c);
-  return { facts: [...recordFacts(c.digest).map(({ ref: _ref, ...f }) => f), ...backfill(list, c.coverage, new Set())], conflicts: [] };
+  return { facts: [...recordFacts(c.digest).map(({ ref: _ref, ...f }) => f), ...(c.intakeFacts ?? []), ...backfill(list, c.coverage, new Set())], conflicts: [] };
 }
 
 /** The chart that goes to Stage B: record facts (code-copied, statuses judged by the model), then
@@ -253,7 +263,7 @@ export function assembleChart(c: InhouseConsult, out: z.infer<typeof ChartOut>, 
   const list = listOf(c);
   const records = applyStatus(recordFacts(c.digest), out.recordStatus ?? []).map(({ ref: _ref, ...f }) => f);
   const charted = new Set(out.facts.filter((f) => modelFacts.some((m) => m.label === f.label && m.value === f.value)).flatMap((f) => f.items ?? []));
-  return { facts: [...records, ...modelFacts.map(({ items: _items, ...f }) => f), ...backfill(list, c.coverage, new Set([...charted, ...(c.settledByIntake ?? [])]))], conflicts: out.conflicts };
+  return { facts: [...records, ...(c.intakeFacts ?? []), ...modelFacts.map(({ items: _items, ...f }) => f), ...backfill(list, c.coverage, new Set([...charted, ...(c.settledByIntake ?? [])]))], conflicts: out.conflicts };
 }
 
 // ---------- final reply ----------
@@ -360,6 +370,7 @@ export async function inhouseTurn(c: InhouseConsult, patientText: string, opts: 
           return { reply: text, decision: d };
         }
       }
+      c.lateIdentity = out.value.identityUpdate ?? null;
       ready = out.value.ready || !out.value.reply.trim();
       reply = out.value.reply.trim();
       const list = listOf(c);

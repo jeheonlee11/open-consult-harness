@@ -13,12 +13,13 @@ import { after, before, test } from "node:test";
 import { createRecordsServer } from "../../../../arena/mock-epic/server.ts";
 import { products } from "../src/catalog.ts";
 import { toInhouseRecords } from "../src/intake/assemble.ts";
-import { buildInhouse, openR3 } from "../src/intake/consult3.ts";
+import { buildInhouse, lookupFact, openR3, turn3 } from "../src/intake/consult3.ts";
 import { type FrontLine, type FrontRead, type FrontState, frontTurn, newFront, pullAll, type ReadFn } from "../src/intake/front.ts";
 import { cleanDate, cleanPhone, cleanZip, mergeDraft } from "../src/intake/identity.ts";
 const cleanName_ = (n: string) => mergeDraft({ given: null, family: null, otherFamily: [], birthDate: null, zips: [], phone: null }, { legalGiven: n, legalFamily: n, otherFamily: [], birthDate: null, zip: null, previousZips: [], phone: null } as never, "2026-12-08").given === n;
 import { lookup, type RecordsConfig } from "../src/intake/records-client.ts";
 import { digestInhouseRecords } from "../src/inhouse/records.ts";
+import { recordFacts } from "../src/stagea/record-facts.ts";
 import { tiersFor } from "../src/stagea/checklist.ts";
 import { listOf } from "../src/stagea/flow.ts";
 
@@ -74,6 +75,7 @@ const read = (over: Partial<FrontRead>): FrontRead => ({
 });
 const script = (reads: Partial<FrontRead>[]): ReadFn => { let i = 0; return async () => ({ value: read(reads[Math.min(i++, reads.length - 1)]!), costUsd: 0 }); };
 const lines: FrontLine[] = [{ role: "patient", text: "..." }];
+const script2 = <X,>(xs: X[]) => { let i = 0; return () => xs[Math.min(i++, xs.length - 1)]!; };
 const ctx = (r: ReadFn) => ({ asOf: "2026-12-08T10:00:00-07:00", cfg: cfg(), read: r, now: () => "2026-12-08T17:00:00.000Z" });
 
 test("three-way split: current, old-ZIP and maiden-name records all found; the other Noor never is", async () => {
@@ -159,4 +161,43 @@ test("a legal name written only in a non-Latin script is still missing: the inta
   assert.deepEqual(await frontTurn(s, lines, { ...ctx(r), cfg: c }), { kind: "ready" });
   assert.deepEqual((s.found as FrontState["found"])?.epic.map((e) => e.id), ["u-omar-1"]);
   assert.equal(cleanName_("José Núñez"), true, "accented Latin names are kept");
+});
+
+test("identity given late (a previous last name during the interview): one more exact lookup brings the records in", async () => {
+  const reads = [read({ legalGiven: "Noor", legalFamily: "Haddad", birthDate: "1992-11-20", zip: "84999", consent: "yes" })];
+  let i = 0;
+  const chat = script2([
+    { ready: false, reply: "Q1", stillMissing: [], coverage: [] },
+    { ready: false, reply: "Q2", stillMissing: [], coverage: [], identityUpdate: { legalGiven: null, legalFamily: null, otherFamily: ["Saleh"], birthDate: null, previousZips: ["84501"] } },
+    { ready: false, reply: "Q3", stillMissing: [], coverage: [] },
+  ]);
+  const deps = {
+    cfg: cfg(), read: async () => ({ value: reads[Math.min(i++, reads.length - 1)]!, costUsd: 0 }),
+    triage: async () => ({ value: { outcome: "clear", productId: "metformin", kind: "new", candidates: [], question: "", confirm: "OK", message: "", reason: "r" } as never, costUsd: 0 }),
+    translate: async (x: string) => x, now: () => "2026-12-08T17:00:00.000Z", chat: { chat: async () => ({ value: chat() as never, costUsd: 0 }) },
+  };
+  const c = openR3("late1", { asOf: "2026-12-08T10:00:00-07:00", timeZone: "America/Denver", patient: { name: "Noor", state: "UT" }, opening: "hi" });
+  for (let k = 0; k < 4 && !c.inhouse; k++) await turn3(c, "Noor Haddad, 1992-11-20, 84999, yes", deps);
+  assert.ok(c.inhouse && !c.inhouse.recordsRead, "first: no records under the name and ZIP given");
+  assert.match(String(lookupFact(c).value), /no matching records/);
+  assert.doesNotMatch(String(lookupFact(c).value), /Saleh/, "never claims a search that did not run");
+  await turn3(c, "My maiden name is Saleh and I lived in 84501.", deps);
+  assert.ok(c.inhouse!.recordsRead, "records read after the late detail");
+  assert.deepEqual(c.front.found?.epic.map((e) => e.id).sort(), ["u-noor-2", "u-noor-3"]);
+  assert.match(String(lookupFact(c).value), /records found and read.*Saleh/);
+  const labels = c.inhouse!.digest.items.map((x) => x.label);
+  assert.ok(labels.includes("TSH") && labels.includes("eGFR"));
+  // the request line says where it came from: this consult, not an Inhouse care record
+  const req = recordFacts(c.inhouse!.digest).find((f) => f.label === "Request")!;
+  assert.match(req.source, /this consult/);
+});
+
+test("a ZIP code is never a location statement: no early decline", async () => {
+  const s = newFront();
+  const r = script([{ legalGiven: "Omar", legalFamily: "Faris", birthDate: "1979-02-28", zip: "29292", location: { said: "zip code is 29292", outsideUtahNow: true } }]);
+  const out = await frontTurn(s, lines, ctx(r));
+  assert.notEqual(out.kind === "decided" && out.decision.outcome, "decline");
+  const r2 = script([{ location: { said: "I'm in Boise, Idaho this week", outsideUtahNow: true } }]);
+  const out2 = await frontTurn(newFront(), lines, ctx(r2));
+  assert.equal(out2.kind === "decided" && out2.decision.outcome, "decline");
 });

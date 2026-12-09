@@ -7,16 +7,17 @@
 <style>
 :root{
   --side:#f2f0ea;--canvas:#faf9f5;--card:#ffffff;--ink:#222220;--muted:#7a776f;--line:#e6e3db;--bubble-line:#ece9e1;
-  --green:#2f523a;--green-ink:#ffffff;--sage:#e3ebe2;--sage-ink:#3f5a45;--amber:#f3e9d8;--amber-ink:#7a5a26;--rose:#f5e4e0;--rose-ink:#8a3a2c;
+  --green:#b8541c;--green-ink:#ffffff;--sage:#f8e6d8;--sage-ink:#8a4316;--amber:#f3e9d8;--amber-ink:#7a5a26;--rose:#f5e4e0;--rose-ink:#8a3a2c;
   --shadow:0 1px 2px rgba(40,36,28,.04),0 6px 20px rgba(40,36,28,.06);--r:16px
 }
 *{box-sizing:border-box}
+input[type=checkbox]{accent-color:var(--green)}
 html,body{height:100%}
 body{margin:0;background:var(--canvas);color:var(--ink);font:14.5px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:grid;grid-template-columns:260px minmax(0,1fr);height:100vh;overflow:hidden}
 button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 14px;border-radius:999px;cursor:pointer;transition:background .15s}
 button:hover:not(:disabled){background:#f7f5ef}
 button.primary{background:var(--green);border-color:var(--green);color:var(--green-ink)}
-button.primary:hover:not(:disabled){background:#28462f}
+button.primary:hover:not(:disabled){background:#9f4716}
 button:disabled{opacity:.45;cursor:default}
 input,select,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px 10px;width:100%}
 textarea{resize:vertical}

@@ -298,6 +298,12 @@ describe("6. web/index.html: parses, uses the real /v1/converse fields, keeps no
     assert.doesNotMatch(js, /localStorage|sessionStorage|indexedDB|document\.cookie/);
     assert.doesNotMatch(js, /outcome\s*=(?!=)/, "the page never sets a decision itself");
   });
+  it("under each bubble only the time; pacing numbers only in the sidebar", () => {
+    const ts = [...js.matchAll(/class="ts [^"]*">([^<]*)<\/div>/g)].map((m) => m[1]!);
+    assert.ok(ts.length >= 1);
+    for (const t of ts) assert.doesNotMatch(t, /turn|question|words|\bs\b|ms/, t);
+    assert.match(html, /<aside[\s\S]*id="pacing"[\s\S]*<\/aside>/);
+  });
 });
 
 // =====================================================================================

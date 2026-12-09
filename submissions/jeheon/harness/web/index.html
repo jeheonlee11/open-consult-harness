@@ -197,10 +197,8 @@ function renderChat() {
   const out = [];
   state.messages.forEach((m, i) => {
     out.push(`<div class="msg ${m.role}">${esc(m.text)}</div>`);
-    const meta = state.meta[i];
-    const t = state.times[i] ? clock(state.times[i]) : "";
-    if (meta) { const p = pacing(m.text); out.push(`<div class="ts assistant">${t} · turn ${meta.turn} · ${p.q} question${p.q === 1 ? "" : "s"} · ${p.words} words · ${(meta.ms / 1000).toFixed(1)} s</div>`); }
-    else out.push(`<div class="ts ${m.role}">${t}</div>`);
+    // Only the time under each bubble; pacing numbers live in the sidebar.
+    out.push(`<div class="ts ${m.role}">${state.times[i] ? clock(state.times[i]) : ""}</div>`);
     for (const ev of state.events.filter((x) => x.after === i)) out.push(`<div class="event"><span class="pill ${ev.tone || ""}">${esc(ev.pill)}</span><span>${esc(ev.text)}</span></div>`);
   });
   if (state.busy) out.push('<div class="typing"><span></span><span></span><span></span> writing… (the final chart and decision can take up to ~3 minutes)</div>');
@@ -222,7 +220,7 @@ function renderPacing() {
   $("pacing").className = "";
   $("pacing").innerHTML = [["Patient messages", patientN], ["Avg words per reply", words], ["Most questions in one reply", maxQ], ...(cov.length ? [["Checklist already answered", `${settled}/${cov.length}`]] : [])].map(([k, v]) => `<div class="stat"><span class="muted">${k}</span><b>${v}</b></div>`).join("");
   $("stripLine").textContent = `${state.busy ? "Waiting for the assistant · " : ""}turn ${last ? last.turn : "–"} · ${patientN} patient message${patientN === 1 ? "" : "s"} · ${state.done ? "decided" : "in progress"}`;
-  $("stripMore").innerHTML = `Last reply ${last ? (last.ms / 1000).toFixed(1) : "–"} s · this consult $${cost.toFixed(4)} · avg ${words} words · max ${maxQ} question${maxQ === 1 ? "" : "s"} per reply`;
+  $("stripMore").innerHTML = `Last reply ${last ? (last.ms / 1000).toFixed(1) : "–"} s · this consult $${cost.toFixed(4)} (pacing stats are in the sidebar)`;
 }
 
 function renderLookup(front, notes) {

@@ -665,3 +665,26 @@ describe("15. background history: 2-3 closely related items may share one questi
     }
   });
 });
+
+// =====================================================================================
+describe("16. vaginal itching or irritation: a short check for new soaps, wipes or products", async () => {
+  const { checklistFor, tiersFor } = await import("../src/stagea/checklist.ts");
+  const { needsPatientAnswer } = await import("../src/stagea/coverage.ts");
+  const { questionGroups } = await import("../src/stagea/flow.ts");
+  it("yeast and BV lists (new and refill) ask about new soaps, wipes, detergents or products; a caution tells Stage B what it means", () => {
+    for (const id of ["fluconazole", "bv-treatment"]) {
+      for (const kind of ["new", "refill"] as const) {
+        const l = checklistFor(id, kind);
+        const k = l.findIndex((x) => /new soaps, wipes, detergents/.test(x));
+        assert.ok(k >= 0, `${id} ${kind}`);
+        assert.equal(needsPatientAnswer(l[k]!), false, "a plain question, not a red flag");
+        assert.ok(!questionGroups(l, {}).some((g) => g.includes(k + 1)), "its own short question, not stacked onto another topic");
+      }
+      assert.ok(tiersFor(id)!.cautions.some((x) => /new soap, wipe, detergent/.test(x)), `${id} caution`);
+    }
+  });
+  it("earlier item numbers are unchanged (the new item is appended)", () => {
+    assert.equal(checklistFor("fluconazole", "new")[3], "symptoms (itching, thick white discharge, odor) and whether they fit yeast rather than BV or an STI");
+    assert.match(checklistFor("bv-treatment", "new").at(-1)!, /new soaps, wipes/);
+  });
+});

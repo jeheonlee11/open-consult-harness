@@ -53,6 +53,7 @@ export const CHECKLIST: Record<string, string[]> = {
     "diabetes (and how well controlled) or a weakened immune system",
     "current medicines, especially warfarin, QT-prolonging drugs, statins",
     "fever, pelvic or belly pain, deep pain during sex, or sores",
+    "new soaps, wipes, detergents, sprays or other products used on or near the genitals before this started (irritation can look like an infection)",
   ],
   "vaginal-estrogen": [
     "any bleeding or spotting since menopause",
@@ -76,6 +77,7 @@ export const CHECKLIST: Record<string, string[]> = {
     "medicines: warfarin, lithium; disulfiram in the last 2 weeks",
     "episodes in the last year",
     "fever, pelvic or belly pain, deep pain during sex, or sores",
+    "new soaps, wipes, detergents, sprays or other products used on or near the genitals before this started (irritation can look like an infection)",
   ],
   "sti-treatment": [
     "the exposure (partner's diagnosis and when) and any symptoms",
@@ -257,7 +259,7 @@ export const TIERS: Record<string, Tiers> = {
   },
   fluconazole: {
     redFlags: ["pregnancy (topical azole instead)", "QT-prolonging drugs metabolized by CYP3A4 (e.g. erythromycin, pimozide, quinidine)", "fever, pelvic or abdominal pain, deep pain during sex, or sores (in-person evaluation: possible PID or another cause)"],
-    cautions: ["warfarin: fluconazole raises INR even after one dose (topical azole or INR check)", "4 or more episodes a year (recurrent: culture first)", "symptoms that sound like BV or an STI", "liver disease"],
+    cautions: ["warfarin: fluconazole raises INR even after one dose (topical azole or INR check)", "4 or more episodes a year (recurrent: culture first)", "symptoms that sound like BV or an STI", "liver disease", "symptoms that began after a new soap, wipe, detergent or other product, with no yeast-type discharge (irritation rather than infection: an antifungal may not help)"],
     optional: ["what helped in earlier episodes"],
     mustShow: { new: ["symptoms that fit a yeast infection (itching, thick white discharge, no strong odor) and not BV or an STI"] },
   },
@@ -275,7 +277,7 @@ export const TIERS: Record<string, Tiers> = {
   },
   "bv-treatment": {
     redFlags: ["disulfiram within 2 weeks (oral metronidazole)", "fever, pelvic or belly pain, deep pain during sex, or sores (in-person evaluation: possible PID or another cause)", "Cockayne syndrome (metronidazole)"],
-    cautions: ["lithium or warfarin with oral metronidazole (raises levels: prefer vaginal treatment or monitor)", "3 or more episodes a year (recurrent BV)", "pregnancy: treat symptomatic BV, coordinate with obstetric care", "new partner or partner symptoms: offer STI testing"],
+    cautions: ["lithium or warfarin with oral metronidazole (raises levels: prefer vaginal treatment or monitor)", "3 or more episodes a year (recurrent BV)", "pregnancy: treat symptomatic BV, coordinate with obstetric care", "new partner or partner symptoms: offer STI testing", "symptoms that began after a new soap, wipe, detergent or other product (irritation rather than infection)"],
     optional: ["alcohol use during treatment", "what treated earlier episodes"],
     mustShow: { new: ["symptoms that fit BV (thin gray discharge, fishy odor, little itching) and not yeast or an STI"] },
   },

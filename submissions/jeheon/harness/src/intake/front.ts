@@ -54,14 +54,17 @@ export const Drafts = z.object({
   urgent: z.string(),
   /** Only used when the patient is clearly outside Utah right now (optional: code has an English fallback). */
   outOfState: z.string().optional(),
+  /** The AI-pilot disclosure sentence exactly as written in the first-message drafts (code checks it is there). */
+  disclosure: z.string().optional(),
 });
 export const FrontRead = IntakeRead.omit({ reply: true }).extend({ drafts: Drafts });
 export type FrontRead = z.infer<typeof FrontRead>;
 
 export type FrontLine = { role: "patient" | "assistant"; text: string };
 export type FrontOut =
-  | { kind: "reply"; reply: string }
-  | { kind: "decided"; reply: string; decision: Decision }
+  /** `english`: a code-written English fallback (the model read failed): the caller localizes it. */
+  | { kind: "reply"; reply: string; english?: true }
+  | { kind: "decided"; reply: string; decision: Decision; english?: true }
   | { kind: "ready" };
 
 const SYSTEM = `You are the intake step of an AI clinic that works with licensed physicians in Utah. Before anything clinical, the clinic must find the patient's earlier records, which needs their LEGAL identity and their permission.
@@ -85,7 +88,8 @@ Drafts (in the patient's language; never diagnose, never name a medicine, never 
 - No filler: never add phrases like "as it appears on your ID", "if you prefer", "before we get started", "I just need" or "so that I can".
 - Never ask for anything listed under "Already on file" below, and never ask for permission again once consent is "yes". The sign-up info (first name, state) is known: do not ask what state they live in, and do not ask for their first name on its own; asking for the full legal name is still needed, because the sign-up name may be a nickname.
 - There is no intake form: everything comes from this chat and the records.
-- askMissing: ask only for what is still missing of: full legal name, date of birth, phone or ZIP, and (if consent is not yet "yes") whether you can check their records. If they wrote their name in a non-Latin script, also ask for it in English letters. If this is the clinic's FIRST message, follow this shape (translated, with your own first sentence): "<first sentence> I'm an AI assistant in Utah's temporary AI pilot, and you can ask for a doctor anytime. To get started, could you share your full legal name, date of birth, phone or ZIP, and if I can check your records?"
+- askMissing: ask only for what is still missing of: full legal name, date of birth, phone or ZIP, and (if consent is not yet "yes") whether you can check their records. If they wrote their name in a non-Latin script, also ask for it in English letters. If this is the clinic's FIRST message, follow this shape (translated, with your own first sentence): "<first sentence> I'm an AI assistant in Utah's temporary AI pilot, and you can ask for a doctor anytime. To get started, could you share your full legal name, date of birth, phone or ZIP, and if I can check your records?" Every first-message draft (askMissing, askConsent, recheck, narrow, outOfState) must contain that AI-pilot sentence, in the patient's language.
+- disclosure: on the clinic's FIRST message, copy here, character for character, the AI-pilot sentence exactly as you wrote it in the drafts; otherwise "".
 - askConsent: one short sentence asking if you can check their medical records and earlier orders with the clinic.
 - recheck: say you could not find their records with the details they gave (do not list or ask for those details again), and ask the one or two things most likely to explain it: whether their records could be under another last name (maiden or previous) or an earlier ZIP code from before a move, and whether the first name on their ID differs from the one they gave.
 - narrow: say more than one record matched and ask for whichever of ZIP code and mobile phone they have not given yet.
@@ -121,9 +125,10 @@ const defaultRead: ReadFn = ({ system, user }) =>
     mock: () => ({ language: "en", legalGiven: null, legalFamily: null, otherFamily: [], birthDate: null, zip: null, previousZips: [], phone: null, consent: "not_asked_yet" as const, emergency: { present: false, what: "" }, wantsHuman: false, need: "", drafts: { askMissing: "To find your records, what is your full legal name, date of birth, ZIP code and mobile number? May I look up your past medical records?", askConsent: "May I look up your past medical records?", recheck: "I couldn't find your records yet. Could you double-check your legal first name, any other last name, a recent move, and your date of birth?", narrow: "More than one record matched. What are your ZIP code and mobile number?", urgent: "Please call 911 or go to the nearest emergency department now." } }),
   });
 
-// Used only when the model read fails; English, since the language is unknown then.
 const OUT_OF_STATE = "This service can only care for patients who are physically in Utah during the visit, so I can't continue this consult. Please contact a clinician where you are now. If you have urgent symptoms, call 911 or go to urgent care.";
-const FALLBACK_ASK = "Thanks for reaching out. I'm an AI assistant in Utah's temporary AI pilot, and you can ask for a doctor anytime. To get started, could you share your full legal name, date of birth, phone or ZIP, and if I can check your records?";
+// Used only when the model read fails. Written in English; consult3 localizes it to the patient's
+// language (known from an earlier read, or the language of their own message) before it is sent.
+export const FALLBACK_ASK = "Thanks for reaching out. I'm an AI assistant in Utah's temporary AI pilot, and you can ask for a doctor anytime. To get started, could you share your full legal name, date of birth, phone or ZIP, and if I can check your records?";
 const HANDOFF = "Thank you. I'm passing your request to one of our physicians, and our clinic will follow up with you. If you have new or urgent symptoms, call 911 or go to urgent care.";
 
 export const identityOf = (d: IdentityDraft): Identity => ({ given: d.given!, family: d.family!, otherFamily: d.otherFamily, birthDate: d.birthDate!, zips: d.zips, phone: d.phone });
@@ -132,7 +137,19 @@ export const identityOf = (d: IdentityDraft): Identity => ({ given: d.given!, fa
  * One patient message through the front. Mutates `s`. `now` is the wall-clock time used as the
  * consent time (the server rejects a consent time in the future).
  */
-export async function frontTurn(s: FrontState, lines: FrontLine[], ctx: { asOf: string; cfg: RecordsConfig | null; read?: ReadFn; now?: () => string; log?: (phase: string, costUsd: number, note?: string) => void; signUp?: { name: string; state: string } }): Promise<FrontOut> {
+/** onRead: called with the model's read (the caller checks the first message's disclosure with it). */
+type FrontCtx = { asOf: string; cfg: RecordsConfig | null; read?: ReadFn; now?: () => string; log?: (phase: string, costUsd: number, note?: string) => void; signUp?: { name: string; state: string }; onRead?: (r: FrontRead) => void };
+
+/** Whether a first message carries the AI-pilot disclosure. English: checked by its words. Other
+ *  languages: the model copies the sentence it wrote into drafts.disclosure, and code checks that
+ *  sentence is really in the message (an empty or missing copy counts as not disclosed). */
+export function hasDisclosure(reply: string, line: string, lang: string): boolean {
+  if (!lang || lang === "en") return /\bAI\b/.test(reply) && /temporary/i.test(reply) && /pilot/i.test(reply) && /doctor|physician/i.test(reply);
+  const l = line.trim();
+  return l.length >= 8 && reply.includes(l);
+}
+
+export async function frontTurn(s: FrontState, lines: FrontLine[], ctx: FrontCtx): Promise<FrontOut> {
   const log = ctx.log ?? (() => {});
   if (s.stage !== "identify") return { kind: "ready" };
   let r: FrontRead;
@@ -143,10 +160,11 @@ export async function frontTurn(s: FrontState, lines: FrontLine[], ctx: { asOf: 
   } catch (e) {
     s.readFailures++;
     log("intake_read", 0, `read failed: ${e instanceof Error ? e.message : String(e)}`);
-    if (s.readFailures >= 2) return close(s, HANDOFF, defer("Intake could not read the patient's messages; handed to a physician."));
-    return { kind: "reply", reply: lines.some((l) => l.role === "assistant") ? "Sorry, I didn't catch that. Could you share your full legal name, date of birth, phone or ZIP, and if I can check your records?" : FALLBACK_ASK };
+    if (s.readFailures >= 2) return { ...close(s, HANDOFF, defer("Intake could not read the patient's messages; handed to a physician.")), english: true } as FrontOut;
+    return { kind: "reply", reply: lines.some((l) => l.role === "assistant") ? "Sorry, I didn't catch that. Could you share your full legal name, date of birth, phone or ZIP, and if I can check your records?" : FALLBACK_ASK, english: true };
   }
   s.readFailures = 0;
+  ctx.onRead?.(r);
   if (r.language) s.language = r.language;
   // The model writes one running summary of the need each turn: keep the latest, not one line per turn.
   if (r.need.trim()) s.need = [r.need.trim()];

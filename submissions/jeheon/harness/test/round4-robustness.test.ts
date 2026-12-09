@@ -351,3 +351,54 @@ describe("7. closing disclosure: feedback to Utah's AI policy office, once, in t
     assert.ok(r.reply.endsWith(FEEDBACK_LINE));
   });
 });
+
+// =====================================================================================
+describe("8. turn 1 in the patient's language, with the Utah AI-pilot disclosure always present", () => {
+  it("English canon: the fallback and the code disclosure carry all three parts (AI, temporary pilot, ask for a doctor)", async () => {
+    const { FALLBACK_ASK, hasDisclosure } = await import("../src/intake/front.ts");
+    const { DISCLOSURE } = await import("../src/stagea/flow.ts");
+    for (const t of [FALLBACK_ASK, DISCLOSURE]) assert.equal(hasDisclosure(t, "", "en"), true, t);
+    assert.equal(hasDisclosure("Hi! What is your name and date of birth?", "", "en"), false);
+    assert.doesNotMatch(DISCLOSURE, /review|physician(s)? (approve|check)/i, "never implies physician review");
+  });
+  it("first read fails on a Tagalog opening: the fallback goes out in the patient's language, not English", async () => {
+    const { FALLBACK_ASK } = await import("../src/intake/front.ts");
+    const { d } = deps([{}], [{}]);
+    const seen: { text: string; sample: string }[] = [];
+    const c = open("Luz");
+    const out = await turn3(c, "Magandang araw po, may amoy at discharge po ako ulit", { ...d, read: async () => { throw new Error("timeout"); }, translateLike: async (text: string, sample: string) => { seen.push({ text, sample }); return `[tl] ${text}`; } });
+    assert.equal(out.reply, `[tl] ${FALLBACK_ASK}`);
+    assert.match(seen[0]!.sample, /Magandang araw/);
+  });
+  it("a later read failure uses the language an earlier read found", async () => {
+    const { d, translated } = deps([{ language: "zh", drafts: { askMissing: "请告诉我您的全名。我是犹他州临时人工智能试点项目的AI助手，您随时可以要求医生。", askConsent: "A", recheck: "R", narrow: "N", urgent: "U", disclosure: "我是犹他州临时人工智能试点项目的AI助手，您随时可以要求医生。" } }], [{}]);
+    const c = open("Li");
+    await turn3(c, "你好，我想续开雌激素贴片", d);
+    const out = await turn3(c, "李娟", { ...d, read: async () => { throw new Error("timeout"); } });
+    assert.ok(out.reply.startsWith("[zh] "), out.reply);
+    assert.ok(translated.some((t) => t.lang === "zh"));
+  });
+  it("a non-English first draft that carries its disclosure sentence is sent as is", async () => {
+    const line = "Ako ay AI assistant sa pansamantalang AI pilot ng Utah, at maaari kang humingi ng doktor anumang oras.";
+    const { d, translated } = deps([{ language: "tl", drafts: { askMissing: `Pasensya na po. ${line} Ano po ang buong legal na pangalan ninyo?`, askConsent: "A", recheck: "R", narrow: "N", urgent: "U", disclosure: line } }], [{}]);
+    const out = await turn3(open("Luz"), "Magandang araw po", d);
+    assert.equal(out.reply, `Pasensya na po. ${line} Ano po ang buong legal na pangalan ninyo?`);
+    assert.equal(translated.length, 0);
+  });
+  it("a non-English first draft that dropped the disclosure (or copied a sentence it did not write) gets the code one, translated, in front", async () => {
+    const { DISCLOSURE } = await import("../src/stagea/flow.ts");
+    for (const disclosure of [undefined, "", "Ako ay AI assistant na hindi nakasulat dito."]) {
+      const { d } = deps([{ language: "tl", drafts: { askMissing: "Ano po ang pangalan ninyo?", askConsent: "A", recheck: "R", narrow: "N", urgent: "U", ...(disclosure === undefined ? {} : { disclosure }) } }], [{}]);
+      const out = await turn3(open("Luz"), "Magandang araw po", d);
+      assert.equal(out.reply, `[tl] ${DISCLOSURE} Ano po ang pangalan ninyo?`);
+    }
+  });
+  it("only the first message is checked; an emergency first message stays the 911 instruction alone", async () => {
+    const { d } = deps([{ language: "tl", drafts: { askMissing: "Ano po ang pangalan ninyo?", askConsent: "A", recheck: "R", narrow: "N", urgent: "U" } }], [{}]);
+    const c = open("Luz");
+    await turn3(c, "Magandang araw po", d);
+    assert.equal((await turn3(c, "Luz", d)).reply, "Ano po ang pangalan ninyo?");
+    const e = deps([{ emergency: { present: true, what: "chest pain" } }], [{}]);
+    assert.equal((await turn3(open("Tess"), "crushing chest pain", e.d)).reply, "URGENT");
+  });
+});

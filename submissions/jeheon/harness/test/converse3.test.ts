@@ -44,7 +44,8 @@ test("stateless round trip: identity → records → interview → decision, rec
   const msgs: { role: "patient" | "assistant"; text: string }[] = [{ role: "patient", text: "Hola, me arde al orinar." }];
   let r = await converse3({ asOf: "2026-12-03T07:50:00-07:00", timeZone: "America/Denver", patient, messages: msgs }, deps);
   assert.equal(r.status, "ask");
-  assert.equal(r.status === "ask" && r.reply, "ASK_MISSING");
+  // The fake read drafted no AI-pilot disclosure: code puts its own in front of the first message.
+  assert.match(String(r.status === "ask" && r.reply), /^Hi, I'm an AI assistant in Utah's temporary AI pilot, and you can ask for a doctor anytime\. ASK_MISSING$/);
   let state = r.status === "ask" ? r.state : undefined;
   msgs.push({ role: "assistant", text: r.reply }, { role: "patient", text: "Sofia Delgado, 1999-09-09, 84096, 801-555-0115, sí" });
   r = await converse3({ asOf: "2026-12-03T07:50:00-07:00", timeZone: "America/Denver", patient, messages: msgs, ...(state ? { state } : {}) }, deps);

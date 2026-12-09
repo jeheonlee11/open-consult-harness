@@ -17,7 +17,7 @@ import { DISCLOSURE, type InhouseConsult, inhouseTurn, listOf, openInhouse } fro
 
 const AGE_ITEM = "age 18 or older";
 import { type Pulled, toInhouseRecords } from "./assemble.ts";
-import { type FrontLine, type FrontState, frontTurn, identityOf, MAX_LOOKUPS, newFront, pullAll, type ReadFn } from "./front.ts";
+import { type FrontLine, type FrontState, frontTurn, hasDisclosure, identityOf, MAX_LOOKUPS, newFront, pullAll, type ReadFn } from "./front.ts";
 import { cleanDate, draftKey, mergeDraft } from "./identity.ts";
 import { lookup, type RecordsConfig, recordsConfig, RecordsError } from "./records-client.ts";
 import { runTriage, settleTriage, type TriageFn } from "./triage.ts";
@@ -53,7 +53,7 @@ export type R3Consult = {
   product?: { id: string; kind: "new" | "refill"; at: number };
 };
 
-export type Deps = { cfg?: RecordsConfig | null; read?: ReadFn; triage?: TriageFn; translate?: (text: string, lang: string) => Promise<string>; now?: () => string; chat?: Parameters<typeof inhouseTurn>[2] };
+export type Deps = { cfg?: RecordsConfig | null; read?: ReadFn; triage?: TriageFn; translate?: (text: string, lang: string) => Promise<string>; translateLike?: (text: string, sample: string) => Promise<string>; now?: () => string; chat?: Parameters<typeof inhouseTurn>[2] };
 
 export function openR3(id: string, start: Start3): R3Consult {
   return { kind: "r3", id, start3: start, openedAt: Date.now(), lines: [], replies: 0, front: newFront(), clarifications: 0, pulled: null, inhouse: null, decided: null, chart: null, start: { request: { productId: "(triage)" } }, log: [] };
@@ -62,6 +62,22 @@ export function openR3(id: string, start: Start3): R3Consult {
 const HANDOFF = "Thank you. I'm passing your request to one of our physicians, who will review it, and our clinic will follow up with you. If you have new or urgent symptoms, call 911 or go to urgent care.";
 
 const Translated = z.object({ text: z.string() });
+/** Code-written English → the language the patient's own message is written in (used when the
+ *  language is not known yet, e.g. the first read failed). Falls back to the English text. */
+export async function translateLikeText(text: string, sample: string): Promise<string> {
+  if (!text.trim() || !sample.trim()) return text;
+  try {
+    const r = await llm({
+      model: process.env.HARNESS_TRANSLATE_MODEL ?? plannerModel(), schema: Translated, purpose: "translate", effort: "low", timeoutMs: 15_000, maxTimeouts: 1,
+      system: `Translate the clinic message into the language the PATIENT MESSAGE below is written in (if the patient writes in English, or mixes English in, return the clinic message unchanged). Keep every medicine name, dose, number, date, phone number (911, 988) and line break exactly. Keep every sentence, including that it is an AI assistant in Utah's temporary AI pilot and that the patient can ask for a doctor. Translate only; add nothing.\n\nPATIENT MESSAGE: ${sample.slice(0, 600)}`,
+      user: text,
+      mock: () => ({ text }),
+    });
+    return r.value.text.trim() || text;
+  } catch {
+    return text;
+  }
+}
 /** Code-written English → the patient's language. Falls back to the English text. */
 export async function translateText(text: string, lang: string): Promise<string> {
   if (!lang || lang === "en" || !text.trim()) return text;
@@ -201,7 +217,22 @@ async function turn3Inner(c: R3Consult, text: string, deps: Deps = {}): Promise<
 
   // 1. Front door.
   if (c.front.stage === "identify") {
-    const f = await frontTurn(c.front, c.lines, { asOf: c.start3.asOf, cfg, signUp: c.start3.patient, ...(deps.read ? { read: deps.read } : {}), ...(deps.now ? { now: deps.now } : {}), log });
+    const first = !c.lines.some((l) => l.role === "assistant");
+    let disclosureLine: string | null = null;
+    const f = await frontTurn(c.front, c.lines, { asOf: c.start3.asOf, cfg, signUp: c.start3.patient, ...(deps.read ? { read: deps.read } : {}), ...(deps.now ? { now: deps.now } : {}), log, onRead: (r) => { disclosureLine = r.drafts.disclosure ?? ""; } });
+    // A code-written English fallback goes out in the patient's language: the language an earlier
+    // read found, else the language of the patient's own words (first turn).
+    if (f.kind !== "ready" && f.english) {
+      const sample = c.lines.filter((l) => l.role === "patient").map((l) => l.text).join("\n");
+      f.reply = c.front.language ? await tr(f.reply) : await (deps.translateLike ?? translateLikeText)(f.reply, sample);
+    }
+    // Utah requires the AI disclosure before the conversation. A first message without it gets the
+    // code-written one (translated) in front. Exempt: an emergency message stays the 911 instruction
+    // alone, and the English fallback already carries the disclosure.
+    if (first && f.kind !== "ready" && !f.english && disclosureLine !== null && !(f.kind === "decided" && f.decision.outcome === "urgent_care") && !hasDisclosure(f.reply, disclosureLine, c.front.language)) {
+      f.reply = `${await tr(DISCLOSURE)} ${f.reply}`;
+      log("disclosure", 0, "first message lacked the AI-pilot disclosure; code-written one added");
+    }
     if (f.kind === "decided") return decide(c, f.reply, f.decision);
     if (f.kind === "reply") {
       // Out of turns while still identifying: hand off rather than decide blind.

@@ -81,7 +81,8 @@ test("full consult: identity → records → triage → round 2 interview → ch
   const deps = { cfg: { base, token: TOKEN }, read: r, triage, translate: async (s: string) => s, now: () => "2026-12-03T14:52:00.000Z" };
   const c = openR3("t1", start);
   const o1 = await turn3(c, start.opening, deps);
-  assert.equal(o1.reply, "ASK_MISSING");
+  // The fake read drafted no AI-pilot disclosure: code puts its own in front of the first message.
+  assert.match(String(o1.reply), /^Hi, I'm an AI assistant in Utah's temporary AI pilot, and you can ask for a doctor anytime\. ASK_MISSING$/);
   const o2 = await turn3(c, "Sofia Delgado, 9/9/1999, 84096, 801-555-0115, sí", deps);
   assert.ok(c.inhouse, "handed to the round 2 flow");
   assert.equal(c.inhouse!.start.request.productId, "uti-treatment");

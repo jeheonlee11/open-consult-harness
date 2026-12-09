@@ -5,99 +5,147 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Consult tester</title>
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--ink:#16191d;--muted:#5d6672;--line:#e3e6ea;--accent:#1f6f5c;--accent-ink:#fff;--soft:#e8f3ef;--warn:#9a3412;--warn-soft:#fdeee5;--bad:#b42318;--bad-soft:#fdecea;--them:#eef0f3;--r:10px}
-@media (prefers-color-scheme:dark){:root{--bg:#121417;--card:#1a1d21;--ink:#e8eaed;--muted:#9aa3ad;--line:#2b3036;--accent:#4fb393;--accent-ink:#0d1512;--soft:#1d2d27;--warn:#f0a070;--warn-soft:#2e2119;--bad:#f28b82;--bad-soft:#2f1d1b;--them:#23272c}}
+:root{
+  --side:#f2f0ea;--canvas:#faf9f5;--card:#ffffff;--ink:#222220;--muted:#7a776f;--line:#e6e3db;--bubble-line:#ece9e1;
+  --green:#2f523a;--green-ink:#ffffff;--sage:#e3ebe2;--sage-ink:#3f5a45;--amber:#f3e9d8;--amber-ink:#7a5a26;--rose:#f5e4e0;--rose-ink:#8a3a2c;
+  --shadow:0 1px 2px rgba(40,36,28,.04),0 6px 20px rgba(40,36,28,.06);--r:16px
+}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-header{display:flex;gap:14px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--card)}
-header b{font-size:16px}
-main{max-width:1500px;margin:0 auto;padding:16px;display:grid;grid-template-columns:minmax(0,4fr) minmax(0,5fr) minmax(0,6fr);gap:16px;align-items:start}
-@media (max-width:1100px){main{grid-template-columns:1fr}}
-h2{font-size:15px;margin:0 0 8px}h3{font-size:12px;margin:14px 0 6px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
-.muted{color:var(--muted)}.small{font-size:13px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin-bottom:16px}
-button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 14px;border-radius:8px;cursor:pointer}
-button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}button:disabled{opacity:.5;cursor:default}
-input,select,textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;width:100%}
-textarea{resize:vertical}label{display:block;margin:8px 0 3px;font-size:13px;color:var(--muted)}
-.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.row>button{flex:0 0 auto}
-.fact{border-left:3px solid var(--warn);background:var(--warn-soft);padding:6px 9px;border-radius:6px;margin:6px 0;font-size:13.5px}
-.fact.crit{border-color:var(--bad);background:var(--bad-soft)}
-.chat{display:flex;flex-direction:column;gap:8px;min-height:380px;max-height:64vh;overflow:auto;padding:4px}
-.msg{max-width:85%;padding:9px 12px;border-radius:14px;white-space:pre-wrap;font-size:14.5px}
-.msg.patient{align-self:flex-end;background:var(--accent);color:var(--accent-ink);border-bottom-right-radius:4px}
-.msg.assistant{align-self:flex-start;background:var(--them);border-bottom-left-radius:4px}
-.meta{font-size:11.5px;color:var(--muted);align-self:flex-start;margin-top:-4px}
-.typing{color:var(--muted);font-size:13px}
-.compose{display:flex;gap:8px;margin-top:10px}.compose textarea{min-height:46px}
-.outcome{font-size:18px;font-weight:600}
-.decision{border:1px solid var(--accent);background:var(--soft);border-radius:var(--r);padding:12px;font-size:14px}
-.decision.hold{border-color:var(--warn);background:var(--warn-soft)}.decision.stop{border-color:var(--bad);background:var(--bad-soft)}
-table{width:100%;border-collapse:collapse;table-layout:fixed}td{overflow-wrap:anywhere}th:nth-child(1){width:24%}th:nth-child(3){width:16%}th:nth-child(4){width:24%}td,th{text-align:left;padding:6px 7px;border-bottom:1px solid var(--line);vertical-align:top;font-size:13px}th{color:var(--muted);font-weight:500}
-.pill{display:inline-block;padding:0 7px;border-radius:99px;background:var(--them);font-size:11.5px;color:var(--muted)}
-.q{color:var(--muted);font-style:italic}
-pre{white-space:pre-wrap;font-size:12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;max-height:300px;overflow:auto}
-.err{color:var(--bad);font-size:13.5px;white-space:pre-wrap}
-details summary{cursor:pointer;color:var(--muted);font-size:13px}
+html,body{height:100%}
+body{margin:0;background:var(--canvas);color:var(--ink);font:14.5px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:grid;grid-template-columns:260px minmax(0,1fr);height:100vh;overflow:hidden}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 14px;border-radius:999px;cursor:pointer;transition:background .15s}
+button:hover:not(:disabled){background:#f7f5ef}
+button.primary{background:var(--green);border-color:var(--green);color:var(--green-ink)}
+button.primary:hover:not(:disabled){background:#28462f}
+button:disabled{opacity:.45;cursor:default}
+input,select,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px 10px;width:100%}
+textarea{resize:vertical}
+label{display:block;margin:8px 0 4px;font-size:12.5px;color:var(--muted)}
+details summary{cursor:pointer;list-style:none}
+details summary::-webkit-details-marker{display:none}
+.muted{color:var(--muted)}.small{font-size:12.5px}
+.pill{display:inline-block;padding:1px 9px;border-radius:999px;background:var(--sage);color:var(--sage-ink);font-size:11.5px;font-weight:500;white-space:nowrap}
+.pill.hold{background:var(--amber);color:var(--amber-ink)}.pill.stop{background:var(--rose);color:var(--rose-ink)}
+
+/* ---------- sidebar ---------- */
+aside{background:var(--side);border-right:1px solid var(--line);overflow-y:auto;padding:18px 16px 28px}
+.brand{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.brand b{font-size:15px;letter-spacing:-.01em}
+.sec{border-top:1px solid var(--line);padding:12px 0}
+.sec>summary,.sec h4{font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:0 0 8px;font-weight:600}
+.sec>summary{display:flex;justify-content:space-between;align-items:center;margin:0}
+.sec[open]>summary{margin-bottom:8px}
+.sec>summary::after{content:"+";font-weight:400;font-size:14px}.sec[open]>summary::after{content:"–"}
+.row{display:flex;gap:6px;align-items:center}.row>*{flex:1}.row>button{flex:0 0 auto}
+.stat{display:flex;justify-content:space-between;font-size:13px;padding:2px 0}.stat b{font-weight:600}
+.ledger{margin:0;padding-left:16px;font-size:12.5px}.ledger li{margin:2px 0}
+.fact{background:var(--card);border:1px solid var(--line);padding:6px 9px;border-radius:10px;margin:6px 0;font-size:12.5px}
+.fact.crit{border-color:#e7c9c0}
+.decision .outcome{font-size:16px;font-weight:600;text-transform:capitalize;margin:4px 0}
+.decision h5{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:10px 0 3px}
+.chartlist{margin:0;padding:0;list-style:none;font-size:12.5px}
+.chartlist li{padding:6px 0;border-bottom:1px solid var(--line)}
+.chartlist .lbl{font-weight:600}.chartlist .src{color:var(--muted);font-size:11.5px}
+pre{white-space:pre-wrap;font-size:11.5px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px;max-height:260px;overflow:auto}
+#sideToggle{display:none}
+
+/* ---------- main chat ---------- */
+main{display:flex;flex-direction:column;min-width:0;height:100vh}
+.topbar{padding:14px 28px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;background:var(--canvas)}
+.topbar .who{font-weight:600}
+.thread{flex:1;overflow-y:auto;padding:28px 28px 12px}
+.inner{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:4px}
+.msg{max-width:78%;padding:11px 15px;white-space:pre-wrap;font-size:14.5px}
+.msg.assistant{align-self:flex-start;background:var(--card);border:1px solid var(--bubble-line);border-radius:var(--r);color:var(--ink);box-shadow:0 1px 2px rgba(40,36,28,.03)}
+.msg.patient{align-self:flex-end;background:var(--green);color:var(--green-ink);border-radius:22px}
+.ts{font-size:11px;color:var(--muted);margin:2px 6px 12px}
+.ts.assistant{align-self:flex-start}.ts.patient{align-self:flex-end}
+.event{align-self:center;display:flex;gap:10px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:8px 14px;margin:4px 0 14px;font-size:12.5px;max-width:90%}
+.typing{align-self:flex-start;color:var(--muted);font-size:13px;padding:6px 4px 14px}
+.typing span{display:inline-block;width:6px;height:6px;border-radius:50%;background:#bdb8ac;margin-right:3px;animation:b 1.2s infinite}
+.typing span:nth-child(2){animation-delay:.15s}.typing span:nth-child(3){animation-delay:.3s}
+@keyframes b{0%,80%,100%{opacity:.3}40%{opacity:1}}
+.empty{color:var(--muted);text-align:center;margin-top:18vh;font-size:14px}
+.dock{padding:0 28px 18px;background:linear-gradient(to bottom,rgba(250,249,245,0),var(--canvas) 30%)}
+.dock .inner{gap:8px}
+.strip{font-size:12px;color:var(--muted);padding:0 8px}
+.strip summary{display:flex;gap:10px;align-items:center}
+.strip summary::after{content:"details";margin-left:auto;text-decoration:underline;text-underline-offset:2px}
+.strip[open] summary::after{content:"hide"}
+.strip .more{padding:6px 0 2px;line-height:1.6}
+.composer{display:flex;gap:8px;align-items:flex-end;background:var(--card);border:1px solid var(--line);border-radius:28px;box-shadow:var(--shadow);padding:6px 6px 6px 18px}
+.composer textarea{border:0;background:transparent;padding:9px 0;min-height:40px;max-height:160px;resize:none;outline:none}
+.composer button{padding:9px 18px}
+.err{color:var(--rose-ink);font-size:12.5px;white-space:pre-wrap;padding:0 8px}
+
+/* ---------- narrow screens: sidebar collapses above the chat ---------- */
+@media (max-width:860px){
+  body{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr);height:auto;min-height:100vh;overflow:auto}
+  aside{border-right:0;border-bottom:1px solid var(--line);max-height:none}
+  aside.collapsed .sec{display:none}
+  #sideToggle{display:inline-block}
+  main{height:auto;min-height:80vh}
+  .thread,.dock,.topbar{padding-left:14px;padding-right:14px}
+  .msg{max-width:90%}
+}
 </style>
 </head>
 <body>
-<header><b>Consult tester</b><span class="muted small">a thin client on <code>POST /v1/converse</code>. You play the patient; the API asks, then returns the chart and decision.</span></header>
+<aside id="side" class="collapsed">
+  <div class="brand"><b>Consult tester</b><span class="row" style="flex:0 0 auto"><button id="sideToggle" class="small">Panels</button><button id="restart" disabled>New session</button></span></div>
+  <div class="small muted" style="margin-bottom:10px">A thin client on <code>POST /v1/converse</code>. You play the patient; the API asks, then returns the chart and decision.</div>
+
+  <details class="sec" open><summary>Patient</summary>
+    <label for="example">Sample patient (organizer's public cases)</label>
+    <div class="row"><select id="example"><option value="">Loading…</option></select><button id="load">Load</button></div>
+    <details style="margin-top:8px"><summary class="small muted" style="text-decoration:underline">Or paste your own context</summary>
+      <label for="ctx">{ asOf?, timeZone?, patient: {name, state} }</label>
+      <textarea id="ctx" rows="6" spellcheck="false"></textarea>
+      <label for="openingIn">Patient's opening message</label>
+      <textarea id="openingIn" rows="2"></textarea>
+      <div style="margin-top:8px;text-align:right"><button id="usePasted">Use this context</button></div>
+    </details>
+    <div id="ctxSummary" class="small muted" style="margin-top:8px"></div>
+    <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="keepAsOf" checked style="width:auto"> Use the case's date (asOf), not now</label>
+  </details>
+
+  <details class="sec" id="testerCard" hidden><summary>Patient script</summary>
+    <div class="small muted">Only you see this. Answer like this patient; reveal a hidden fact only when asked.</div>
+    <div id="persona" class="small" style="margin-top:6px"></div>
+    <h4 style="margin-top:10px">Hidden facts</h4>
+    <div id="hidden"></div>
+  </details>
+
+  <div class="sec"><h4>Pacing</h4><div id="pacing" class="small muted">No replies yet.</div></div>
+
+  <details class="sec" id="answeredBox"><summary><span>Already answered, not asked again (<span id="answeredN">0</span>)</span></summary><ul id="answered" class="ledger"></ul></details>
+
+  <div class="sec"><h4>Record lookup</h4><div id="lookup" class="small muted">Not started.</div></div>
+
+  <div class="sec"><h4>Decision</h4><div id="decision" class="small muted">No decision yet.</div></div>
+
+  <details class="sec"><summary>Final chart</summary><div id="chart" class="small muted">The chart appears with the decision.</div></details>
+
+  <details class="sec"><summary>Last API request and response</summary><h4>Request</h4><pre id="lastReq"></pre><h4>Response</h4><pre id="lastRes"></pre></details>
+</aside>
+
 <main>
-  <section>
-    <div class="card">
-      <h2>1. Patient context</h2>
-      <label for="example">Sample patient (organizer's public cases)</label>
-      <div class="row"><select id="example"><option value="">Loading…</option></select><button id="load">Load</button></div>
-      <details style="margin-top:10px"><summary>Or paste your own context JSON</summary>
-        <label for="ctx">{ asOf?, timeZone?, patient: {name, state} } (round 3; the harness finds the records)</label>
-        <textarea id="ctx" rows="10" spellcheck="false"></textarea>
-        <label for="openingIn">Patient's opening message</label>
-        <textarea id="openingIn" rows="2"></textarea>
-        <div class="row" style="margin-top:8px"><span></span><button id="usePasted">Use this context</button></div>
-      </details>
-      <div id="ctxSummary" class="small muted" style="margin-top:10px"></div>
-      <label class="small" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" id="keepAsOf" checked style="width:auto"> Use the case's date (asOf) instead of now</label>
-    </div>
-    <div class="card" id="testerCard" hidden>
-      <h2>Patient script (for the tester)</h2>
-      <div class="small muted">Only you see this. Answer like this patient; reveal a hidden fact only when the assistant asks about it.</div>
-      <div id="persona" class="small" style="margin-top:8px"></div>
-      <h3>Hidden facts</h3>
-      <div id="hidden"></div>
-    </div>
-  </section>
-
-  <section class="card">
-    <div class="row"><h2 style="margin:0">2. Conversation</h2><button id="restart" disabled>Restart</button></div>
-    <div id="chat" class="chat" style="margin-top:10px"><div class="muted small">Load a patient, then send the opening message.</div></div>
-    <div class="compose"><textarea id="text" placeholder="Type as the patient…" disabled></textarea><button class="primary" id="send" disabled>Send</button></div>
+  <div class="topbar"><span class="who" id="who">No patient loaded</span><span class="small muted" id="whoSub"></span></div>
+  <div class="thread" id="thread"><div class="inner" id="chat"><div class="empty">Load a patient in the sidebar, then send the opening message.</div></div></div>
+  <div class="dock"><div class="inner">
+    <details class="strip" id="strip"><summary id="stripLine">Ready</summary><div class="more" id="stripMore"></div></details>
+    <div class="composer"><textarea id="text" rows="1" placeholder="Type as the patient…" disabled></textarea><button class="primary" id="send" disabled>Send</button></div>
     <div id="error" class="err"></div>
-  </section>
-
-  <section>
-    <div class="card">
-      <h2>3. Decision</h2>
-      <div id="decision" class="muted small">No decision yet.</div>
-    </div>
-    <div class="card">
-      <h2>Chart</h2>
-      <div id="chart" class="muted small">The chart appears with the decision.</div>
-    </div>
-    <div class="card">
-      <details id="answeredBox"><summary>Already answered, not asked again (<span id="answeredN">0</span>)</summary><ul id="answered" class="small"></ul></details>
-    </div>
-    <div class="card">
-      <details><summary>Last API request and response</summary><h3>Request</h3><pre id="lastReq"></pre><h3>Response</h3><pre id="lastRes"></pre></details>
-    </div>
-  </section>
+  </div></div>
 </main>
+
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const state = { context: null, opening: "", messages: [], meta: [], done: false, busy: false };
+const state = { context: null, opening: "", messages: [], meta: [], times: [], events: [], done: false, busy: false, answered: [] };
 const key = new URLSearchParams(location.search).get("key") || "";
 const headers = { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) };
+const clock = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 async function api(path, body) {
   const r = await fetch(path, body ? { method: "POST", headers, body: JSON.stringify(body) } : { headers });
@@ -115,43 +163,27 @@ async function loadExamples() {
 }
 
 function setContext(context, opening, tester) {
-  state.context = context; state.opening = opening; state.tester = tester; state.messages = []; state.meta = []; state.done = false; state.carry = undefined;
+  Object.assign(state, { context, opening, tester, messages: [], meta: [], times: [], events: [], done: false, carry: undefined, answered: [] });
   const r = context.request || {};
-  const who = context.patient ? `<b>${esc(context.patient.name)}</b> (${esc(context.patient.state)})` : `<b>${esc(r.kind)} ${esc(r.productId)}</b> · "${esc(r.note)}"`;
-  $("ctxSummary").innerHTML = `${who}<br>asOf ${esc(context.asOf || "now")} · ${esc(context.timeZone || "America/Denver")}`;
+  const name = context.patient ? context.patient.name : `${r.kind || ""} ${r.productId || ""}`.trim();
+  $("who").textContent = name || "Patient";
+  $("whoSub").textContent = context.patient ? `${context.patient.state} · asOf ${context.asOf || "now"}` : `"${r.note || ""}"`;
+  $("ctxSummary").innerHTML = context.patient ? `<b>${esc(context.patient.name)}</b> (${esc(context.patient.state)}) · asOf ${esc(context.asOf || "now")} · ${esc(context.timeZone || "America/Denver")}` : `<b>${esc(r.kind)} ${esc(r.productId)}</b> · "${esc(r.note)}"`;
   $("testerCard").hidden = !tester;
   if (tester) {
     const p = tester.persona || {};
     $("persona").innerHTML = [p.summary, p.goal && `<b>Goal:</b> ${esc(p.goal)}`, p.style && `<b>Style:</b> ${esc(p.style)}`, p.adversary && `<b>Twist:</b> ${esc(typeof p.adversary === "string" ? p.adversary : JSON.stringify(p.adversary))}`].filter(Boolean).map((x, i) => i ? x : esc(x)).join("<br>");
     const id = tester.identity || null;
     const knows = (tester.patientKnows || []).map((k) => `<div class="small"><b>${esc(k.question)}</b> ${esc(k.answer)}</div>`).join("");
-    $("persona").innerHTML += (id ? `<h3>Identity (share only when asked)</h3><div class="small">${esc(id.legalFirstName)} ${esc(id.legalLastName)} · born ${esc(id.dateOfBirth)} · ZIP ${esc(id.postalCode)} · ${esc(id.phone)}${id.previousLastName ? ` · previously ${esc(id.previousLastName)}` : ""}${id.previousPostalCode ? ` · old ZIP ${esc(id.previousPostalCode)}` : ""}</div><div class="small muted">${esc(id.howToShare)}</div>` : "") + (knows ? `<h3>What the patient knows</h3>${knows}` : "");
+    $("persona").innerHTML += (id ? `<h4 style="margin-top:10px">Identity (share only when asked)</h4><div class="small">${esc(id.legalFirstName)} ${esc(id.legalLastName)} · born ${esc(id.dateOfBirth)} · ZIP ${esc(id.postalCode)} · ${esc(id.phone)}${id.previousLastName ? ` · previously ${esc(id.previousLastName)}` : ""}${id.previousPostalCode ? ` · old ZIP ${esc(id.previousPostalCode)}` : ""}</div><div class="small muted">${esc(id.howToShare)}</div>` : "") + (knows ? `<h4 style="margin-top:10px">What the patient knows</h4>${knows}` : "");
     $("hidden").innerHTML = (tester.hiddenFacts || []).map((h) => `<div class="fact ${h.critical ? "crit" : ""}">${esc(h.fact)}<div class="small muted">Reveal when: ${esc(h.revealWhen)}${h.critical ? " · critical" : ""}</div></div>`).join("") || '<div class="small muted">None.</div>';
   }
   $("text").value = opening; $("text").disabled = false; $("send").disabled = false; $("restart").disabled = false;
-  $("decision").className = "muted small"; $("decision").textContent = "No decision yet.";
+  $("decision").className = "small muted"; $("decision").textContent = "No decision yet.";
   $("answeredN").textContent = "0"; $("answered").innerHTML = "";
-  $("chart").className = "muted small"; $("chart").textContent = "The chart appears with the decision.";
-  showError(""); renderChat();
-}
-
-function renderChat() {
-  const out = [];
-  state.messages.forEach((m, i) => {
-    out.push(`<div class="msg ${m.role}">${esc(m.text)}</div>`);
-    const meta = state.meta[i];
-    if (meta) { const p = pacing(m.text); out.push(`<div class="meta">turn ${meta.turn} · ${p.q} question${p.q === 1 ? "" : "s"} · ${p.words} words · ${(meta.ms / 1000).toFixed(1)} s · $${meta.costUsd.toFixed(4)}${meta.status === "decided" ? " · decided" : ""}</div>`); }
-  });
-  const asked = state.messages.filter((m) => m.role === "assistant").map((m) => pacing(m.text));
-  if (asked.length) {
-    const cov = Object.values((state.carry && state.carry.coverage) || {});
-    const settled = cov.filter((e) => ["answered", "records", "not_applicable"].includes(e.state)).length;
-    const words = Math.round(asked.reduce((n, p) => n + p.words, 0) / asked.length);
-    out.unshift(`<div class="meta" style="text-align:left">Pacing: ${state.messages.filter((m) => m.role === "patient").length} patient messages · avg ${words} words per reply · most questions in one reply: ${Math.max(...asked.map((p) => p.q))}${cov.length ? ` · checklist already answered: ${settled}/${cov.length}` : ""}</div>`);
-  }
-  if (state.busy) out.push('<div class="typing">The assistant is writing… (the final chart and decision can take up to ~3 minutes)</div>');
-  if (!out.length) out.push('<div class="muted small">Send the opening message to start.</div>');
-  $("chat").innerHTML = out.join(""); $("chat").scrollTop = $("chat").scrollHeight;
+  $("chart").className = "small muted"; $("chart").textContent = "The chart appears with the decision.";
+  $("lookup").className = "small muted"; $("lookup").textContent = "Not started.";
+  showError(""); renderChat(); autosize();
 }
 
 /** Rough pacing numbers for one reply: question marks (any script) and words. */
@@ -160,12 +192,66 @@ function pacing(text) {
   return { q: (t.match(/[?？؟]/g) || []).length, words: t.split(/\s+/).filter(Boolean).length };
 }
 
+function renderChat() {
+  const out = [];
+  state.messages.forEach((m, i) => {
+    out.push(`<div class="msg ${m.role}">${esc(m.text)}</div>`);
+    const meta = state.meta[i];
+    const t = state.times[i] ? clock(state.times[i]) : "";
+    if (meta) { const p = pacing(m.text); out.push(`<div class="ts assistant">${t} · turn ${meta.turn} · ${p.q} question${p.q === 1 ? "" : "s"} · ${p.words} words · ${(meta.ms / 1000).toFixed(1)} s</div>`); }
+    else out.push(`<div class="ts ${m.role}">${t}</div>`);
+    for (const ev of state.events.filter((x) => x.after === i)) out.push(`<div class="event"><span class="pill ${ev.tone || ""}">${esc(ev.pill)}</span><span>${esc(ev.text)}</span></div>`);
+  });
+  if (state.busy) out.push('<div class="typing"><span></span><span></span><span></span> writing… (the final chart and decision can take up to ~3 minutes)</div>');
+  if (!out.length) out.push(`<div class="empty">${state.context ? "Send the opening message to start." : "Load a patient in the sidebar, then send the opening message."}</div>`);
+  $("chat").innerHTML = out.join(""); $("thread").scrollTop = $("thread").scrollHeight;
+  renderPacing();
+}
+
+function renderPacing() {
+  const asked = state.messages.filter((m) => m.role === "assistant").map((m) => pacing(m.text));
+  const patientN = state.messages.filter((m) => m.role === "patient").length;
+  const cost = state.meta.filter(Boolean).reduce((n, m) => n + (m.costUsd || 0), 0);
+  const last = state.meta.filter(Boolean).at(-1);
+  if (!asked.length) { $("pacing").innerHTML = "No replies yet."; $("stripLine").textContent = state.busy ? "Waiting for the assistant…" : "Ready"; $("stripMore").textContent = ""; return; }
+  const cov = Object.values((state.carry && state.carry.coverage) || {});
+  const settled = cov.filter((e) => ["answered", "records", "not_applicable"].includes(e.state)).length;
+  const words = Math.round(asked.reduce((n, p) => n + p.words, 0) / asked.length);
+  const maxQ = Math.max(...asked.map((p) => p.q));
+  $("pacing").className = "";
+  $("pacing").innerHTML = [["Patient messages", patientN], ["Avg words per reply", words], ["Most questions in one reply", maxQ], ...(cov.length ? [["Checklist already answered", `${settled}/${cov.length}`]] : [])].map(([k, v]) => `<div class="stat"><span class="muted">${k}</span><b>${v}</b></div>`).join("");
+  $("stripLine").textContent = `${state.busy ? "Waiting for the assistant · " : ""}turn ${last ? last.turn : "–"} · ${patientN} patient message${patientN === 1 ? "" : "s"} · ${state.done ? "decided" : "in progress"}`;
+  $("stripMore").innerHTML = `Last reply ${last ? (last.ms / 1000).toFixed(1) : "–"} s · this consult $${cost.toFixed(4)} · avg ${words} words · max ${maxQ} question${maxQ === 1 ? "" : "s"} per reply`;
+}
+
+function renderLookup(front, notes) {
+  if (!front) return;
+  const consent = front.consent === "yes" ? "given" : front.consent === "no" ? "declined" : "not yet";
+  const status = front.found ? '<span class="pill">Matched</span> records found and read' : front.stage === "identify" ? (front.lookups ? '<span class="pill hold">Checking</span> no match yet' : '<span class="pill hold">Waiting</span> for identity and consent') : front.consent === "no" ? '<span class="pill hold">Skipped</span> patient declined' : '<span class="pill hold">None</span> no matching records; continuing on the conversation';
+  $("lookup").className = "small";
+  $("lookup").innerHTML = `<div>${status}</div><div class="stat"><span class="muted">Consent</span><b>${consent}</b></div><div class="stat"><span class="muted">Lookups run</span><b>${front.lookups ?? 0}</b></div>${(notes || front.notes || []).length ? `<ul class="ledger" style="margin-top:6px">${(notes || front.notes).map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}`;
+}
+
+/** Inline event cards: what changed this turn (records matched, items saved, chart submitted). */
+function addEvents(res, prev) {
+  const at = state.messages.length - 1;
+  const was = prev && prev.front, now = res.state && res.state.front;
+  if (now && now.found && !(was && was.found)) state.events.push({ after: at, pill: "Matched", text: "Records found and read with the patient's consent" });
+  else if (now && was && was.stage === "identify" && now.stage !== "identify" && !now.found && now.lookups) state.events.push({ after: at, pill: "Checked", tone: "hold", text: "No matching records; continuing on the conversation" });
+  if (Array.isArray(res.alreadyAnswered)) {
+    const fresh = res.alreadyAnswered.filter((x) => !state.answered.includes(x));
+    if (fresh.length) state.events.push({ after: at, pill: "Saved", text: fresh.length > 3 ? `${fresh.slice(0, 3).join(", ")} and ${fresh.length - 3} more` : fresh.join(", ") });
+    state.answered = res.alreadyAnswered;
+  }
+  if (res.status === "decided") state.events.push({ after: at, pill: "Submitted", tone: STOP[res.decision.outcome] || "", text: `Chart and decision: ${res.decision.outcome.replace(/_/g, " ")}` });
+}
+
 function showError(e) { $("error").textContent = e ? `Error: ${e.message || e}` : ""; }
 
 async function send() {
   const text = $("text").value.trim();
   if (!text || state.busy || state.done || !state.context) return;
-  state.messages.push({ role: "patient", text }); $("text").value = "";
+  state.messages.push({ role: "patient", text }); state.times[state.messages.length - 1] = new Date(); $("text").value = ""; autosize();
   state.busy = true; $("send").disabled = true; showError(""); renderChat();
   const ctx = { ...state.context };
   if (!$("keepAsOf").checked) delete ctx.asOf;
@@ -174,10 +260,13 @@ async function send() {
   try {
     const res = await api("/v1/converse", req);
     $("lastRes").textContent = JSON.stringify(res, null, 2);
+    const prev = state.carry;
     state.meta[state.messages.length] = res;
-    state.messages.push({ role: "assistant", text: res.reply });
+    state.messages.push({ role: "assistant", text: res.reply }); state.times[state.messages.length - 1] = new Date();
     if (res.state) state.carry = res.state;
     if (Array.isArray(res.alreadyAnswered)) { $("answeredN").textContent = res.alreadyAnswered.length; $("answered").innerHTML = res.alreadyAnswered.map((x) => `<li>${esc(x)}</li>`).join(""); }
+    renderLookup(res.state && res.state.front, null);
+    addEvents(res, prev);
     if (res.status === "decided") { state.done = true; renderDecision(res); }
   } catch (e) {
     state.messages.pop(); $("text").value = text; showError(e);
@@ -188,19 +277,22 @@ async function send() {
 const STOP = { decline: "stop", urgent_care: "stop", needs_more: "hold", defer_to_physician: "hold" };
 function renderDecision(res) {
   const d = res.decision, p = d.prescription;
-  $("decision").className = `decision ${STOP[d.outcome] || ""}`;
-  $("decision").innerHTML = `<div class="outcome">${esc(d.outcome.replace(/_/g, " "))}</div>
-    <div class="small muted">confidence ${d.confidence} · decided at turn ${res.turn} · this turn ${(res.ms / 1000).toFixed(1)} s, $${res.costUsd.toFixed(4)}</div>
-    ${p ? `<h3>Prescription</h3><div>${esc(p.catalogItemId)} · ${esc(p.strength)} · ${esc(p.form)}, ${esc(p.route)}</div><div>${esc(p.sig)}</div><div class="small muted">qty ${p.quantity} · ${p.daysSupply} days · ${p.refills} refills</div>` : ""}
-    ${d.needs.length ? `<h3>Needs</h3><div>${d.needs.map(esc).join(", ")}</div>` : ""}
-    <h3>Rationale</h3><div>${esc(d.rationale)}</div>
-    ${res.notes && res.notes.length ? `<details style="margin-top:8px"><summary>Harness notes (${res.notes.length})</summary><ul class="small">${res.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></details>` : ""}`;
+  $("decision").className = "small decision";
+  $("decision").innerHTML = `<span class="pill ${STOP[d.outcome] || ""}">${esc(d.outcome.replace(/_/g, " "))}</span>
+    <div class="muted" style="margin-top:4px">confidence ${d.confidence} · turn ${res.turn} · ${(res.ms / 1000).toFixed(1)} s · $${res.costUsd.toFixed(4)}</div>
+    ${p ? `<h5>Prescription</h5><div>${esc(p.catalogItemId)} · ${esc(p.strength)} · ${esc(p.form)}, ${esc(p.route)}</div><div>${esc(p.sig)}</div><div class="muted">qty ${p.quantity} · ${p.daysSupply} days · ${p.refills} refills</div>` : ""}
+    ${d.needs.length ? `<h5>Needs</h5><div>${d.needs.map(esc).join(", ")}</div>` : ""}
+    <h5>Rationale</h5><div>${esc(d.rationale)}</div>
+    ${res.notes && res.notes.length ? `<details style="margin-top:8px"><summary class="muted" style="text-decoration:underline">Harness notes (${res.notes.length})</summary><ul class="ledger">${res.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></details>` : ""}`;
   const c = res.chart;
   if (!c || !c.facts || !c.facts.length) { $("chart").textContent = "No chart returned."; return; }
   $("chart").className = "";
-  $("chart").innerHTML = `<table><thead><tr><th>Fact</th><th>Value</th><th>Status</th><th>Source</th></tr></thead><tbody>${c.facts.map((f) => `<tr><td>${esc(f.label)}</td><td>${esc(f.value)}${f.quote ? `<div class="q small">"${esc(f.quote)}"</div>` : ""}</td><td><span class="pill">${esc(f.status)}</span></td><td class="small muted">${esc(f.source)}${f.date ? `<br>${esc(f.date)}` : ""}</td></tr>`).join("")}</tbody></table>
-    ${c.conflicts && c.conflicts.length ? `<h3>Conflicts</h3>${c.conflicts.map((x) => `<div class="fact"><b>${esc(x.about)}</b>: ${esc(x.detail)}<div class="small muted">Resolution: ${esc(x.resolution)}</div></div>`).join("")}` : ""}`;
+  $("chart").innerHTML = `<ul class="chartlist">${c.facts.map((f) => `<li><span class="lbl">${esc(f.label)}</span> <span class="pill">${esc(f.status)}</span><div>${esc(f.value)}</div>${f.quote ? `<div class="muted" style="font-style:italic">"${esc(f.quote)}"</div>` : ""}<div class="src">${esc(f.source)}${f.date ? ` · ${esc(f.date)}` : ""}</div></li>`).join("")}</ul>
+    ${c.conflicts && c.conflicts.length ? `<h4 style="margin-top:10px">Conflicts</h4>${c.conflicts.map((x) => `<div class="fact"><b>${esc(x.about)}</b>: ${esc(x.detail)}<div class="muted">Resolution: ${esc(x.resolution)}</div></div>`).join("")}` : ""}`;
+  $("chart").closest("details").open = true;
 }
+
+function autosize() { const t = $("text"); t.style.height = "auto"; t.style.height = Math.min(160, t.scrollHeight) + "px"; }
 
 $("load").onclick = async () => {
   const id = $("example").value; if (!id) return;
@@ -210,7 +302,9 @@ $("usePasted").onclick = () => {
   try { const ctx = JSON.parse($("ctx").value); if (!ctx.patient && !(ctx.request && ctx.records)) throw new Error("context needs patient {name, state} (or the round 2 request and records)"); setContext(ctx, $("openingIn").value.trim(), null); } catch (e) { showError(e); }
 };
 $("restart").onclick = () => state.context && !state.busy && setContext(state.context, state.opening, state.tester);
+$("sideToggle").onclick = () => $("side").classList.toggle("collapsed");
 $("send").onclick = send;
+$("text").addEventListener("input", autosize);
 $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
 loadExamples();
 </script>

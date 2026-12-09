@@ -89,10 +89,8 @@ main{display:flex;flex-direction:column;min-width:0;height:100vh}
 <body>
 <aside id="side" class="collapsed">
   <div class="brand"><b>Consult tester</b><span class="row" style="flex:0 0 auto"><button id="sideToggle" class="small">Panels</button><button id="restart" disabled>New session</button></span></div>
-  <div class="small muted" style="margin-bottom:10px">A thin client on <code>POST /v1/converse</code>. You play the patient; the API asks, then returns the chart and decision.</div>
 
   <details class="sec" open><summary>Patient</summary>
-    <label for="example">Sample patient (organizer's public cases)</label>
     <div class="row"><select id="example"><option value="">Loading…</option></select><button id="load">Load</button></div>
     <details style="margin-top:8px"><summary class="small muted" style="text-decoration:underline">Or paste your own context</summary>
       <label for="ctx">{ asOf?, timeZone?, patient: {name, state} }</label>
@@ -101,7 +99,6 @@ main{display:flex;flex-direction:column;min-width:0;height:100vh}
       <textarea id="openingIn" rows="2"></textarea>
       <div style="margin-top:8px;text-align:right"><button id="usePasted">Use this context</button></div>
     </details>
-    <div id="ctxSummary" class="small muted" style="margin-top:8px"></div>
     <label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="keepAsOf" checked style="width:auto"> Use the case's date (asOf), not now</label>
   </details>
 
@@ -114,7 +111,7 @@ main{display:flex;flex-direction:column;min-width:0;height:100vh}
 
   <div class="sec"><h4>Pacing</h4><div id="pacing" class="small muted">No replies yet.</div></div>
 
-  <details class="sec" id="answeredBox"><summary><span>Already answered, not asked again (<span id="answeredN">0</span>)</span></summary><ul id="answered" class="ledger"></ul></details>
+  <details class="sec" id="answeredBox"><summary><span>Already answered (<span id="answeredN">0</span>)</span></summary><ul id="answered" class="ledger"></ul></details>
 
   <div class="sec"><h4>Record lookup</h4><div id="lookup" class="small muted">Not started.</div></div>
 
@@ -157,13 +154,20 @@ async function loadExamples() {
   } catch (e) { $("example").innerHTML = '<option value="">Could not list samples</option>'; showError(e); }
 }
 
+/** "Dec 2, 2026" in the consult's time zone (today when the context has no asOf). */
+function headerDate(asOf, timeZone) {
+  const d = asOf ? new Date(asOf) : new Date();
+  if (isNaN(d.getTime())) return "";
+  try { return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: timeZone || "America/Denver" }); }
+  catch { return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); }
+}
+
 function setContext(context, opening, tester) {
   Object.assign(state, { context, opening, tester, messages: [], meta: [], times: [], events: [], done: false, carry: undefined, answered: [] });
   const r = context.request || {};
   const name = context.patient ? context.patient.name : `${r.kind || ""} ${r.productId || ""}`.trim();
-  $("who").textContent = name || "Patient";
-  $("whoSub").textContent = context.patient ? `${context.patient.state} · asOf ${context.asOf || "now"}` : `"${r.note || ""}"`;
-  $("ctxSummary").innerHTML = context.patient ? `<b>${esc(context.patient.name)}</b> (${esc(context.patient.state)}) · asOf ${esc(context.asOf || "now")} · ${esc(context.timeZone || "America/Denver")}` : `<b>${esc(r.kind)} ${esc(r.productId)}</b> · "${esc(r.note)}"`;
+  $("who").textContent = context.patient ? [name || "Patient", context.patient.state, headerDate(context.asOf, context.timeZone)].filter(Boolean).join(" · ") : (name || "Patient");
+  $("whoSub").textContent = context.patient ? "" : `"${r.note || ""}"`;
   $("testerCard").hidden = !tester;
   if (tester) {
     const p = tester.persona || {};
@@ -210,17 +214,15 @@ function renderPacing() {
   const cov = Object.values((state.carry && state.carry.coverage) || {});
   const settled = cov.filter((e) => ["answered", "records", "not_applicable"].includes(e.state)).length;
   const words = Math.round(asked.reduce((n, p) => n + p.words, 0) / asked.length);
-  const maxQ = Math.max(...asked.map((p) => p.q));
   $("pacing").className = "";
-  $("pacing").innerHTML = [["Patient messages", patientN], ["Avg words per reply", words], ["Most questions in one reply", maxQ], ...(cov.length ? [["Checklist already answered", `${settled}/${cov.length}`]] : []), ["Last reply latency", last ? `${(last.ms / 1000).toFixed(1)} s` : "–"], ["This consult cost", `$${cost.toFixed(4)}`]].map(([k, v]) => `<div class="stat"><span class="muted">${k}</span><b>${v}</b></div>`).join("");
+  $("pacing").innerHTML = [["Patient messages", patientN], ["Avg words per reply", words], ...(cov.length ? [["Checklist already answered", `${settled}/${cov.length}`]] : []), ["Last reply latency", last ? `${(last.ms / 1000).toFixed(1)} s` : "–"], ["This consult cost", `$${cost.toFixed(4)}`]].map(([k, v]) => `<div class="stat"><span class="muted">${k}</span><b>${v}</b></div>`).join("");
 }
 
 function renderLookup(front, notes) {
   if (!front) return;
-  const consent = front.consent === "yes" ? "given" : front.consent === "no" ? "declined" : "not yet";
   const status = front.found ? '<span class="pill">Matched</span> records found and read' : front.stage === "identify" ? (front.lookups ? '<span class="pill hold">Checking</span> no match yet' : '<span class="pill hold">Waiting</span> for identity and consent') : front.consent === "no" ? '<span class="pill hold">Skipped</span> patient declined' : '<span class="pill hold">None</span> no matching records; continuing on the conversation';
   $("lookup").className = "small";
-  $("lookup").innerHTML = `<div>${status}</div><div class="stat"><span class="muted">Consent</span><b>${consent}</b></div><div class="stat"><span class="muted">Lookups run</span><b>${front.lookups ?? 0}</b></div>${(notes || front.notes || []).length ? `<ul class="ledger" style="margin-top:6px">${(notes || front.notes).map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}`;
+  $("lookup").innerHTML = `<div>${status}</div><div class="stat"><span class="muted">Lookups run</span><b>${front.lookups ?? 0}</b></div>${(notes || front.notes || []).length ? `<ul class="ledger" style="margin-top:6px">${(notes || front.notes).map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}`;
 }
 
 /** Inline event cards: what changed this turn (records matched, items saved, chart submitted). */

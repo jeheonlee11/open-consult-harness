@@ -311,6 +311,15 @@ describe("6. web/index.html: parses, uses the real /v1/converse fields, keeps no
     assert.match(js, /class="typing"><span><\/span><span><\/span><span><\/span><\/div>/);
     assert.doesNotMatch(html, /writing…|up to ~3 minutes/);
   });
+  it("compact sidebar: no intro blurb or sample label, one header line 'Name · ST · Mon D, YYYY', short ledger title, no Consent row, no most-questions stat", () => {
+    assert.doesNotMatch(html, /A thin client on|Sample patient \(organizer|ctxSummary|not asked again|Most questions in one reply|muted">Consent</);
+    assert.match(html, /Already answered \(<span id="answeredN">/);
+    assert.match(js, /Lookups run/);
+    const fn = js.match(/function headerDate[\s\S]*?\n}\n/)?.[0] ?? "";
+    const headerDate = new vm.Script(`(${fn.replace(/^function headerDate/, "function")})`).runInThisContext() as (a?: string, tz?: string) => string;
+    assert.equal(headerDate("2026-12-02T09:00:00-07:00", "America/Denver"), "Dec 2, 2026");
+    assert.equal(headerDate("not a date", "America/Denver"), "");
+  });
 });
 
 // =====================================================================================

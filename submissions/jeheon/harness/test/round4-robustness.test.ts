@@ -298,7 +298,10 @@ describe("6. web/index.html: parses, uses the real /v1/converse fields, keeps no
     assert.deepEqual([...new Set(paths)].sort(), ["/v1/converse", "/v1/examples", "/v1/examples/"].sort());
     assert.match(js, /messages: state\.messages, \.\.\.\(state\.carry \? \{ state: state\.carry \} : \{\}\)/);
     assert.match(js, /if \(res\.state\) state\.carry = res\.state;/);
-    assert.doesNotMatch(js, /localStorage|sessionStorage|indexedDB|document\.cookie/);
+    // The only browser storage is the drawer's open/closed UI preference (jay asked for it to be
+    // remembered); no intake, record, chart or decision data is ever stored.
+    assert.deepEqual([...new Set([...js.matchAll(/localStorage\.(\w+)\(([^,)]*)/g)].map((m) => `${m[1]}(${m[2]})`))].sort(), ["getItem(DRAWER_KEY)", "setItem(DRAWER_KEY)"].sort());
+    assert.doesNotMatch(js, /sessionStorage|indexedDB|document\.cookie/);
     assert.doesNotMatch(js, /outcome\s*=(?!=)/, "the page never sets a decision itself");
   });
   it("under each bubble only the time; pacing numbers only in the sidebar", () => {
@@ -311,7 +314,7 @@ describe("6. web/index.html: parses, uses the real /v1/converse fields, keeps no
     assert.doesNotMatch(html, /id="strip|stripLine|stripMore/);
     assert.match(js, /\["Last reply latency", /);
     assert.match(js, /\["This consult cost", /);
-    assert.match(js, /class="typing"><span><\/span><span><\/span><span><\/span><\/div>/);
+    assert.match(js, /class="typing"><span><\/span><span><\/span><span><\/span><em class="verb" id="verb">\$\{esc\(verbs\.word\)\}<\/em><\/div>/, "the word sits inline right after the dots");
     assert.doesNotMatch(html, /writing…|up to ~3 minutes/);
   });
   it("desktop drawer: starts closed, an edge tab (> / <) and [ or Ctrl/Cmd+B toggle it, the narrow-screen Panels button stays, nothing stored", () => {
@@ -324,8 +327,8 @@ describe("6. web/index.html: parses, uses the real /v1/converse fields, keeps no
     assert.match(js, /e\.key === "\[" && !typing/);
     assert.match(js, /\$\("sideToggle"\)\.onclick/);
     for (const id of ["example", "load", "ctx", "pacing", "answered", "lookup", "restart"]) assert.match(html, new RegExp(`id="${id}"`), id);
-    // The open/closed state is deliberately not remembered: the page keeps nothing in the browser.
-    assert.doesNotMatch(js, /localStorage|sessionStorage/);
+    assert.match(js, /const DRAWER_KEY = "consultTester\.drawerOpen"/);
+    assert.doesNotMatch(js, /sessionStorage/);
   });
   it("compact sidebar: no intro blurb or sample label, one header line 'Name · ST · Mon D, YYYY', short ledger title, no Consent row, no most-questions stat", () => {
     assert.doesNotMatch(html, /A thin client on|Sample patient \(organizer|ctxSummary|not asked again|Most questions in one reply|muted">Consent</);
@@ -542,5 +545,29 @@ describe("11. birth dates typed as numbers that read both ways (08/03/1995)", as
     let system = "";
     await frontTurn(newFront(), lines, { asOf, cfg: null, read: async ({ system: sy }) => { system = sy; return r(); } });
     assert.match(system, /month as a word/);
+  });
+});
+
+describe("12. web loading word: picked on the page from the patient's message, display only", () => {
+  const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+  const js = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? "";
+  const src = (js.match(/const VERBS = \{[\s\S]*?\n\};/)?.[0] ?? "") + "\n" + (js.match(/function pickVerbs[\s\S]*?\n}\n/)?.[0] ?? "");
+  const ctx: Record<string, unknown> = {};
+  vm.runInNewContext(`${src}\nthis.pick = pickVerbs; this.VERBS = VERBS;`, ctx);
+  const pick = ctx.pick as (t: string, f?: unknown) => string[];
+  const V = ctx.VERBS as Record<string, string[]>;
+  it("identity, symptoms, medicines, fallback; lookup still pending counts as identity", () => {
+    assert.equal(pick("Rachel Moss, 03/08/1990, ZIP 84101, yes"), V.identity);
+    assert.equal(pick("I've had a fishy smell and discharge for 3 days"), V.symptoms);
+    assert.equal(pick("I need a refill of my patch, 0.05 mg"), V.meds);
+    assert.equal(pick("ok"), V.fallback);
+    assert.equal(pick("yes", { stage: "identify" }), V.identity);
+    assert.equal(JSON.stringify(V.long), JSON.stringify(["Synthesizing…", "Deliberating…", "Charting…", "Finalizing…"]));
+  });
+  it("the timer starts on send and is cleared on reply and on error (finally); no extra API call", () => {
+    assert.match(js, /startVerbs\(text\); renderChat\(\);/);
+    assert.match(js, /\} finally \{\n\s+stopVerbs\(\);/);
+    assert.match(js, /Date\.now\(\) - verbs\.started > 10_000 \? VERBS\.long/);
+    assert.doesNotMatch((js.match(/function startVerbs[\s\S]*?\n}\n/)?.[0] ?? ""), /api\(|fetch\(|state\.(carry|messages|done)\s*=/);
   });
 });

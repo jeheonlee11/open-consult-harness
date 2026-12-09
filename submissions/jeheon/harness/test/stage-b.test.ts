@@ -159,19 +159,39 @@ describe("stage B: timeouts", () => {
     assert.equal(r.path, "backup");
     assert.match(r.notes.join(" "), /one low-effort rescue/);
   });
-  it("medium runs out of its output cap: straight to the low rescue, no second medium call", async () => {
+  it("medium runs out of its output cap twice: one bigger medium retry, then the low rescue (marked BACKUP)", async () => {
     const { MaxTokensError } = await import("../src/llm.ts");
     const efforts: string[] = [];
+    const caps: (number | undefined)[] = [];
     const ask: Ask = async (_s, _u, o) => {
       efforts.push(o.effort);
-      if (o.effort !== "low") throw new MaxTokensError("ran out of max_tokens (4500)");
+      caps.push(o.maxTokens);
+      if (o.effort !== "low") throw new MaxTokensError("ran out of max_tokens");
       return { value: answer({ outcome: "decline" }), costUsd: 0.01 };
     };
     const r = await decideFromChart(input(byId("coc-3")), ask);
-    assert.deepEqual(efforts, ["medium", "low"]);
+    assert.deepEqual(efforts, ["medium", "medium", "low"]);
+    assert.ok((caps[0] ?? 0) >= 6_000, `first cap ${caps[0]}`);
+    assert.ok((caps[1] ?? 0) > (caps[0] ?? 0), `retry cap ${caps[1]} should be larger`);
     assert.equal(r.decision.outcome, "decline");
     assert.equal(r.path, "backup");
-    assert.match(r.notes.join(" "), /ran out of its output cap; one low-effort rescue/);
+    assert.match(r.notes.join(" "), /one medium retry/);
+    assert.match(r.notes.join(" "), /low-effort rescue \(BACKUP\)/);
+  });
+  it("medium runs out of its output cap once: the bigger medium retry answers, no backup", async () => {
+    const { MaxTokensError } = await import("../src/llm.ts");
+    const efforts: string[] = [];
+    let n = 0;
+    const ask: Ask = async (_s, _u, o) => {
+      efforts.push(o.effort);
+      if (++n === 1) throw new MaxTokensError("ran out of max_tokens");
+      return { value: answer({ outcome: "decline" }), costUsd: 0.01 };
+    };
+    const r = await decideFromChart(input(byId("coc-3")), ask);
+    assert.deepEqual(efforts, ["medium", "medium"]);
+    assert.equal(r.decision.outcome, "decline");
+    assert.equal(r.path, "model");
+    assert.doesNotMatch(r.notes.join(" "), /BACKUP/);
   });
   it("cap-out with a twin already running: the first valid answer of twin and rescue is used", async () => {
     const { MaxTokensError } = await import("../src/llm.ts");

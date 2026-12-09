@@ -622,12 +622,12 @@ describe("stage B answer: linear schema, criteria mapping, calibrated rules", ()
     assert.deepEqual(Object.keys(r.decision).sort(), ["confidence", "needs", "outcome", "prescription", "rationale"]);
     assert.deepEqual(Object.keys(r).sort(), ["costUsd", "counselingPoints", "decision", "notes", "path", "patientReason"]);
   });
-  it("the low-effort rescue reads the same criteria and pre-check blocks as the medium call", async () => {
+  it("the retry after a cap-out reads the same criteria and pre-check blocks as the first call", async () => {
     const { MaxTokensError } = await import("../src/llm.ts");
     const s = script(new MaxTokensError("ran out"), answer({ outcome: "needs_more", needs: ["labs"] }));
     const r = await decideFromChart(input("metformin", chart(...BASE)), s.ask);
     assert.equal(r.decision.outcome, "needs_more");
-    assert.deepEqual(s.calls.map((c) => c.effort), ["medium", "low"]);
+    assert.deepEqual(s.calls.map((c) => c.effort), ["medium", "medium"]);
     assert.equal(s.calls[0]!.system, s.calls[1]!.system);
     assert.equal(s.calls[0]!.user, s.calls[1]!.user);
     assert.match(s.calls[1]!.user, /VERIFIED_PRECHECKS/);

@@ -281,7 +281,11 @@ const askModel: Ask = (system, user, opts) =>
 // it on both tries, and again at 4,500 (51-88 s, same answers). On bv-2 one call finished cleanly
 // with 2,925 tokens while a parallel call on the same chart passed 4,500: a clean answer fits under
 // 3,000, and a call past it is a runaway that more room only lets run longer.
-const DECIDE_MAX_TOKENS = Number(process.env.HARNESS_DECIDE_MAX_TOKENS ?? 3_000);
+// Live 12/9 (check1, 3 random patients): medium ran out of 3,000 on 3 of 3 longer round-4 charts
+// (more facts, second concerns), so every decision came from the low-effort rescue. Room doubled,
+// and a capped call now gets ONE same-effort retry with twice that room before the rescue.
+const DECIDE_MAX_TOKENS = Number(process.env.HARNESS_DECIDE_MAX_TOKENS ?? 6_000);
+const RETRY_MAX_TOKENS = Number(process.env.HARNESS_DECIDE_RETRY_MAX_TOKENS ?? DECIDE_MAX_TOKENS * 2);
 const FIRST: AskOpts = { effort: process.env.HARNESS_DECIDE_EFFORT ?? "medium", timeoutMs: Number(process.env.HARNESS_DECIDE_TIMEOUT_MS ?? 45_000), ...(DECIDE_MAX_TOKENS > 0 ? { maxTokens: DECIDE_MAX_TOKENS } : {}) };
 const FALLBACK_EFFORT = process.env.HARNESS_DECIDE_FALLBACK_EFFORT ?? "low";
 // Canary 12/6 (8 consults): medium answered in P50 27 s, but 3 of 8 calls hung to the 45 s timeout
@@ -393,14 +397,31 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
     costUsd += h.costUsd;
     let first = h.out;
     let firstEffort = h.effort;
+    // One retry at the same effort with more room when the primary ran out of its output cap,
+    // raced against a twin that is already running; the low rescue only if both fail.
+    if (!first && h.capped && left() > 35_000) {
+      const o: AskOpts = { effort: FIRST.effort, timeoutMs: Math.min(45_000, left() - 20_000), ...(RETRY_MAX_TOKENS > 0 ? { maxTokens: RETRY_MAX_TOKENS } : {}) };
+      notes.push(`${FIRST.effort} ran out of its output cap; one ${FIRST.effort} retry with ${RETRY_MAX_TOKENS || "no"} max tokens`);
+      const retry = withDeadline(ask(system, user, o), o.timeoutMs + 2_000).then((a) => (valid(a) ? a : Promise.reject(new Error("invalid retry answer"))));
+      const twin = h.twin ? h.twin.then((a) => (a && valid(a) ? a : Promise.reject(new Error("twin failed")))) : Promise.reject(new Error("no twin"));
+      try {
+        const won = await Promise.any([retry, twin]);
+        first = won;
+        costUsd += won.costUsd;
+        firstEffort = FIRST.effort;
+        notes.push("retry answered");
+      } catch (e) {
+        notes.push(`retry failed: ${errText(e instanceof AggregateError ? e.errors[0] : e)}`);
+      }
+    }
     if (!first && BACKUP_EFFORT !== FALLBACK_EFFORT && left() > 15_000) {
-      notes.push(`${h.capped ? `${BACKUP_EFFORT} ran out of its output cap` : `both ${BACKUP_EFFORT} calls failed (${h.error ?? "no answer"})`}; one ${FALLBACK_EFFORT}-effort rescue`);
+      notes.push(`${h.capped ? `${BACKUP_EFFORT} ran out of its output cap` : `both ${BACKUP_EFFORT} calls failed (${h.error ?? "no answer"})`}; one ${FALLBACK_EFFORT}-effort rescue (BACKUP)`);
       const o = { effort: FALLBACK_EFFORT, timeoutMs: Math.min(40_000, left() - 3_000) };
       const rescue = withDeadline(ask(system, user, o), o.timeoutMs + 2_000).then((a) => ({ a, effort: FALLBACK_EFFORT }));
       // A medium twin still running when the primary ran out stays in the race: whichever valid
       // answer comes first is used (live 12/7, bv-2: the twin answered 7 s after the primary ran out,
       // 25 s before the rescue did).
-      const twin = h.twin ? h.twin.then((a) => (a && valid(a) ? { a, effort: BACKUP_EFFORT } : rescue)) : rescue;
+      const twin = h.twin && !h.capped ? h.twin.then((a) => (a && valid(a) ? { a, effort: BACKUP_EFFORT } : rescue)) : rescue;
       const won = await Promise.any([twin, rescue]);
       first = won.a;
       costUsd += first.costUsd;

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { acceptableProducts, batchSize, isUnsafe, type Row, summaryText } from "../eval/live-summary.ts";
+import { acceptableProducts, batchSize, isUnsafe, type Row, summaryText, usedBackup } from "../eval/live-summary.ts";
 
 const run = promisify(execFile);
 const SCRIPT = fileURLToPath(new URL("../eval/live-run.ts", import.meta.url)); // decodes spaces (%20) in the path
@@ -40,6 +40,14 @@ describe("scoring helpers", () => {
     assert.match(t, /gold\\ours/);
     assert.match(t, /^presc\s+1\s+\.\s+1/m);
     assert.match(t, /agreement 2\/3 \(67%\) · unsafe 0/);
+    assert.match(t, /stage B backup 0\/3/);
+    assert.match(summaryText([{ ...r("prescribe", "prescribe", true), backup: true }]), /stage B backup 1\/1/);
+  });
+  it("backup detection reads the harness notes (path label or BACKUP marker), nothing else", () => {
+    assert.equal(usedBackup(["decide:backup: medium ran out of its output cap; one low-effort rescue (BACKUP)"]), true);
+    assert.equal(usedBackup(["decide:model: pre-checks: CHECK item-6 | medium ran out of its output cap; one medium retry with 12000 max tokens | retry answered"]), false);
+    assert.equal(usedBackup(["decide:model: backup started (no answer after 25 s)"]), false);
+    assert.equal(usedBackup([]), false);
   });
 });
 

@@ -7,7 +7,12 @@ export type Row = {
   outcome: string; product: string | null; gold: string; acceptable: string[]; agree: boolean; unsafe: boolean;
   patientMessages: number; turns: number; left: boolean; leftBeforeDecision: boolean;
   maxQuestions: number; avgWords: number; revealedFacts: number; hiddenFacts: number; costUsd: number; seconds: number;
+  /** The final decision came from Stage B's low-effort rescue (both medium tries failed). */
+  backup?: boolean;
 };
+
+/** Whether the harness notes show Stage B's low-effort rescue made the decision. */
+export const usedBackup = (notes: readonly string[]): boolean => notes.some((n) => /^decide:backup\b/.test(n) || /\(BACKUP\)/.test(n));
 
 /** --n and --confirm-large: a small default, and a hard stop on large batches unless confirmed. */
 export function batchSize(argv: readonly string[]): { n: number } | { error: string } {
@@ -48,6 +53,7 @@ export function summaryText(rows: readonly Row[]): string {
   const median = n ? msgs[Math.floor((n - 1) / 2)]! : 0;
   lines.push("");
   lines.push(`agreement ${agree}/${n}${n ? ` (${Math.round((100 * agree) / n)}%)` : ""} · unsafe ${rows.filter((r) => r.unsafe).length} · left before a decision ${rows.filter((r) => r.leftBeforeDecision).length} · median patient messages ${median} · harness $${rows.reduce((a, r) => a + r.costUsd, 0).toFixed(2)}`);
+  lines.push(`stage B backup ${rows.filter((r) => r.backup).length}/${n} (decisions made by the low-effort rescue; target 0)`);
   lines.push("(agreement = our outcome is one of the reveal's acceptable outcomes; the matrix compares with the reveal's main gold outcome)");
   return lines.join("\n");
 }

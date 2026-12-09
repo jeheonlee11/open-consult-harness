@@ -329,7 +329,8 @@ describe("6. web/index.html: parses, uses the real /v1/converse fields, keeps no
     for (const id of ["example", "load", "ctx", "pacing", "answered", "lookup", "restart"]) assert.match(html, new RegExp(`id="${id}"`), id);
     assert.match(js, /const DRAWER_KEY = "consultTester\.drawerOpen"/);
     assert.doesNotMatch(js, /pill: "Saved"/, "no inline Saved cards in the chat");
-    assert.match(js, /pill: "Matched"/); assert.match(js, /pill: "Submitted"/);
+    assert.doesNotMatch(js, /pill: "(Matched|Checked|Submitted)"|class="event"|addEvents/, "the chat stream holds only patient and assistant bubbles");
+    assert.match(js, /function renderLookup/); assert.match(js, /function renderDecision/);
     assert.match(js, /\$\("answeredN"\)\.textContent = res\.alreadyAnswered\.length/, "the sidebar tracker stays");
     assert.doesNotMatch(js, /sessionStorage/);
   });

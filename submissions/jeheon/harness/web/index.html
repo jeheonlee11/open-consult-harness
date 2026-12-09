@@ -68,7 +68,6 @@ main{display:flex;flex-direction:column;min-width:0;height:100vh}
 .msg.patient{align-self:flex-end;background:var(--green);color:var(--green-ink);border-radius:22px}
 .ts{font-size:11px;color:var(--muted);margin:2px 6px 12px}
 .ts.assistant{align-self:flex-start}.ts.patient{align-self:flex-end}
-.event{align-self:center;display:flex;gap:10px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:8px 14px;margin:4px 0 14px;font-size:12.5px;max-width:90%}
 .typing{align-self:flex-start;color:var(--muted);font-size:13px;padding:6px 4px 14px}
 .typing span{display:inline-block;width:6px;height:6px;border-radius:50%;background:#bdb8ac;margin-right:3px;animation:b 1.2s infinite}
 .typing span:nth-child(2){animation-delay:.15s}.typing span:nth-child(3){animation-delay:.3s}
@@ -147,7 +146,7 @@ main{display:flex;flex-direction:column;min-width:0;height:100vh}
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const state = { context: null, opening: "", messages: [], meta: [], times: [], events: [], done: false, busy: false, answered: [] };
+const state = { context: null, opening: "", messages: [], meta: [], times: [], done: false, busy: false, answered: [] };
 const key = new URLSearchParams(location.search).get("key") || "";
 const headers = { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) };
 const clock = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -176,7 +175,7 @@ function headerDate(asOf, timeZone) {
 }
 
 function setContext(context, opening, tester) {
-  Object.assign(state, { context, opening, tester, messages: [], meta: [], times: [], events: [], done: false, carry: undefined, answered: [] });
+  Object.assign(state, { context, opening, tester, messages: [], meta: [], times: [], done: false, carry: undefined, answered: [] });
   const r = context.request || {};
   const name = context.patient ? context.patient.name : `${r.kind || ""} ${r.productId || ""}`.trim();
   $("who").textContent = context.patient ? [name || "Patient", context.patient.state, headerDate(context.asOf, context.timeZone)].filter(Boolean).join(" · ") : (name || "Patient");
@@ -210,7 +209,6 @@ function renderChat() {
     out.push(`<div class="msg ${m.role}">${esc(m.text)}</div>`);
     // Only the time under each bubble; pacing numbers live in the sidebar.
     out.push(`<div class="ts ${m.role}">${state.times[i] ? clock(state.times[i]) : ""}</div>`);
-    for (const ev of state.events.filter((x) => x.after === i)) out.push(`<div class="event"><span class="pill ${ev.tone || ""}">${esc(ev.pill)}</span><span>${esc(ev.text)}</span></div>`);
   });
   if (state.busy) out.push(`<div class="typing"><span></span><span></span><span></span><em class="verb" id="verb">${esc(verbs.word)}</em></div>`);
   if (!out.length) out.push(`<div class="empty">${state.context ? "Send the opening message to start." : "Load a patient in the sidebar, then send the opening message."}</div>`);
@@ -238,16 +236,6 @@ function renderLookup(front, notes) {
   $("lookup").innerHTML = `<div>${status}</div><div class="stat"><span class="muted">Lookups run</span><b>${front.lookups ?? 0}</b></div>${(notes || front.notes || []).length ? `<ul class="ledger" style="margin-top:6px">${(notes || front.notes).map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}`;
 }
 
-/** Inline event cards: what changed this turn (records matched or checked, chart submitted). */
-function addEvents(res, prev) {
-  const at = state.messages.length - 1;
-  const was = prev && prev.front, now = res.state && res.state.front;
-  if (now && now.found && !(was && was.found)) state.events.push({ after: at, pill: "Matched", text: "Records found and read with the patient's consent" });
-  else if (now && was && was.stage === "identify" && now.stage !== "identify" && !now.found && now.lookups) state.events.push({ after: at, pill: "Checked", tone: "hold", text: "No matching records; continuing on the conversation" });
-  // What was answered shows only in the sidebar's Already answered tracker (no inline card).
-  if (Array.isArray(res.alreadyAnswered)) state.answered = res.alreadyAnswered;
-  if (res.status === "decided") state.events.push({ after: at, pill: "Submitted", tone: STOP[res.decision.outcome] || "", text: `Chart and decision: ${res.decision.outcome.replace(/_/g, " ")}` });
-}
 
 function showError(e) { $("error").textContent = e ? `Error: ${e.message || e}` : ""; }
 
@@ -296,13 +284,13 @@ async function send() {
   try {
     const res = await api("/v1/converse", req);
     $("lastRes").textContent = JSON.stringify(res, null, 2);
-    const prev = state.carry;
     state.meta[state.messages.length] = res;
     state.messages.push({ role: "assistant", text: res.reply }); state.times[state.messages.length - 1] = new Date();
     if (res.state) state.carry = res.state;
     if (Array.isArray(res.alreadyAnswered)) { $("answeredN").textContent = res.alreadyAnswered.length; $("answered").innerHTML = res.alreadyAnswered.map((x) => `<li>${esc(x)}</li>`).join(""); }
     renderLookup(res.state && res.state.front, null);
-    addEvents(res, prev);
+    // The chat shows only the bubbles; lookup, answered items and the decision live in the sidebar.
+    if (Array.isArray(res.alreadyAnswered)) state.answered = res.alreadyAnswered;
     if (res.status === "decided") { state.done = true; renderDecision(res); }
   } catch (e) {
     state.messages.pop(); $("text").value = text; showError(e);

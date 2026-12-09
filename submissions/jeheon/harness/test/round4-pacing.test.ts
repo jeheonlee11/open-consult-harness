@@ -124,3 +124,42 @@ test("a later 'not asked' or vague report never un-settles an answered item; a c
   assert.equal(cov[1]!.state, "answered");
   assert.equal(cov[1]!.answer, "36, sorry, not 34");
 });
+
+test("identityCorrection: a different birth date or legal name is a correction; added old names are not", async () => {
+  const { identityCorrection } = await import("../src/intake/consult3.ts");
+  const d = { given: "Mira", family: "Castell", birthDate: "1988-03-09" };
+  const asOf = "2026-12-08";
+  assert.equal(identityCorrection(d, { legalGiven: null, legalFamily: null, birthDate: "1988-03-19" }, asOf), "birth date");
+  assert.equal(identityCorrection(d, { legalGiven: "mira", legalFamily: "CASTELL", birthDate: "1988-03-09" }, asOf), null);
+  assert.equal(identityCorrection(d, { legalGiven: null, legalFamily: "Ostrova", birthDate: null }, asOf), "legal last name");
+  assert.equal(identityCorrection(d, { legalGiven: null, legalFamily: null, birthDate: null }, asOf), null);
+});
+
+async function consultWithRecords(update: object | undefined) {
+  const { openR3, turn3 } = await import("../src/intake/consult3.ts");
+  const reads = [{ language: "en", legalGiven: "Mira", legalFamily: "Castell", otherFamily: [], birthDate: "1988-03-09", zip: null, previousZips: [], phone: "8015550133", consent: "yes", emergency: { present: false, what: "" }, wantsHuman: false, need: "help", drafts: { askMissing: "A", askConsent: "B", recheck: "C", narrow: "D", urgent: "E" } }];
+  let n = 0;
+  const chats = [{ ready: false, reply: "Q1", stillMissing: [], coverage: [] }, { ready: false, reply: "Q2", stillMissing: [], coverage: [], ...(update ? { identityUpdate: update } : {}) }, { ready: false, reply: "Q3", stillMissing: [], coverage: [] }];
+  const deps = {
+    cfg: cfg(), read: async () => ({ value: reads[0] as never, costUsd: 0 }),
+    triage: async () => ({ value: { outcome: "clear", productId: "metformin", kind: "new", candidates: [], question: "", confirm: "OK", message: "", reason: "r" } as never, costUsd: 0 }),
+    translate: async (x: string) => x, now: () => "2026-12-08T17:00:00.000Z", chat: { chat: async () => ({ value: chats[Math.min(n++, chats.length - 1)] as never, costUsd: 0 }) },
+  };
+  const c = openR3("r4c", { asOf: "2026-12-08T10:00:00-07:00", timeZone: "America/Denver", patient: { name: "Mira", state: "UT" }, opening: "hi" });
+  for (let k = 0; k < 3 && !c.inhouse; k++) await turn3(c, "Mira Castell, 1988-03-09, 801-555-0133, yes", deps);
+  assert.ok(c.inhouse?.recordsRead, "records matched and read");
+  return { c, next: (t: string) => turn3(c, t, deps) };
+}
+
+test("a birth-date correction after records were read hands off (records may be someone else's)", async () => {
+  const { next } = await consultWithRecords({ legalGiven: null, legalFamily: null, otherFamily: [], birthDate: "1988-03-19", previousZips: [] });
+  const out = await next("Sorry, my birthday is March 19, not the 9th.");
+  assert.equal(out.decision?.outcome, "defer_to_physician");
+  assert.match(out.decision!.rationale, /corrected their birth date/);
+});
+
+test("an added maiden name after records were read is not a correction: the interview goes on", async () => {
+  const { next } = await consultWithRecords({ legalGiven: null, legalFamily: null, otherFamily: ["Ostrova"], birthDate: null, previousZips: [] });
+  const out = await next("My maiden name was Ostrova.");
+  assert.equal(out.decision, null);
+});

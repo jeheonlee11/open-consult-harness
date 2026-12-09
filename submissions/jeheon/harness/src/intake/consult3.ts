@@ -18,7 +18,7 @@ import { DISCLOSURE, type InhouseConsult, inhouseTurn, listOf, openInhouse } fro
 const AGE_ITEM = "age 18 or older";
 import { type Pulled, toInhouseRecords } from "./assemble.ts";
 import { type FrontLine, type FrontState, frontTurn, identityOf, MAX_LOOKUPS, newFront, pullAll, type ReadFn } from "./front.ts";
-import { draftKey, mergeDraft } from "./identity.ts";
+import { cleanDate, draftKey, mergeDraft } from "./identity.ts";
 import { lookup, type RecordsConfig, recordsConfig, RecordsError } from "./records-client.ts";
 import { runTriage, settleTriage, type TriageFn } from "./triage.ts";
 
@@ -143,7 +143,21 @@ export async function turn3(c: R3Consult, text: string, deps: Deps = {}): Promis
     c.replies++;
     for (const l of c.inhouse.log) c.log.push(l);
     c.inhouse.log = [];
-    if (!out.decision && c.inhouse.lateIdentity) await lateLookup(c, cfg, deps);
+    if (!out.decision && c.inhouse.lateIdentity) {
+      // Records already read, and the patient now corrects their legal name or birth date: the records
+      // were matched on details the patient says are wrong, so they may be someone else's. Fail closed.
+      const why = c.front.found && c.front.consent === "yes" ? identityCorrection(c.front.draft, c.inhouse.lateIdentity, c.start3.asOf) : null;
+      if (why) {
+        c.inhouse.lateIdentity = null;
+        c.front.notes.push(`Patient corrected their ${why} after records were read; records may not be theirs.`);
+        const reply = await tr(HANDOFF);
+        const decision = defer(`The patient corrected their ${why} after their records had been matched and read; the records may belong to someone else, so a physician takes over.`);
+        c.lines[c.lines.length - 1] = { role: "assistant", text: reply };
+        c.decided = decision;
+        return { reply, decision };
+      }
+      await lateLookup(c, cfg, deps);
+    }
     if (c.inhouse.consentWithdrawn && c.front.consent === "yes") {
       // Clear the consent time: nothing reads records from here on (a resumed /v1/converse call included).
       c.front.consent = "no";
@@ -274,10 +288,20 @@ async function lateLookup(c: R3Consult, cfg: RecordsConfig | null, deps: Deps): 
   f.lookups++;
   const found = await lookup(cfg, identityOf(draft)); // RecordsError → caller's hand-off path
   c.log.push({ reply: c.replies, phase: "lookup", costUsd: 0, note: `late identity: ${found.searches.map((x) => `${x.query}: ${x.status}`).join("; ")}` });
-  if (found.ambiguous || (!found.epic.length && !found.inhouse.length)) return;
+  if (found.ambiguous || (!found.epic.length && !found.inhouse.length)) {
+    // No records, but a corrected birth date still changes the age the safety checks use: rebuild the
+    // interview's record view from the corrected identity (same conversation, same coverage).
+    if (late.birthDate && draft.birthDate) rebuildInhouse(c, deps);
+    return;
+  }
   f.found = { epic: found.epic.map((e) => ({ id: e.id, resource: e.resource })), inhouse: found.inhouse.map((e) => e.patientId) };
   f.notes.push("Records found during the interview after the patient gave more identity details.");
   c.pulled = await pullAll(f, cfg);
+  rebuildInhouse(c, deps);
+}
+
+/** Rebuild the interview's view after the identity or the records changed, keeping its progress. */
+function rebuildInhouse(c: R3Consult, deps: Deps): void {
   const old = c.inhouse!;
   const fresh = buildInhouse(c, deps);
   fresh.lines = old.lines;
@@ -285,6 +309,19 @@ async function lateLookup(c: R3Consult, cfg: RecordsConfig | null, deps: Deps): 
   fresh.coverage = old.coverage;
   fresh.gated = old.gated;
   fresh.chatFallbacks = old.chatFallbacks;
+  if (old.introduced) fresh.introduced = true;
   if (old.consentWithdrawn) fresh.consentWithdrawn = true;
   c.inhouse = fresh;
+}
+
+const norm = (x: string | null | undefined) => (x ?? "").normalize("NFKC").trim().toLowerCase();
+/** Which identity field a late message corrects (a different legal first/last name or birth date than
+ *  the one the records were matched on), or null. Other last names and old ZIPs are additions, not corrections. */
+export function identityCorrection(d: { given: string | null; family: string | null; birthDate: string | null }, late: { legalGiven: string | null; legalFamily: string | null; birthDate: string | null }, asOf: string): string | null {
+  const out: string[] = [];
+  const born = cleanDate(late.birthDate, asOf);
+  if (born && d.birthDate && born !== d.birthDate) out.push("birth date");
+  if (late.legalGiven && d.given && norm(late.legalGiven) !== norm(d.given)) out.push("legal first name");
+  if (late.legalFamily && d.family && norm(late.legalFamily) !== norm(d.family)) out.push("legal last name");
+  return out.length ? out.join(" and ") : null;
 }

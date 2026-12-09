@@ -18,7 +18,7 @@ import { llm } from "../llm.ts";
 import { plannerModel } from "../planner.ts";
 import { type ChartIn, decideFromChart } from "../stageb/decide.ts";
 import { checklistFor, tiersFor } from "./checklist.ts";
-import { backfill, clarifyQuestion, closedItems, type Coverage, CoverageIn, coverageText, gateQuestion, holdFor, mergeCoverage, noteClarified, vagueItems } from "./coverage.ts";
+import { backfill, clarifyQuestion, closedItems, type Coverage, CoverageIn, coverageText, gateQuestion, holdFor, isRedFlagItem, mergeCoverage, noteClarified, redFlagsNeedPatient, vagueItems } from "./coverage.ts";
 import { applyStatus, recordFacts, recordFactsText, STATUS_UPDATES } from "./record-facts.ts";
 
 export const SOFT_TURNS = Number(process.env.HARNESS_A_SOFT_TURNS ?? 5);
@@ -96,7 +96,8 @@ export function answeredText(list: readonly string[], cov: Coverage): string {
   for (let i = 1; i <= list.length; i++) {
     const e = cov[i];
     if (!e || !(e.state === "answered" || e.state === "records" || e.state === "not_applicable" || e.state === "asked_no_answer")) continue;
-    const how = e.state === "answered" ? `patient said: "${e.answer.slice(0, 160)}"` : e.state === "records" ? `records: ${e.answer.slice(0, 160) || "settled"}; if this is a red flag, still confirm it with the patient once` : e.state === "not_applicable" ? "does not apply" : `asked; patient could not say ("${e.answer.slice(0, 80)}")`;
+    if (e.state === "records" && isRedFlagItem(list[i - 1]!)) continue;
+    const how = e.state === "answered" ? `patient said: "${e.answer.slice(0, 160)}"` : e.state === "records" ? `records: ${e.answer.slice(0, 160) || "settled"}` : e.state === "not_applicable" ? "does not apply" : `asked; patient could not say ("${e.answer.slice(0, 80)}")`;
     rows.push(`${i}. ${list[i - 1]} (${how})`);
   }
   return rows.length ? `ALREADY ANSWERED (do not ask these again):\n${rows.join("\n")}\n` : "";
@@ -111,7 +112,7 @@ function chatPrompt(c: InhouseConsult, phase: "ask" | "wrap_up"): { system: stri
 Checklist for this request (ask only about items the records and the conversation do not already settle; an old value, a record the patient contradicts, or a "don't know" answer is NOT settled):
 ${list.map((x, i) => `${i + 1}. ${x}`).join("\n")}${tiers?.redFlags.length ? `\nRed flags for this product (when the patient or the records show one, ask the one or two questions that pin it down: what, when, how severe; then set ready, do not keep interviewing):\n${tiers.redFlags.map((x) => `- ${x}`).join("\n")}` : ""}${tiers?.optional.length ? `\nOptional context (ask only when it fits into a question you are already asking; never keep the consult open for it):\n${tiers.optional.map((x) => `- ${x}`).join("\n")}` : ""}
 coverage: report EVERY checklist item by number, every turn, with its state so far:
-- answered: the patient answered it (in this conversation or the intake answers). answer = the patient's own words; negative = true when the answer rules it out ("no", "never", "none").
+- answered: the patient answered it${c.intakeFacts ? " in this conversation" : " (in this conversation or the intake answers)"}. answer = the patient's own words; negative = true when the answer rules it out ("no", "never", "none").
 - records: the records settle it without the patient (e.g. a recent dated reading or lab).
 - asked_no_answer: you asked and the patient did not know or did not say (answer = their words).
 - vague: the patient answered, but not usably, where the item needs a specific value, a date or a clear yes or no (e.g. "normal I think", "a while ago", "maybe"). answer = their words. Ask ONE specific follow-up for that item in your reply (e.g. "Do you remember the numbers, or roughly when it was taken?"). If they still cannot say, report asked_no_answer.
@@ -126,7 +127,7 @@ How to ask:
 - Never ask again about an item under ALREADY ANSWERED below, unless the patient's latest message contradicts it (then ask once, neutrally, which is right).
 - Update as you go: when the patient corrects an earlier answer, report that item with the corrected answer (the latest clear answer wins; other items stay as they were). When they bring up a new symptom or concern, acknowledge it in a few words; ask about it only where it touches a checklist item or a red flag, and report those items.
 - Order: red flags first, then what the decision depends on, then anything else.
-- Red flags (any item about bleeding or spotting, blood clots or stroke, cancer, chest pain, fever, severe or new pain, pregnancy): ask the patient about each one in plain, specific words (e.g. "Have you had any bleeding at all, even light spotting?") unless they already answered it in THIS conversation; a written intake form or an old record alone does not settle a red flag. Combine them into one question when they fit together.
+- Red flags (any item about bleeding or spotting, blood clots or stroke, cancer, chest pain, fever, severe or new pain, pregnancy): ask the patient about each one in plain, specific words (e.g. "Have you had any bleeding at all, even light spotting?") unless they already answered it in THIS conversation. Only the patient's own answer in this chat settles a red flag: records never do${c.intakeFacts ? "" : ", and neither does a written intake form"} (report such an item not_asked until the patient answers). Combine them into one question when they fit together.
 - If a record conflicts with what the patient says, or a record entry is unclear (refuted, provisional, entered in error, another name), ask neutrally about it.
 - If the patient describes symptoms that sound urgent (e.g., fever with back pain, severe pain, heavy bleeding), ask the one or two questions that settle it, then set ready.
 - Set ready=true (reply may be empty) only when no item is not_asked, or the request can't be filled anyway (e.g., under 18, outside Utah).
@@ -156,7 +157,7 @@ The RECORD FACTS listed below (each with a ref) are already in the chart, copied
 2. facts {label, value, source, date, status, quote, items}: everything from the CONVERSATION that bears on the request, plus any fact a physician needs that the record facts only imply (e.g. a clinical summary such as "Blood clot history: none" from an intake answer, or insurance when it bears on the decision). items = the checklist item numbers the fact answers ([] if none). Do not write facts about the records lookup itself (searched, found, not found, connected): code adds that line from what was actually searched.
 3. conflicts {about, detail, resolution, resolved, safety}.
 - Every checklist item the interview marks answered or asked-no-answer gets a fact (unless a record fact already states the same answer), linked by items.
-- A symptom or concern the patient raised that is not the reason for the visit (a second concern, a new symptom mentioned along the way) gets its own fact, status patient-reported, in their words. When the patient corrected themselves, the fact holds the corrected answer and notes the earlier one as "(earlier said X)".
+- A symptom or concern the patient raised that is not the reason for the visit (a second concern, a new symptom mentioned along the way) gets its own fact, status patient-reported, in their words. When the patient corrected themselves, the fact holds the corrected answer and notes the earlier one as "(earlier said X)". When the patient's statements disagree with each other or with the records (for example a stated age that does not fit the birth date, or a medicine they deny that the records list), add a conflict entry even if they later corrected it; resolved is true only when the patient clearly confirmed which value is right.
 - Everything the patient said in the conversation that bears on the request gets its own fact: every vital sign they gave (blood pressure, temperature, weight), every symptom (including ones they play down, e.g. a back ache "probably muscle"), every screening answer. Write a fact even when the same item also appears in conflicts: a conflict explains a disagreement, it never replaces the fact.
 - value: the value in the source's own words, numbers and units, e.g. "148/96 and 152/98 at home last week", "100.1 °F last night", "dull right lower back ache since yesterday". Never write a number, date or unit conversion that is not in the records or said by the patient: keep relative times as said ("last week", "yesterday") and put the calendar date you work out in the date field, not in value. The one computed number allowed is the patient's current age from date of birth; for past events give the event date, not the age at the time. Do not compute BMI: write height and weight as given (e.g. value "64 in, 186 lb").
 - date: the date the source gives for the value (YYYY-MM-DD or YYYY-MM), or null.
@@ -368,7 +369,7 @@ export async function inhouseTurn(c: InhouseConsult, patientText: string, opts: 
       const ask = (timeoutMs: number) =>
         opts.chat ? opts.chat({ system, user }) : llm({
           model: chatModel(), system, user, schema: ChatOut, purpose: "stage_a_chat", effort: process.env.HARNESS_CHAT_EFFORT ?? "low", timeoutMs, maxTimeouts: 1,
-          mock: () => (c.replies === 1 ? { ready: false, reply: "Are you physically in Utah right now, and are you taking any prescription medicines?", stillMissing: [], coverage: [] } : { ready: true, reply: "", stillMissing: [], coverage: listOf(c).map((_, i) => ({ item: i + 1, state: "records" as const, answer: "", negative: false })) }),
+          mock: () => (c.replies === 1 ? { ready: false, reply: "Are you physically in Utah right now, and are you taking any prescription medicines?", stillMissing: [], coverage: [] } : { ready: true, reply: "", stillMissing: [], coverage: listOf(c).map((x, i) => (isRedFlagItem(x) ? { item: i + 1, state: "answered" as const, answer: "no", negative: true } : { item: i + 1, state: "records" as const, answer: "", negative: false })) }),
         });
       // Live 12/5: chat calls take ~7 s (P95 34 s) but 2 of 51 hung for 60 s with ~200-token answers
       // (a provider hang, not long thinking). Cap at 25 s and start a twin call at 10 s; first wins.
@@ -392,7 +393,7 @@ export async function inhouseTurn(c: InhouseConsult, patientText: string, opts: 
       ready = out.value.ready || !out.value.reply.trim();
       reply = out.value.reply.trim();
       const list = listOf(c);
-      c.coverage = mergeCoverage(c.coverage, out.value.coverage, list.length);
+      c.coverage = redFlagsNeedPatient(list, mergeCoverage(c.coverage, out.value.coverage, list.length));
       const canHold = c.replies < hardOf(c) - 1;
       // Vague answers: each item gets at most MAX_CLARIFY follow-ups, counted here. While the model
       // is still asking, its reply carries the follow-up (the prompt asks for one per vague item).

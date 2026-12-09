@@ -178,3 +178,32 @@ test("a birth-date correction that matches exactly one other record: records re-
   assert.equal(c.inhouse!.coverage[2]!.answer, "patient said no", "the patient's own answer stays");
   assert.ok(c.front.notes.some((n) => /re-matched/.test(n)));
 });
+
+test("records never settle a red flag: a red-flag item marked 'records' is reopened; non-red-flag record items stay settled", async () => {
+  const { redFlagsNeedPatient, isRedFlagItem } = await import("../src/stagea/coverage.ts");
+  const list = ["blood pressure reading", "pregnancy or plans to conceive", "blood clots, stroke, heart attack, or a clotting disorder", "smoking"];
+  assert.deepEqual(list.map(isRedFlagItem), [false, true, true, false]);
+  const cov = redFlagsNeedPatient(list, mergeCoverage({}, [
+    { item: 1, state: "records", answer: "118/76 on 2026-10-02", negative: false },
+    { item: 2, state: "records", answer: "negative hCG 2025", negative: true },
+    { item: 3, state: "answered", answer: "no, never", negative: true },
+    { item: 4, state: "records", answer: "never smoker", negative: true },
+  ], list.length));
+  assert.equal(cov[1]!.state, "records");
+  assert.equal(cov[2]!.state, "not_asked", "an old pregnancy test does not answer pregnancy now");
+  assert.equal(cov[3]!.state, "answered", "the patient's own answer in this chat settles it");
+  assert.equal(cov[4]!.state, "records");
+  const t = answeredText(list, cov);
+  assert.ok(!/pregnancy/.test(t) && /clots/.test(t));
+});
+
+test("the intake read knows the sign-up first name and state (not asked again on their own)", async () => {
+  const { frontTurn } = await import("../src/intake/front.ts");
+  let seen = "";
+  const s = newFront();
+  await frontTurn(s, [{ role: "patient", text: "it burns when I pee" }], {
+    asOf: "2026-12-08T10:00:00-07:00", cfg: null, signUp: { name: "Mira", state: "UT" },
+    read: async ({ user }) => { seen = user; return { value: { language: "en", legalGiven: null, legalFamily: null, otherFamily: [], birthDate: null, zip: null, previousZips: [], phone: null, consent: "not_asked_yet", emergency: { present: false, what: "" }, wantsHuman: false, need: "", drafts: { askMissing: "A", askConsent: "B", recheck: "C", narrow: "D", urgent: "E" } } as never, costUsd: 0 }; },
+  });
+  assert.match(seen, /Sign-up info \(already known\): first name Mira, state UT/);
+});

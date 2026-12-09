@@ -51,6 +51,23 @@ export function mergeCoverage(prev: Coverage, next: CoverageIn[], items: number)
   return out;
 }
 
+/** Red-flag checklist items (the same kinds the interview prompt names: bleeding or spotting, clots or
+ *  stroke, cancer, chest pain, fever, pain, pregnancy). Read from OUR checklist wording, never from
+ *  patient text. */
+export const RED_FLAG_ITEM = /bleed|spotting|clot|stroke|cancer|chest pain|fever|pain|pregnan/i;
+export const isRedFlagItem = (item: string) => RED_FLAG_ITEM.test(item);
+
+/** Records never settle a red flag: only the patient's own answer in this chat does. A red-flag item the
+ *  model marked "records" is reopened as not_asked (the record itself still reaches the chart). */
+export function redFlagsNeedPatient(checklist: readonly string[], cov: Coverage): Coverage {
+  const out: Coverage = { ...cov };
+  for (const [k, e] of Object.entries(cov)) {
+    const item = checklist[Number(k) - 1];
+    if (item && e.state === "records" && isRedFlagItem(item)) out[Number(k)] = { ...e, state: "not_asked", answer: "" };
+  }
+  return out;
+}
+
 /** Items whose answer is vague and that may still get a follow-up. */
 export function vagueItems(cov: Coverage, items: number): number[] {
   const out: number[] = [];

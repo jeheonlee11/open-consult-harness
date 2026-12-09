@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { products } from "../src/catalog.ts";
 import { CHECKLIST, checklistFor, GLP1_PRODUCTS, hasChecklist, mustShowFor, tiersFor } from "../src/stagea/checklist.ts";
-import { backfill, clarifyQuestion, closedItems, coverageText, MAX_CLARIFY, mergeCoverage, noteClarified, vagueItems } from "../src/stagea/coverage.ts";
+import { backfill, clarifyQuestion, closedItems, coverageText, isRedFlagItem, MAX_CLARIFY, mergeCoverage, noteClarified, vagueItems } from "../src/stagea/coverage.ts";
 import { type ChatReport, inhouseTurn, fixedQuestion, HARD_TURNS, listOf, openInhouse } from "../src/stagea/flow.ts";
 import { withRecords } from "./public-cases.ts";
 
@@ -131,7 +131,7 @@ describe("vague answers: bounded follow-ups", () => {
     let n = 0;
     return { chat: async ({ system }: { system: string }) => ({ value: turn(++n, system), costUsd: 0 }) };
   };
-  const all = (c: ReturnType<typeof open>, over: Record<number, ReturnType<typeof e>> = {}) => listOf(c).map((_, i) => over[i + 1] ?? e(i + 1, "records"));
+  const all = (c: ReturnType<typeof open>, over: Record<number, ReturnType<typeof e>> = {}) => listOf(c).map((x, i) => over[i + 1] ?? (isRedFlagItem(x) ? e(i + 1, "answered", "no") : e(i + 1, "records")));
 
   it("the model tries to close on a vague answer: code asks once to be specific, then lets the consult finish", async () => {
     const c = open("coc-2");

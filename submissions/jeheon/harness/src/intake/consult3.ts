@@ -178,7 +178,7 @@ export async function turn3(c: R3Consult, text: string, deps: Deps = {}): Promis
 
   // 1. Front door.
   if (c.front.stage === "identify") {
-    const f = await frontTurn(c.front, c.lines, { asOf: c.start3.asOf, cfg, ...(deps.read ? { read: deps.read } : {}), ...(deps.now ? { now: deps.now } : {}), log });
+    const f = await frontTurn(c.front, c.lines, { asOf: c.start3.asOf, cfg, signUp: c.start3.patient, ...(deps.read ? { read: deps.read } : {}), ...(deps.now ? { now: deps.now } : {}), log });
     if (f.kind === "decided") return decide(c, f.reply, f.decision);
     if (f.kind === "reply") {
       // Out of turns while still identifying: hand off rather than decide blind.

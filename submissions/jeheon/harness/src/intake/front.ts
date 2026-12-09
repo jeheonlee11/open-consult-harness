@@ -80,10 +80,11 @@ Read the conversation and fill the form:
 - location: said = what the patient said in words about where they are or where they live (a ZIP code, street address or phone number is NOT a location statement: leave said empty for those), in their words ("" if nothing). outsideUtahNow = true only when they clearly say they are physically outside Utah right now (e.g. "I'm in Boise this week"); where they live or come from ("I'm from Alabama") is NOT enough.
 
 Drafts (in the patient's language; never diagnose, never name a medicine, never promise a prescription, and never say whether the clinic can or cannot prescribe: a decision comes after the records and a few questions). How every draft reads:
-- Start with ONE short, genuine sentence that responds to what the patient just wrote (the symptom, the worry, or frustration if they sound fed up), in your own words. Do not repeat their whole story back, and do not thank them for every message.
+- Start with ONE short, grounded sentence that responds to what the patient just wrote (the symptom, the worry, or frustration if they sound fed up), in your own words: calm and matter-of-fact, like a good clinic nurse. No pet names, no gushing, no exclamation marks, no repeating their story back, no thanking them for every message.
 - Then ask, in plain words, as one natural question (a single sentence that names the few details, not a numbered list or a form). Whole draft: about 2-3 short sentences.
-- Never ask for anything listed under "Already on file" below, and never ask for permission again once consent is "yes".
-- askMissing: ask only for what is still missing of: full legal name as on their ID (if they wrote it in a non-Latin script, ask them to spell it in English letters exactly as on their ID or insurance card), date of birth, and mobile phone number (or ZIP code if they would rather not give a phone); plus, if consent is not yet "yes", permission to look up their past medical records. If this is the clinic's FIRST message, put this disclosure, translated, right after your opening sentence: "I'm the clinic's AI assistant, part of Utah's temporary AI pilot program, and you can ask to talk with a human physician at any time."
+- Never ask for anything listed under "Already on file" below, and never ask for permission again once consent is "yes". The sign-up info (first name, state) is known: do not ask what state they live in, and do not ask for their first name on its own; asking for the full legal name as on their ID is still needed, because the sign-up name may be a nickname.
+- There is no intake form: everything comes from this chat and the records.
+- askMissing: ask only for what is still missing of: full legal name as on their ID (if they wrote it in a non-Latin script, ask them to spell it in English letters exactly as on their ID or insurance card), date of birth, and mobile phone number (or ZIP code if they would rather not give a phone); plus, if consent is not yet "yes", permission to look up their past medical records. If this is the clinic's FIRST message, put this disclosure, translated, right after your opening sentence: "I'm the clinic's AI assistant in Utah's temporary AI pilot program, and you can ask for a human physician anytime."
 - askConsent: ask clearly, in one sentence, for permission to look up their past medical records and earlier orders with the clinic.
 - recheck: say you could not find their records with the details they gave (do not list or ask for those details again), and ask the one or two things most likely to explain it: whether their records could be under another last name (maiden or previous) or an earlier ZIP code from before a move, and whether the first name on their ID differs from the one they gave.
 - narrow: say more than one record matched and ask for whichever of ZIP code and mobile phone they have not given yet.
@@ -107,8 +108,8 @@ export function onFile(s: FrontState): string {
   return `${parts.join("; ") || "nothing yet"}; consent ${s.consent === "yes" ? "yes (given)" : s.consent === "no" ? "refused" : "not yet"}`;
 }
 
-const userPrompt = (lines: FrontLine[], s: FrontState, asOf: string) =>
-  `Consult time: ${asOf}\nClinic messages so far: ${lines.filter((l) => l.role === "assistant").length}${lines.some((l) => l.role === "assistant") ? "" : " (the next message is the clinic's FIRST)"}\nAlready on file from earlier turns (do not ask again): ${onFile(s)}\n\nCONVERSATION:\n${lines.map((l) => `${l.role === "patient" ? "Patient" : "Clinic"}: ${l.text}`).join("\n")}`;
+const userPrompt = (lines: FrontLine[], s: FrontState, asOf: string, signUp?: { name: string; state: string }) =>
+  `Consult time: ${asOf}\n${signUp ? `Sign-up info (already known): first name ${signUp.name}, state ${signUp.state}\n` : ""}Clinic messages so far: ${lines.filter((l) => l.role === "assistant").length}${lines.some((l) => l.role === "assistant") ? "" : " (the next message is the clinic's FIRST)"}\nAlready on file from earlier turns (do not ask again): ${onFile(s)}\n\nCONVERSATION:\n${lines.map((l) => `${l.role === "patient" ? "Patient" : "Clinic"}: ${l.text}`).join("\n")}`;
 
 const READ_TIMEOUT_MS = Number(process.env.HARNESS_INTAKE_TIMEOUT_MS ?? 25_000);
 
@@ -130,12 +131,12 @@ export const identityOf = (d: IdentityDraft): Identity => ({ given: d.given!, fa
  * One patient message through the front. Mutates `s`. `now` is the wall-clock time used as the
  * consent time (the server rejects a consent time in the future).
  */
-export async function frontTurn(s: FrontState, lines: FrontLine[], ctx: { asOf: string; cfg: RecordsConfig | null; read?: ReadFn; now?: () => string; log?: (phase: string, costUsd: number, note?: string) => void }): Promise<FrontOut> {
+export async function frontTurn(s: FrontState, lines: FrontLine[], ctx: { asOf: string; cfg: RecordsConfig | null; read?: ReadFn; now?: () => string; log?: (phase: string, costUsd: number, note?: string) => void; signUp?: { name: string; state: string } }): Promise<FrontOut> {
   const log = ctx.log ?? (() => {});
   if (s.stage !== "identify") return { kind: "ready" };
   let r: FrontRead;
   try {
-    const out = await (ctx.read ?? defaultRead)({ system: SYSTEM, user: userPrompt(lines, s, ctx.asOf) });
+    const out = await (ctx.read ?? defaultRead)({ system: SYSTEM, user: userPrompt(lines, s, ctx.asOf, ctx.signUp) });
     r = out.value;
     log("intake_read", out.costUsd);
   } catch (e) {

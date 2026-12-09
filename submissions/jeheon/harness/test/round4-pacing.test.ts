@@ -40,7 +40,9 @@ const inesNow = P("r4-ines-1", "Ines", "Halloran", "1990-01-15", ["84010", "8477
 const inesA = P("r4-ines-a", "Ines", "Halloran", "1990-01-15", ["84770"], null);
 const inesB = P("r4-ines-b", "Ines", "Halloran", "1990-01-15", ["84770"], null);
 
-const dataset = { dataset: "r4", epic: { patients: [miraNow, miraOld, inesNow, inesA, inesB] }, inhouse: { patients: [] } };
+// A relative with the same name who shares the family phone, born on another day (for corrections).
+const miraRel = P("r4-mira-9", "Mira", "Castell", "1988-03-29", ["84321"], "801-555-0133");
+const dataset = { dataset: "r4", epic: { patients: [miraNow, miraOld, inesNow, inesA, inesB, miraRel] }, inhouse: { patients: [] } };
 const TOKEN = "r4-token-0123456789abcdef";
 const server = createRecordsServer(new Map([["r4", dataset as never]]), [{ name: "r4", token: TOKEN, dataset: "r4" }]);
 let base = "";
@@ -151,7 +153,7 @@ async function consultWithRecords(update: object | undefined) {
   return { c, next: (t: string) => turn3(c, t, deps) };
 }
 
-test("a birth-date correction after records were read hands off (records may be someone else's)", async () => {
+test("a birth-date correction that matches no record after records were read hands off", async () => {
   const { next } = await consultWithRecords({ legalGiven: null, legalFamily: null, otherFamily: [], birthDate: "1988-03-19", previousZips: [] });
   const out = await next("Sorry, my birthday is March 19, not the 9th.");
   assert.equal(out.decision?.outcome, "defer_to_physician");
@@ -162,4 +164,17 @@ test("an added maiden name after records were read is not a correction: the inte
   const { next } = await consultWithRecords({ legalGiven: null, legalFamily: null, otherFamily: ["Ostrova"], birthDate: null, previousZips: [] });
   const out = await next("My maiden name was Ostrova.");
   assert.equal(out.decision, null);
+});
+
+test("a birth-date correction that matches exactly one other record: records re-read, old record-settled items reopened", async () => {
+  const { c, next } = await consultWithRecords({ legalGiven: null, legalFamily: null, otherFamily: [], birthDate: "1988-03-29", previousZips: [] });
+  c.inhouse!.coverage[1] = { item: 1, state: "records", answer: "from the old record", negative: false };
+  c.inhouse!.coverage[2] = { item: 2, state: "answered", answer: "patient said no", negative: true };
+  const out = await next("Oops, I was born on the 29th.");
+  assert.equal(out.decision, null);
+  assert.deepEqual(c.front.found?.epic.map((e) => e.id), ["r4-mira-9"]);
+  assert.equal(c.front.draft.birthDate, "1988-03-29");
+  assert.equal(c.inhouse!.coverage[1], undefined, "record-settled item reopened");
+  assert.equal(c.inhouse!.coverage[2]!.answer, "patient said no", "the patient's own answer stays");
+  assert.ok(c.front.notes.some((n) => /re-matched/.test(n)));
 });

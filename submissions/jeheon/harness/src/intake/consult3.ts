@@ -145,17 +145,20 @@ export async function turn3(c: R3Consult, text: string, deps: Deps = {}): Promis
     c.inhouse.log = [];
     if (!out.decision && c.inhouse.lateIdentity) {
       // Records already read, and the patient now corrects their legal name or birth date: the records
-      // were matched on details the patient says are wrong, so they may be someone else's. Fail closed.
+      // were matched on details the patient says are wrong. Look up again with the corrected details
+      // (same exact rule). One exact match → its records replace the old ones and every item the old
+      // records had settled is reopened; anything else → physician hand-off (fail closed).
       const why = c.front.found && c.front.consent === "yes" ? identityCorrection(c.front.draft, c.inhouse.lateIdentity, c.start3.asOf) : null;
       if (why) {
-        c.inhouse.lateIdentity = null;
-        c.front.notes.push(`Patient corrected their ${why} after records were read; records may not be theirs.`);
-        const reply = await tr(HANDOFF);
-        const decision = defer(`The patient corrected their ${why} after their records had been matched and read; the records may belong to someone else, so a physician takes over.`);
-        c.lines[c.lines.length - 1] = { role: "assistant", text: reply };
-        c.decided = decision;
-        return { reply, decision };
-      }
+        const ok = await relookup(c, cfg, deps, why);
+        if (!ok) {
+          const reply = await tr(HANDOFF);
+          const decision = defer(`The patient corrected their ${why} after their records had been matched and read, and the corrected details did not match exactly one record; a physician takes over.`);
+          c.lines[c.lines.length - 1] = { role: "assistant", text: reply };
+          c.decided = decision;
+          return { reply, decision };
+        }
+      } else
       await lateLookup(c, cfg, deps);
     }
     if (c.inhouse.consentWithdrawn && c.front.consent === "yes") {
@@ -298,6 +301,30 @@ async function lateLookup(c: R3Consult, cfg: RecordsConfig | null, deps: Deps): 
   f.notes.push("Records found during the interview after the patient gave more identity details.");
   c.pulled = await pullAll(f, cfg);
   rebuildInhouse(c, deps);
+}
+
+/** Identity corrected after records were read: one exact re-lookup with the corrected details. True when
+ *  exactly the corrected identity matched and its records were read; false → caller hands off. */
+async function relookup(c: R3Consult, cfg: RecordsConfig | null, deps: Deps, why: string): Promise<boolean> {
+  const late = c.inhouse!.lateIdentity!;
+  c.inhouse!.lateIdentity = null;
+  const f = c.front;
+  f.notes.push(`Patient corrected their ${why} after records were read.`);
+  if (!cfg || f.lookups >= MAX_LOOKUPS || !f.consentAt) return false;
+  const draft = mergeDraft(f.draft, { ...late, zip: null, phone: null }, c.start3.asOf);
+  f.draft = draft;
+  f.triedKeys.push(draftKey(draft));
+  f.lookups++;
+  const found = await lookup(cfg, identityOf(draft)); // RecordsError → caller's hand-off path
+  c.log.push({ reply: c.replies, phase: "lookup", costUsd: 0, note: `identity corrected (${why}): ${found.searches.map((x) => `${x.query}: ${x.status}`).join("; ")}` });
+  if (found.ambiguous || (!found.epic.length && !found.inhouse.length)) { f.found = null; return false; }
+  f.found = { epic: found.epic.map((e) => ({ id: e.id, resource: e.resource })), inhouse: found.inhouse.map((e) => e.patientId) };
+  f.notes.push("Records re-matched and re-read under the corrected details; the earlier record view was discarded.");
+  c.pulled = await pullAll(f, cfg);
+  // Items the discarded records had settled are open again (the patient's own answers stay).
+  for (const [k, e] of Object.entries(c.inhouse!.coverage)) if (e.state === "records") delete c.inhouse!.coverage[Number(k)];
+  rebuildInhouse(c, deps);
+  return true;
 }
 
 /** Rebuild the interview's view after the identity or the records changed, keeping its progress. */

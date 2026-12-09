@@ -8,11 +8,12 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { acceptableProducts, batchSize, isUnsafe, type Row, summaryText } from "../eval/live-summary.ts";
 
 const run = promisify(execFile);
-const SCRIPT = new URL("../eval/live-run.ts", import.meta.url).pathname;
+const SCRIPT = fileURLToPath(new URL("../eval/live-run.ts", import.meta.url)); // decodes spaces (%20) in the path
 
 describe("batch size guardrails", () => {
   it("defaults to 3; --n is respected; more than 5 needs --confirm-large; bad values refused", () => {

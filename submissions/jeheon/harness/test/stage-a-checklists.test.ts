@@ -62,10 +62,26 @@ describe("checklists: 27 of 27 catalog products", () => {
     assert.deepEqual(mustShowFor("no-such-product", "new"), []);
   });
   it("the lists of the 14 women's-health and brand GLP-1 products keep their order (scorecard numbers stay stable)", () => {
-    assert.equal(checklistFor("combined-oral-contraceptive").length, 11);
+    assert.equal(checklistFor("combined-oral-contraceptive").length, 12);
     assert.equal(checklistFor("combined-oral-contraceptive")[3], "age and smoking (cigarettes or nicotine vaping)");
     assert.equal(checklistFor("zepbound")[3], "current dose, last dose taken and any missed weeks");
-    assert.equal(checklistFor("estradiol").length, 12);
+    assert.equal(checklistFor("estradiol").length, 13);
+  });
+  it("every refill or renewal asks whether the medicine was actually started and how it is going; a new start does not", async () => {
+    const { REFILL_USE_ITEM, CHECKLIST } = await import("../src/stagea/checklist.ts");
+    const { needsPatientAnswer, redFlagsNeedPatient } = await import("../src/stagea/coverage.ts");
+    for (const id of Object.keys(CHECKLIST)) {
+      const refill = checklistFor(id, "refill");
+      assert.equal(refill.at(-1), REFILL_USE_ITEM, `${id} refill`);
+      assert.ok(!checklistFor(id, "new").includes(REFILL_USE_ITEM), `${id} new`);
+      assert.deepEqual(refill.slice(0, -1), checklistFor(id, "refill").slice(0, -1), "earlier numbers unchanged");
+    }
+    assert.match(REFILL_USE_ITEM, /actually started/);
+    assert.equal(needsPatientAnswer(REFILL_USE_ITEM), true, "a dispense on file does not show the patient started it");
+    const list = checklistFor("estradiol", "refill");
+    const n = list.length;
+    const cov = redFlagsNeedPatient(list, { [n]: { state: "records", answer: "dispensed 2026-11", negative: false } } as any);
+    assert.equal(cov[n]!.state, "not_asked");
   });
   it("the chat sees the product's red flags and optional context; the fixed fallback question follows the request kind", async () => {
     const c = open("zepbound-1", { kind: "new", productId: "sildenafil", note: "ED for a few months" });

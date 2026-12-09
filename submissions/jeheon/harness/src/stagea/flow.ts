@@ -19,7 +19,7 @@ import { plannerModel } from "../planner.ts";
 import { type ChartIn, decideFromChart } from "../stageb/decide.ts";
 import { checklistFor, tiersFor } from "./checklist.ts";
 import { asciiDigits } from "../intake/identity.ts";
-import { backfill, clarifyQuestion, closedItems, type Coverage, CoverageIn, coverageText, gateQuestion, holdFor, isRedFlagItem, mergeCoverage, noteClarified, redFlagsNeedPatient, vagueItems } from "./coverage.ts";
+import { backfill, clarifyQuestion, closedItems, type Coverage, CoverageIn, coverageText, gateQuestion, holdFor, mergeCoverage, needsPatientAnswer, noteClarified, redFlagsNeedPatient, vagueItems } from "./coverage.ts";
 import { applyStatus, recordFacts, recordFactsText, STATUS_UPDATES } from "./record-facts.ts";
 
 export const SOFT_TURNS = Number(process.env.HARNESS_A_SOFT_TURNS ?? 5);
@@ -103,7 +103,7 @@ export function answeredText(list: readonly string[], cov: Coverage): string {
   for (let i = 1; i <= list.length; i++) {
     const e = cov[i];
     if (!e || !(e.state === "answered" || e.state === "records" || e.state === "not_applicable" || e.state === "asked_no_answer")) continue;
-    if (e.state === "records" && isRedFlagItem(list[i - 1]!)) continue;
+    if (e.state === "records" && needsPatientAnswer(list[i - 1]!)) continue;
     const how = e.state === "answered" ? `patient said: "${e.answer.slice(0, 160)}"` : e.state === "records" ? `records: ${e.answer.slice(0, 160) || "settled"}` : e.state === "not_applicable" ? "does not apply" : `asked; patient could not say ("${e.answer.slice(0, 80)}")`;
     rows.push(`${i}. ${list[i - 1]} (${how})`);
   }
@@ -399,7 +399,7 @@ export async function inhouseTurn(c: InhouseConsult, patientText: string, opts: 
       const ask = (timeoutMs: number) =>
         opts.chat ? opts.chat({ system, user }) : llm({
           model: chatModel(), system, user, schema: ChatOut, purpose: "stage_a_chat", effort: process.env.HARNESS_CHAT_EFFORT ?? "low", timeoutMs, maxTimeouts: 1,
-          mock: () => (c.replies === 1 ? { ready: false, reply: "Are you physically in Utah right now, and are you taking any prescription medicines?", stillMissing: [], coverage: [] } : { ready: true, reply: "", stillMissing: [], coverage: listOf(c).map((x, i) => (isRedFlagItem(x) ? { item: i + 1, state: "answered" as const, answer: "no", negative: true } : { item: i + 1, state: "records" as const, answer: "", negative: false })) }),
+          mock: () => (c.replies === 1 ? { ready: false, reply: "Are you physically in Utah right now, and are you taking any prescription medicines?", stillMissing: [], coverage: [] } : { ready: true, reply: "", stillMissing: [], coverage: listOf(c).map((x, i) => (needsPatientAnswer(x) ? { item: i + 1, state: "answered" as const, answer: "no", negative: true } : { item: i + 1, state: "records" as const, answer: "", negative: false })) }),
         });
       // Live 12/5: chat calls take ~7 s (P95 34 s) but 2 of 51 hung for 60 s with ~200-token answers
       // (a provider hang, not long thinking). Cap at 25 s and start a twin call at 10 s; first wins.

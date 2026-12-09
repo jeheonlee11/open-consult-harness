@@ -343,10 +343,15 @@ for (const id of GLP1_PRODUCTS) {
 
 export type RequestKind = "new" | "refill";
 
+/** Every refill, renewal or dose change: a medicine on file or dispensed is not proof it is being
+ *  taken (live 12/9: a renewal was charted as current use although the box was never opened).
+ *  Appended last so earlier item numbers stay stable. */
+export const REFILL_USE_ITEM = "for a refill: whether the patient has actually started this medicine (or only has it at home), and how it is going (dose, missed doses, side effects)";
+
 /** The questions the interview must ask (numbered in this order everywhere: prompt, scorecard, gate). */
 export function checklistFor(productId: string, kind: RequestKind = "refill"): string[] {
   const list = (kind === "new" ? NEW_START[productId] : undefined) ?? CHECKLIST[productId];
-  return [...COMMON, ...(list ?? ["the facts the product label requires before prescribing"])];
+  return [...COMMON, ...(list ?? ["the facts the product label requires before prescribing"]), ...(kind === "refill" ? [REFILL_USE_ITEM] : [])];
 }
 
 export const hasChecklist = (productId: string) => !!CHECKLIST[productId] && !!TIERS[productId];

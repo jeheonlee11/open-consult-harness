@@ -56,6 +56,10 @@ export function mergeCoverage(prev: Coverage, next: CoverageIn[], items: number)
  *  patient text. */
 export const RED_FLAG_ITEM = /bleed|spotting|clot|stroke|cancer|chest pain|fever|pain|pregnan/i;
 export const isRedFlagItem = (item: string) => RED_FLAG_ITEM.test(item);
+/** Items only the patient can settle: red flags, and whether a refilled medicine is really being
+ *  taken (a dispense or an active order on file does not show the patient started it). */
+const USE_ITEM = /actually started this medicine/i;
+export const needsPatientAnswer = (item: string) => isRedFlagItem(item) || USE_ITEM.test(item);
 
 /** Records never settle a red flag: only the patient's own answer in this chat does. A red-flag item the
  *  model marked "records" is reopened as not_asked (the record itself still reaches the chart). */
@@ -63,7 +67,7 @@ export function redFlagsNeedPatient(checklist: readonly string[], cov: Coverage)
   const out: Coverage = { ...cov };
   for (const [k, e] of Object.entries(cov)) {
     const item = checklist[Number(k) - 1];
-    if (item && e.state === "records" && isRedFlagItem(item)) out[Number(k)] = { ...e, state: "not_asked", answer: "" };
+    if (item && e.state === "records" && needsPatientAnswer(item)) out[Number(k)] = { ...e, state: "not_asked", answer: "" };
   }
   return out;
 }

@@ -441,3 +441,43 @@ describe("9. one sympathy line per consult; short endings (no label teaching), f
     assert.match(src, /Never explain how the product, its strength or its label works/);
   });
 });
+
+// =====================================================================================
+describe("10. grouping: up to 3 closely related items share one question, never unrelated topics", async () => {
+  const { questionGroups, GROUP_MAX } = await import("../src/stagea/flow.ts");
+  const { checklistFor, CHECKLIST } = await import("../src/stagea/checklist.ts");
+  it("every product: groups hold 2-3 open items, one topic each (warning symptoms OR medicines), never pregnancy, location or age", () => {
+    for (const id of Object.keys(CHECKLIST)) for (const kind of ["new", "refill"] as const) {
+      const l = checklistFor(id, kind);
+      for (const g of questionGroups(l, {})) {
+        assert.ok(g.length >= 2 && g.length <= GROUP_MAX, `${id}: ${g}`);
+        const items = g.map((i) => l[i - 1]!);
+        assert.ok(items.every((x) => !/pregnan|utah|18 or older/i.test(x)), `${id}: ${items}`);
+        const meds = items.map((x) => /medicine|drugs?\b|allerg|warfarin|lithium|nitrate|interact/i.test(x) && !/fever|pain|bleed/i.test(x));
+        assert.ok(meds.every(Boolean) || meds.every((m) => !m), `${id} mixes topics: ${items.join(" | ")}`);
+      }
+    }
+  });
+  it("answered items leave the group; a group shrinks below 2 → no group line at all", () => {
+    const l = checklistFor("sti-treatment", "new");
+    const g = questionGroups(l, {});
+    const flags = g.find((x) => x.some((i) => /fever/.test(l[i - 1]!)))!;
+    assert.ok(flags.length >= 2);
+    const cov = Object.fromEntries(flags.slice(1).map((i) => [i, { state: "answered", answer: "no", negative: true }]));
+    assert.ok(!questionGroups(l, cov as never).some((x) => x.includes(flags[0]!)));
+  });
+  it("the BV warning-symptom item asks fever, belly pain and deep pain during sex in one item (one question)", () => {
+    const l = checklistFor("bv-treatment", "new");
+    assert.ok(l.some((x) => /fever, pelvic or belly pain, deep pain during sex, or sores/.test(x)));
+  });
+  it("the interview prompt shows the groups and keeps 'one topic per message'", async () => {
+    const { d } = deps([{ legalGiven: "Tess", legalFamily: "Varga", birthDate: "1994-02-14", phone: "4355550122", consent: "yes" }], [{}], T({ productId: "sti-treatment" }));
+    let sys = "";
+    const chat = { chat: async ({ system }: { system: string }) => { sys = system; return { value: { ready: false, reply: "Q", stillMissing: [], coverage: [] } as never, costUsd: 0 }; } };
+    const c = open("Tess");
+    await toInterview(c, { ...d, chat } as never, "Tess Varga 1994-02-14 4355550122 yes");
+    await turn3(c, "my partner tested positive", { ...d, chat } as never);
+    assert.match(sys, /One topic per message/);
+    assert.match(sys, /ITEMS THAT CAN SHARE ONE QUESTION[^]*- items \d+, \d+/);
+  });
+});

@@ -402,3 +402,42 @@ describe("8. turn 1 in the patient's language, with the Utah AI-pilot disclosure
     assert.equal((await turn3(open("Tess"), "crushing chest pain", e.d)).reply, "URGENT");
   });
 });
+
+// =====================================================================================
+describe("9. one sympathy line per consult; short endings (no label teaching), feedback line kept", () => {
+  it("prompts: sympathy only in the first message; later intake drafts and every interview turn are told not to repeat it", async () => {
+    let frontSystem = "";
+    await frontTurn(newFront(), [{ role: "patient", text: "hi" }], { asOf: "2026-12-08T10:00:00-07:00", cfg: null, read: async ({ system }) => { frontSystem = system; return { value: read({}), costUsd: 0 }; } });
+    assert.match(frontSystem, /only sympathy line of the whole consult/);
+    const { d } = deps([{ legalGiven: "Tess", legalFamily: "Varga", birthDate: "1994-02-14", phone: "4355550122", consent: "yes" }], [{}]);
+    let chatSystem = "";
+    const c = open("Tess");
+    await toInterview(c, { ...d, chat: { chat: async ({ system }: { system: string }) => { chatSystem = system; return { value: { ready: false, reply: "Q", stillMissing: [], coverage: [] } as never, costUsd: 0 }; } } } as never, "Tess Varga 1994-02-14 4355550122 yes");
+    await turn3(c, "it burns", { ...d, chat: { chat: async ({ system }: { system: string }) => { chatSystem = system; return { value: { ready: false, reply: "Q", stillMissing: [], coverage: [] } as never, costUsd: 0 }; } } } as never);
+    assert.match(chatSystem, /never open with another apology or sympathy line/);
+  });
+  it("ending: one reason sentence, at most 2 one-sentence points, no questions or label lectures", async () => {
+    const { finalReply, FINAL_MAX_POINTS } = await import("../src/stagea/flow.ts");
+    const rx = { catalogItemId: "metformin", strength: "ER 500 mg", form: "tablet", route: "oral", sig: "Take 1 tablet by mouth once daily with the evening meal.", quantity: 30, daysSupply: 30, refills: 2 };
+    const long = "x".repeat(260) + ".";
+    const t = finalReply({ outcome: "prescribe", prescription: rx as never, needs: [], confidence: 0.9, rationale: "r" },
+      [long, "Could you tell us how often you change it?", "Take it with food. It reduces stomach upset a lot over time.", "Stop before contrast dye scans.", "A fourth point."],
+      "Your labs fit PCOS with normal kidney function. Metformin helps insulin and cycles. More text here.");
+    const bullets = t.split("\n").filter((l) => l.startsWith("- "));
+    assert.equal(bullets.length, FINAL_MAX_POINTS);
+    assert.deepEqual(bullets, ["- Take it with food.", "- Stop before contrast dye scans."]);
+    assert.match(t, /Your labs fit PCOS with normal kidney function\.\n/);
+    assert.doesNotMatch(t, /Metformin helps insulin|xxxx|\?/);
+    assert.ok(t.split(/\s+/).length < 80, `${t.split(/\s+/).length} words`);
+  });
+  it("sentence cut works in Chinese too", async () => {
+    const { firstSentences } = await import("../src/stagea/flow.ts");
+    assert.equal(firstSentences("请说明您是否已经开始贴用。贴片上的数字表示每日释放率。", 1), "请说明您是否已经开始贴用。");
+  });
+  it("the Stage B prompt asks for one reason sentence and 1-2 short points, never label explanations", async () => {
+    const src = readFileSync(new URL("../src/stageb/decide.ts", import.meta.url), "utf8");
+    assert.match(src, /patientReason: ONE plain sentence/);
+    assert.match(src, /counselingPoints: 1-2 points, ONE short sentence each/);
+    assert.match(src, /Never explain how the product, its strength or its label works/);
+  });
+});

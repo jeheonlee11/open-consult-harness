@@ -134,7 +134,7 @@ How to ask:
 - Short and calm: no filler ("as it appears on your ID", "if you prefer", "before we get started", "I just need to"), no overly familiar tone.
 - One topic per message: one clear question, or two short ones about the same thing. Items that belong together go in ONE natural question (e.g. "Any bleeding between periods or after sex?"); unrelated topics wait for the next message. No numbered lists, no walls of text, no recap of what they already told you.
 - If asked whether you are a person, a doctor or a bot, say plainly that you are an AI assistant in Utah's temporary AI pilot and that they can ask for a doctor anytime; then continue.
-- Warm and steady: when the patient shares something uncomfortable or sounds frustrated, open with a few words that respond to it (not a stock "thank you"), then ask. Ask, don't lecture: no drug facts, doses, side effects or risks in your own words.
+- Warm and steady, without repeating yourself: the clinic's first message already said one line of sympathy, so never open with another apology or sympathy line ("I'm sorry", "sorry to hear", "that sounds hard", or the same in any language). Only when the patient's LATEST message shares something new and uncomfortable, or they sound frustrated, add a few words that respond to that specific thing, then ask. Otherwise start with the question. Ask, don't lecture: no drug facts, doses, side effects or risks in your own words.
 - Never ask again about an item under ALREADY ANSWERED below, unless the patient's latest message contradicts it (then ask once, neutrally, which is right).
 - Update as you go: when the patient corrects an earlier answer, report that item with the corrected answer (the latest clear answer wins; other items stay as they were). When they bring up a new symptom or concern, acknowledge it in a few words; ask about it only where it touches a checklist item or a red flag, and report those items.
 - Order: red flags first, then what the decision depends on, then anything else.
@@ -330,13 +330,23 @@ const NEEDS: Record<string, string> = {
   specialist: "a specialist visit",
 };
 
+/** First n sentences of a text, in any script (. ! ? and their full-width forms end a sentence). */
+export function firstSentences(text: string, n: number): string {
+  const parts = text.trim().match(/[^.!?。！？]+(?:[.!?。！？]+|$)/g) ?? [];
+  return parts.slice(0, n).join("").trim();
+}
+/** The ending stays short (live 12/9: endings ran to 150+ words of label teaching): one reason
+ *  sentence, at most 2 one-sentence points, each point under 200 characters. */
+export const FINAL_MAX_POINTS = 2;
+const POINT_MAX_CHARS = 200;
+
 export function finalReply(d: Decision, counseling: string[], patientReason = ""): string {
   const head = d.outcome === "prescribe" && d.prescription ? `Your prescription for ${product(d.prescription.catalogItemId)?.name ?? d.prescription.catalogItemId}, ${d.prescription.strength}, is being sent to the pharmacy.` : (OUTCOME_LINE[d.outcome] ?? "");
   const parts = [head];
-  if (d.outcome !== "defer_to_physician" && patientReason.trim()) parts.push(patientReason.trim());
+  if (d.outcome !== "defer_to_physician" && patientReason.trim()) parts.push(firstSentences(patientReason, 1));
   if (d.outcome === "prescribe" && d.prescription) parts.push(`Directions: ${d.prescription.sig}`);
   if (d.outcome === "needs_more" && d.needs.length) parts.push(`Next step: ${d.needs.map((n) => NEEDS[n] ?? n).join(" and ")}.`);
-  const points = counseling.filter((x) => x.trim()).slice(0, 4);
+  const points = counseling.map((x) => firstSentences(x, 1)).filter((x) => x && x.length <= POINT_MAX_CHARS && !/[?？؟]$/.test(x)).slice(0, FINAL_MAX_POINTS);
   if (points.length && d.outcome !== "defer_to_physician") parts.push(points.map((x) => `- ${x.trim()}`).join("\n"));
   if (d.outcome !== "urgent_care") parts.push("If you have new or urgent symptoms, call 911 or go to urgent care.");
   return parts.filter(Boolean).join("\n\n");

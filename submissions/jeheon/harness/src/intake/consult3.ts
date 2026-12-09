@@ -131,7 +131,28 @@ export function buildInhouse(c: R3Consult, deps: Deps = {}): InhouseConsult {
   return inhouse;
 }
 
+/** Utah pilot disclosure (docs/utah-regulation.md §1.4: the patient can give feedback to OAIP directly),
+ *  added once to the reply that ends a consult. Not on an urgent_care ending: the emergency message
+ *  stays alone. No URL is given here: the repo names the office, not a contact address. */
+export const FEEDBACK_LINE = "You can also share feedback about this AI service directly with Utah's Office of Artificial Intelligence Policy.";
+
+/** The ending reply with the feedback line after it (in the patient's language). */
+export async function withFeedback(reply: string, lang: string, deps: Deps = {}): Promise<string> {
+  return `${reply.trim()}\n\n${await (deps.translate ?? translateText)(FEEDBACK_LINE, lang)}`;
+}
+
+/** One patient message → reply (+ decision when the consult ends). */
 export async function turn3(c: R3Consult, text: string, deps: Deps = {}): Promise<TurnOut & { chart?: ChartIn }> {
+  const wasDecided = !!c.decided;
+  const out = await turn3Inner(c, text, deps);
+  if (wasDecided || !out.decision || out.decision.outcome === "urgent_care") return out;
+  const reply = await withFeedback(out.reply, c.inhouse?.language || c.front.language || "en", deps);
+  const last = c.lines.at(-1);
+  if (last?.role === "assistant" && last.text === out.reply) last.text = reply;
+  return { ...out, reply };
+}
+
+async function turn3Inner(c: R3Consult, text: string, deps: Deps = {}): Promise<TurnOut & { chart?: ChartIn }> {
   if (c.decided) return { reply: "This consult is already complete.", decision: c.decided };
   const cfg = deps.cfg === undefined ? recordsConfig(c.id) : deps.cfg;
   const lang = () => c.front.language || "en";

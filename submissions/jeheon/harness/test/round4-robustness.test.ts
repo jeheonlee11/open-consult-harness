@@ -299,3 +299,33 @@ describe("6. web/index.html: parses, uses the real /v1/converse fields, keeps no
     assert.doesNotMatch(js, /outcome\s*=(?!=)/, "the page never sets a decision itself");
   });
 });
+
+// =====================================================================================
+describe("7. closing disclosure: feedback to Utah's AI policy office, once, in the patient's language", () => {
+  it("a hand-off ending carries the feedback line once (translated); a later message does not repeat it", async () => {
+    const { FEEDBACK_LINE } = await import("../src/intake/consult3.ts");
+    const { d } = deps([{ language: "es", wantsHuman: true }], [{}]);
+    const c = open("Lucía");
+    const out = await turn3(c, "quiero hablar con un médico", d);
+    assert.equal(out.decision?.outcome, "defer_to_physician");
+    assert.ok(out.reply.endsWith(`[es] ${FEEDBACK_LINE}`));
+    assert.equal(out.reply.split(FEEDBACK_LINE).length - 1, 1);
+    assert.equal(c.lines.at(-1)!.text, out.reply, "the transcript holds what the patient saw");
+    assert.ok(!(await turn3(c, "gracias", d)).reply.includes(FEEDBACK_LINE));
+    assert.match(FEEDBACK_LINE, /Office of Artificial Intelligence Policy/);
+  });
+  it("an urgent_care ending stays the emergency message alone", async () => {
+    const { FEEDBACK_LINE } = await import("../src/intake/consult3.ts");
+    const { d } = deps([{ emergency: { present: true, what: "chest pain" } }], [{}]);
+    const out = await turn3(open("Tess"), "crushing chest pain right now", d);
+    assert.equal(out.decision?.outcome, "urgent_care");
+    assert.ok(!out.reply.includes(FEEDBACK_LINE));
+  });
+  it("/v1/converse decided answers carry it too (hand-offs from the API layer included)", async () => {
+    const { FEEDBACK_LINE } = await import("../src/intake/consult3.ts");
+    const { d } = deps([{ wantsHuman: true }], [{}]);
+    const r = await converse3({ timeZone: "America/Denver", patient: { name: "Tess", state: "UT" }, messages: [{ role: "patient", text: "a human please" }], asOf: "2026-12-08T10:00:00-07:00" }, d);
+    assert.equal(r.status, "decided");
+    assert.ok(r.reply.endsWith(FEEDBACK_LINE));
+  });
+});

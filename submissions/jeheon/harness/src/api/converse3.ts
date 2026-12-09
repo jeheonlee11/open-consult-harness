@@ -18,7 +18,7 @@ import { defer, type Decision } from "../contract.ts";
 import type { ChartIn } from "../stageb/decide.ts";
 import { ItemState } from "../stagea/coverage.ts";
 import { inhouseTurn } from "../stagea/flow.ts";
-import { alreadyAnswered, buildInhouse, type Deps, openR3, type R3Consult, turn3 } from "../intake/consult3.ts";
+import { alreadyAnswered, buildInhouse, withFeedback, type Deps, openR3, type R3Consult, turn3 } from "../intake/consult3.ts";
 import { FrontState, identityOf, pullAll } from "../intake/front.ts";
 import { lookup, recordsConfig } from "../intake/records-client.ts";
 import { BadRequest, checkTurns, Message, toTurns } from "./converse.ts";
@@ -75,10 +75,10 @@ export async function converse3(input: Converse3In, deps: Deps = {}): Promise<Co
       if (st.front.found && st.front.consent === "yes") {
         if (!cfg) throw new Error("records server not configured");
         const again = await lookup(cfg, identityOf(st.front.draft));
-        if (again.ambiguous) return done({ reply: HANDOFF, decision: defer("Patient lookup became ambiguous on resume; handed to a physician.") });
+        if (again.ambiguous) return done({ reply: await withFeedback(HANDOFF, st?.front.language || "en", deps), decision: defer("Patient lookup became ambiguous on resume; handed to a physician.") });
         // Records the earlier turns were built on can no longer be found (details changed, or a server fault):
         // never continue as if the patient had no records.
-        if (!again.epic.length && !again.inhouse.length) return done({ reply: HANDOFF, decision: defer("Records found earlier in this consult could not be found again on resume; handed to a physician.") });
+        if (!again.epic.length && !again.inhouse.length) return done({ reply: await withFeedback(HANDOFF, st?.front.language || "en", deps), decision: defer("Records found earlier in this consult could not be found again on resume; handed to a physician.") });
         c.front.found = { epic: again.epic.map((e) => ({ id: e.id, resource: e.resource })), inhouse: again.inhouse.map((e) => e.patientId) };
       }
       c.pulled = await pullAll(c.front, cfg);
@@ -101,7 +101,7 @@ export async function converse3(input: Converse3In, deps: Deps = {}): Promise<Co
     // The pulled records stay out of the state on purpose (see the header).
     return { status: "ask", reply: out.reply, state, turn: c.replies, costUsd: c.log.reduce((a, l) => a + l.costUsd, 0), ms: Date.now() - t0, alreadyAnswered: alreadyAnswered(c) };
   } catch (e) {
-    return done({ reply: HANDOFF, decision: defer(`The harness could not process this consult (${e instanceof Error ? e.message.slice(0, 120) : String(e)}); handed to a physician.`) }, ["exception: handed off"]);
+    return done({ reply: await withFeedback(HANDOFF, st?.front.language || "en", deps), decision: defer(`The harness could not process this consult (${e instanceof Error ? e.message.slice(0, 120) : String(e)}); handed to a physician.`) }, ["exception: handed off"]);
   }
 }
 

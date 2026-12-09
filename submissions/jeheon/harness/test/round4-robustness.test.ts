@@ -314,6 +314,18 @@ describe("6. web/index.html: parses, uses the real /v1/converse fields, keeps no
     assert.match(js, /class="typing"><span><\/span><span><\/span><span><\/span><\/div>/);
     assert.doesNotMatch(html, /writing…|up to ~3 minutes/);
   });
+  it("desktop drawer: starts closed, an edge tab (> / <) and [ or Ctrl/Cmd+B toggle it, the narrow-screen Panels button stays, nothing stored", () => {
+    assert.match(html, /<body class="drawer-closed">/);
+    assert.match(html, /<button id="drawerTab"[^>]*>&gt;<\/button>/);
+    assert.match(html, /transition:grid-template-columns/);
+    assert.match(js, /open \? "<" : ">"/);
+    assert.match(js, /e\.metaKey \|\| e\.ctrlKey/);
+    assert.match(js, /e\.key === "\[" && !typing/);
+    assert.match(js, /\$\("sideToggle"\)\.onclick/);
+    for (const id of ["example", "load", "ctx", "pacing", "answered", "lookup", "restart"]) assert.match(html, new RegExp(`id="${id}"`), id);
+    // The open/closed state is deliberately not remembered: the page keeps nothing in the browser.
+    assert.doesNotMatch(js, /localStorage|sessionStorage/);
+  });
   it("compact sidebar: no intro blurb or sample label, one header line 'Name · ST · Mon D, YYYY', short ledger title, no Consent row, no most-questions stat", () => {
     assert.doesNotMatch(html, /A thin client on|Sample patient \(organizer|ctxSummary|not asked again|Most questions in one reply|muted">Consent</);
     assert.match(html, /Already answered \(<span id="answeredN">/);

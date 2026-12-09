@@ -13,7 +13,7 @@
 *{box-sizing:border-box}
 input[type=checkbox]{accent-color:var(--green)}
 html,body{height:100%}
-body{margin:0;background:var(--canvas);color:var(--ink);font:14.5px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:grid;grid-template-columns:260px minmax(0,1fr);height:100vh;overflow:hidden}
+body{--side-w:260px;margin:0;background:var(--canvas);color:var(--ink);font:14.5px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:grid;grid-template-columns:var(--side-w) minmax(0,1fr);height:100vh;overflow:hidden;transition:grid-template-columns .25s ease}
 button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 14px;border-radius:999px;cursor:pointer;transition:background .15s}
 button:hover:not(:disabled){background:#f7f5ef}
 button.primary{background:var(--green);border-color:var(--green);color:var(--green-ink)}
@@ -49,6 +49,13 @@ aside{background:var(--side);border-right:1px solid var(--line);overflow-y:auto;
 .chartlist .lbl{font-weight:600}.chartlist .src{color:var(--muted);font-size:11.5px}
 pre{white-space:pre-wrap;font-size:11.5px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px;max-height:260px;overflow:auto}
 #sideToggle{display:none}
+/* Desktop drawer: the sidebar slides closed to 0 width; the tab rides its edge. */
+body.drawer-closed{grid-template-columns:0 minmax(0,1fr)}
+body.drawer-closed aside{overflow:hidden;padding-left:0;padding-right:0;border-right-color:transparent;visibility:hidden}
+aside{transition:padding .25s ease,visibility .25s}
+#drawerTab{position:fixed;top:50%;left:var(--side-w);transform:translate(-50%,-50%);z-index:5;width:22px;height:44px;padding:0;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--muted);font-size:14px;line-height:1;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.06);transition:left .25s ease}
+#drawerTab:hover{color:var(--ink)}
+body.drawer-closed #drawerTab{left:11px}
 
 /* ---------- main chat ---------- */
 main{display:flex;flex-direction:column;min-width:0;height:100vh}
@@ -76,6 +83,9 @@ main{display:flex;flex-direction:column;min-width:0;height:100vh}
 
 /* ---------- narrow screens: sidebar collapses above the chat ---------- */
 @media (max-width:860px){
+  #drawerTab{display:none}
+  body.drawer-closed{grid-template-columns:1fr}
+  body.drawer-closed aside{visibility:visible;padding:18px 16px 28px;overflow:visible}
   body{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr);height:auto;min-height:100vh;overflow:auto}
   aside{border-right:0;border-bottom:1px solid var(--line);max-height:none}
   aside.collapsed .sec{display:none}
@@ -86,7 +96,8 @@ main{display:flex;flex-direction:column;min-width:0;height:100vh}
 }
 </style>
 </head>
-<body>
+<body class="drawer-closed">
+<button id="drawerTab" aria-controls="side" aria-expanded="false" title="Show panels ([ or Ctrl/Cmd+B)">&gt;</button>
 <aside id="side" class="collapsed">
   <div class="brand"><b>Consult tester</b><span class="row" style="flex:0 0 auto"><button id="sideToggle" class="small">Panels</button><button id="restart" disabled>New session</button></span></div>
 
@@ -296,6 +307,21 @@ $("usePasted").onclick = () => {
 };
 $("restart").onclick = () => state.context && !state.busy && setContext(state.context, state.opening, state.tester);
 $("sideToggle").onclick = () => $("side").classList.toggle("collapsed");
+/** Desktop drawer: starts closed every load (nothing is stored in the browser). */
+function setDrawer(open) {
+  document.body.classList.toggle("drawer-closed", !open);
+  $("drawerTab").textContent = open ? "<" : ">";
+  $("drawerTab").setAttribute("aria-expanded", String(open));
+  $("drawerTab").title = `${open ? "Hide" : "Show"} panels ([ or Ctrl/Cmd+B)`;
+}
+$("drawerTab").onclick = () => setDrawer(document.body.classList.contains("drawer-closed"));
+document.addEventListener("keydown", (e) => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+  if ((e.key === "b" || e.key === "B") && (e.metaKey || e.ctrlKey) || (e.key === "[" && !typing && !e.metaKey && !e.ctrlKey && !e.altKey)) {
+    e.preventDefault();
+    setDrawer(document.body.classList.contains("drawer-closed"));
+  }
+});
 $("send").onclick = send;
 $("text").addEventListener("input", autosize);
 $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });

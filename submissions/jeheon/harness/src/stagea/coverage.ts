@@ -94,7 +94,7 @@ export function closedItems(cov: Coverage, items: number): number[] {
 export function clarifyQuestion(checklist: readonly string[], cov: Coverage, items: number[]): string {
   const parts = items.map((i) => ({ item: checklist[i - 1], said: cov[i]?.answer ?? "" })).filter((x) => !!x.item).map((x) => `${itemLabel(x.item!)}${x.said ? ` (you said "${x.said}")` : ""}`);
   // One sentence, no bullet list: the patient answers in one go, or says they don't know.
-  return parts.length ? `I want to be sure the doctor gets this right. Could you be more specific about ${joinList(parts)}? A number, a rough date, or a clear yes or no is perfect, and "I don't know" is fine too.` : "";
+  return parts.length ? `Could you be more specific about ${joinList(parts)}? A number, a rough date, or a yes or no works, and "I don't know" is fine.` : "";
 }
 
 /** "a", "a and b", "a, b and c" (code-written copy stays one sentence). */

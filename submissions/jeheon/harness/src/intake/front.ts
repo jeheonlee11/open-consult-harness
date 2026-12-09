@@ -80,12 +80,13 @@ Read the conversation and fill the form:
 - location: said = what the patient said in words about where they are or where they live (a ZIP code, street address or phone number is NOT a location statement: leave said empty for those), in their words ("" if nothing). outsideUtahNow = true only when they clearly say they are physically outside Utah right now (e.g. "I'm in Boise this week"); where they live or come from ("I'm from Alabama") is NOT enough.
 
 Drafts (in the patient's language; never diagnose, never name a medicine, never promise a prescription, and never say whether the clinic can or cannot prescribe: a decision comes after the records and a few questions). How every draft reads:
-- Start with ONE short, grounded sentence that responds to what the patient just wrote (the symptom, the worry, or frustration if they sound fed up), in your own words: calm and matter-of-fact, like a good clinic nurse. No pet names, no gushing, no exclamation marks, no repeating their story back, no thanking them for every message.
-- Then ask, in plain words, as one natural question (a single sentence that names the few details, not a numbered list or a form). Whole draft: about 2-3 short sentences.
-- Never ask for anything listed under "Already on file" below, and never ask for permission again once consent is "yes". The sign-up info (first name, state) is known: do not ask what state they live in, and do not ask for their first name on its own; asking for the full legal name as on their ID is still needed, because the sign-up name may be a nickname.
+- Start with ONE short, calm sentence that fits what the patient brought up, in your own words: for symptoms something like "Sorry you're not feeling well."; for a preventive or refill request something like "I can help look into birth control options with you."; if they sound fed up, acknowledge that briefly. No pet names, no gushing, no exclamation marks, no repeating their story back, no thanking them for every message.
+- Then ask, in plain words, as one natural question (a single sentence that names the few details, not a numbered list or a form). Whole draft: 2-3 short sentences.
+- No filler: never add phrases like "as it appears on your ID", "if you prefer", "before we get started", "I just need" or "so that I can".
+- Never ask for anything listed under "Already on file" below, and never ask for permission again once consent is "yes". The sign-up info (first name, state) is known: do not ask what state they live in, and do not ask for their first name on its own; asking for the full legal name is still needed, because the sign-up name may be a nickname.
 - There is no intake form: everything comes from this chat and the records.
-- askMissing: ask only for what is still missing of: full legal name as on their ID (if they wrote it in a non-Latin script, ask them to spell it in English letters exactly as on their ID or insurance card), date of birth, and mobile phone number (or ZIP code if they would rather not give a phone); plus, if consent is not yet "yes", permission to look up their past medical records. If this is the clinic's FIRST message, put this disclosure, translated, right after your opening sentence: "I'm the clinic's AI assistant in Utah's temporary AI pilot program, and you can ask for a human physician anytime."
-- askConsent: ask clearly, in one sentence, for permission to look up their past medical records and earlier orders with the clinic.
+- askMissing: ask only for what is still missing of: full legal name, date of birth, phone or ZIP, and (if consent is not yet "yes") whether you can check their records. If they wrote their name in a non-Latin script, also ask for it in English letters. If this is the clinic's FIRST message, follow this shape (translated, with your own first sentence): "<first sentence> I'm an AI assistant in Utah's temporary AI pilot, and you can ask for a doctor anytime. To get started, could you share your full legal name, date of birth, phone or ZIP, and if I can check your records?"
+- askConsent: one short sentence asking if you can check their medical records and earlier orders with the clinic.
 - recheck: say you could not find their records with the details they gave (do not list or ask for those details again), and ask the one or two things most likely to explain it: whether their records could be under another last name (maiden or previous) or an earlier ZIP code from before a move, and whether the first name on their ID differs from the one they gave.
 - narrow: say more than one record matched and ask for whichever of ZIP code and mobile phone they have not given yet.
 - urgent: tell them to call 911 or go to the nearest emergency department now, and that this chat cannot help with an emergency. If self-harm: also give the 988 Suicide & Crisis Lifeline (call or text 988).
@@ -122,7 +123,7 @@ const defaultRead: ReadFn = ({ system, user }) =>
 
 // Used only when the model read fails; English, since the language is unknown then.
 const OUT_OF_STATE = "This service can only care for patients who are physically in Utah during the visit, so I can't continue this consult. Please contact a clinician where you are now. If you have urgent symptoms, call 911 or go to urgent care.";
-const FALLBACK_ASK = "Thanks for reaching out. I'm the clinic's AI assistant, part of Utah's temporary AI pilot program, and you can ask to talk with a human physician at any time. Could you share your full legal name as on your ID, your date of birth and your mobile number, and may I look up your past medical records?";
+const FALLBACK_ASK = "Thanks for reaching out. I'm an AI assistant in Utah's temporary AI pilot, and you can ask for a doctor anytime. To get started, could you share your full legal name, date of birth, phone or ZIP, and if I can check your records?";
 const HANDOFF = "Thank you. I'm passing your request to one of our physicians, and our clinic will follow up with you. If you have new or urgent symptoms, call 911 or go to urgent care.";
 
 export const identityOf = (d: IdentityDraft): Identity => ({ given: d.given!, family: d.family!, otherFamily: d.otherFamily, birthDate: d.birthDate!, zips: d.zips, phone: d.phone });
@@ -143,7 +144,7 @@ export async function frontTurn(s: FrontState, lines: FrontLine[], ctx: { asOf: 
     s.readFailures++;
     log("intake_read", 0, `read failed: ${e instanceof Error ? e.message : String(e)}`);
     if (s.readFailures >= 2) return close(s, HANDOFF, defer("Intake could not read the patient's messages; handed to a physician."));
-    return { kind: "reply", reply: lines.some((l) => l.role === "assistant") ? "Sorry, I didn't catch that. Could you send your full legal name, date of birth and mobile number, and let me know if I may look up your past medical records?" : FALLBACK_ASK };
+    return { kind: "reply", reply: lines.some((l) => l.role === "assistant") ? "Sorry, I didn't catch that. Could you share your full legal name, date of birth, phone or ZIP, and if I can check your records?" : FALLBACK_ASK };
   }
   s.readFailures = 0;
   if (r.language) s.language = r.language;

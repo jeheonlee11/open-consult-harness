@@ -220,19 +220,20 @@ describe("4. already-answered, red flags, stateless converse, disclosure", () =>
     const s = newFront();
     const out = await frontTurn(s, [{ role: "patient", text: "hi" }], { asOf: "2026-12-08T10:00:00-07:00", cfg: null, read: async () => { throw new Error("model down"); } });
     assert.equal(out.kind, "reply");
-    if (out.kind === "reply") { assert.match(out.reply, /AI assistant/); assert.match(out.reply, /human physician/); assert.doesNotMatch(out.reply, /physicians? (review|approve|check)/i); }
+    if (out.kind === "reply") { assert.match(out.reply, /AI assistant in Utah's temporary AI pilot/); assert.match(out.reply, /ask for a doctor anytime/); assert.doesNotMatch(out.reply, /physicians? (review|approve|check)/i); }
   });
   it("the prompts carry the disclosure (turn 1) and the 'are you a bot?' answer (any turn)", async () => {
     let sys = "";
     await frontTurn(newFront(), [{ role: "patient", text: "hi" }], { asOf: "2026-12-08", cfg: null, read: async ({ system }) => { sys = system; return { value: read({}) as never, costUsd: 0 }; } });
-    assert.match(sys, /AI assistant in Utah's temporary AI pilot program, and you can ask for a human physician anytime/);
+    assert.match(sys, /I'm an AI assistant in Utah's temporary AI pilot, and you can ask for a doctor anytime\. To get started, could you share your full legal name, date of birth, phone or ZIP, and if I can check your records\?/);
+    assert.doesNotMatch(sys, /physicians? (review|approve)/i);
     let chatSys = "";
     const { d } = deps([{ legalGiven: "Tess", legalFamily: "Varga", birthDate: "1994-02-14", phone: "4355550122", consent: "yes" }], [{}]);
     d.chat = { chat: async ({ system }: { system: string }) => { chatSys = system; return { value: { ready: false, reply: "Q", stillMissing: [], coverage: [] } as never, costUsd: 0 }; } } as never;
     const c = open("Tess");
     await toInterview(c, d, "Tess Varga 1994-02-14 4355550122 yes");
     await turn3(c, "are you a doctor or a bot?", d);
-    assert.match(chatSys, /If asked whether you are a person, a doctor or a bot, say plainly that you are the clinic's AI assistant/);
+    assert.match(chatSys, /If asked whether you are a person, a doctor or a bot, say plainly that you are an AI assistant/);
   });
 });
 

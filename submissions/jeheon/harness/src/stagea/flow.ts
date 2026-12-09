@@ -26,7 +26,7 @@ export const SOFT_TURNS = Number(process.env.HARNESS_A_SOFT_TURNS ?? 5);
 export const HARD_TURNS = Number(process.env.HARNESS_A_HARD_TURNS ?? 7);
 
 export const DISCLOSURE =
-  "Hi, I'm the clinic's AI assistant, part of Utah's temporary AI pilot program. You can ask to talk with a human physician at any time.";
+  "Hi, I'm an AI assistant in Utah's temporary AI pilot, and you can ask for a doctor anytime.";
 
 type Line = { role: "patient" | "assistant"; text: string };
 export type InhouseConsult = {
@@ -131,8 +131,9 @@ language: ISO 639-1 code of the language the patient's LATEST message is written
 emergency: present=true only when the patient's latest message shows signs that need emergency care now (chest pain, trouble breathing, fainting, severe allergic reaction, heavy bleeding, a sudden severe headache or one with vision loss, weakness or trouble speaking, severe abdominal or pelvic pain, high fever with back or flank pain, pregnancy with severe pain or bleeding, thoughts of suicide or self-harm), whether or not it is about this request; say what. Otherwise leave it out.
 identityUpdate: only when the patient's latest message gives identity details (legal first or last name, another last name their records may be under, a previous ZIP code, or birth date as YYYY-MM-DD), copied exactly as written; otherwise leave it out.${c.replies === 1 && c.introduced ? "\nYour reply comes right after a short line that already acknowledged the patient and restated their need: do not thank, greet or restate it again; start with your question." : ""}
 How to ask:
+- Short and calm: no filler ("as it appears on your ID", "if you prefer", "before we get started", "I just need to"), no overly familiar tone.
 - One topic per message: one clear question, or two short ones about the same thing. Items that belong together go in ONE natural question (e.g. "Any bleeding between periods or after sex?"); unrelated topics wait for the next message. No numbered lists, no walls of text, no recap of what they already told you.
-- If asked whether you are a person, a doctor or a bot, say plainly that you are the clinic's AI assistant and that they can ask for a human physician at any time; then continue.
+- If asked whether you are a person, a doctor or a bot, say plainly that you are an AI assistant in Utah's temporary AI pilot and that they can ask for a doctor anytime; then continue.
 - Warm and steady: when the patient shares something uncomfortable or sounds frustrated, open with a few words that respond to it (not a stock "thank you"), then ask. Ask, don't lecture: no drug facts, doses, side effects or risks in your own words.
 - Never ask again about an item under ALREADY ANSWERED below, unless the patient's latest message contradicts it (then ask once, neutrally, which is right).
 - Update as you go: when the patient corrects an earlier answer, report that item with the corrected answer (the latest clear answer wins; other items stay as they were). When they bring up a new symptom or concern, acknowledge it in a few words; ask about it only where it touches a checklist item or a red flag, and report those items.

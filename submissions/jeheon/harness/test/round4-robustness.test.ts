@@ -641,3 +641,27 @@ describe("14. one sympathy line per consult, enforced by code in any language", 
     assert.match(tri, /confirm is ONE short sentence that says what happens next .* with no apology or sympathy/);
   });
 });
+
+// =====================================================================================
+describe("15. background history: 2-3 closely related items may share one question", async () => {
+  const { questionGroups, GROUP_MAX } = await import("../src/stagea/flow.ts");
+  const { checklistFor, CHECKLIST } = await import("../src/stagea/checklist.ts");
+  const { isRedFlagItem } = await import("../src/stagea/coverage.ts");
+  it("UTI: past infections/antibiotics and kidney disease are one history group; pregnancy and location stay alone", () => {
+    const l = checklistFor("uti-treatment", "new");
+    const h = questionGroups(l, {}).find((g) => g.some((i) => /UTIs in the last year/.test(l[i - 1]!)));
+    assert.ok(h, "history group");
+    assert.deepEqual(h!.map((i) => l[i - 1]), ["UTIs in the last year and antibiotics in the last 3 months", "kidney disease"]);
+  });
+  it("every product: no group over 3, no red-flag history item (clots, cancer, bleeding), no lab or reading mixed into history", () => {
+    for (const id of Object.keys(CHECKLIST)) for (const kind of ["new", "refill"] as const) {
+      const l = checklistFor(id, kind);
+      for (const g of questionGroups(l, {})) {
+        assert.ok(g.length <= GROUP_MAX);
+        const items = g.map((i) => l[i - 1]!);
+        const isHistory = !items.some((x) => /medicine|allerg|fever|pain|bleed|discharge|sores?/i.test(x));
+        if (isHistory) for (const x of items) { assert.ok(!isRedFlagItem(x), `${id}: ${x}`); assert.doesNotMatch(x, /eGFR|reading|result/, `${id}: ${x}`); }
+      }
+    }
+  });
+});

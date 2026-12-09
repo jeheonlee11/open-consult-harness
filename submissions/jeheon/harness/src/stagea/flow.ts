@@ -19,7 +19,7 @@ import { plannerModel } from "../planner.ts";
 import { type ChartIn, decideFromChart } from "../stageb/decide.ts";
 import { checklistFor, tiersFor } from "./checklist.ts";
 import { asciiDigits } from "../intake/identity.ts";
-import { backfill, clarifyQuestion, closedItems, type Coverage, CoverageIn, coverageText, gateQuestion, holdFor, mergeCoverage, needsPatientAnswer, noteClarified, redFlagsNeedPatient, vagueItems } from "./coverage.ts";
+import { backfill, clarifyQuestion, closedItems, type Coverage, CoverageIn, coverageText, gateQuestion, holdFor, isRedFlagItem, mergeCoverage, needsPatientAnswer, noteClarified, redFlagsNeedPatient, vagueItems } from "./coverage.ts";
 import { applyStatus, recordFacts, recordFactsText, STATUS_UPDATES } from "./record-facts.ts";
 
 export const SOFT_TURNS = Number(process.env.HARNESS_A_SOFT_TURNS ?? 5);
@@ -125,17 +125,21 @@ export function answeredText(list: readonly string[], cov: Coverage): string {
 }
 
 /** Topics whose open items can share ONE natural question (code picks them from the item wording, so
- *  the grouping is the same for every product): warning symptoms, and medicines/allergies. Pregnancy,
- *  location, age and history stay their own topics. At most 3 items per group; never mixed. */
+ *  the grouping is the same for every product): warning symptoms, medicines/allergies, and background
+ *  history (past episodes, long-term conditions). Pregnancy, location and age stay their own topics,
+ *  and history items that are red flags (clots, cancer, bleeding) are never folded into a group.
+ *  At most 3 items per group; never mixed. */
 const SYMPTOM_FLAG = /fever|bleed|spotting|pain|sores?\b|discharge|vomit/i;
 const MEDS = /medicine|medicines|drugs?\b|allerg|warfarin|lithium|nitrate|interact/i;
+const HISTORY = /in the last (year|12 months|3 months)|episodes|diabetes|immune|kidney|liver disease|sleep apnea|eating disorder|pancreatitis|gallbladder|weight-related conditions/i;
 export const GROUP_MAX = 3;
 export function questionGroups(list: readonly string[], cov: Coverage): number[][] {
   const open = (i: number) => { const e = cov[i]; return !e || e.state === "not_asked"; };
   const pick = (re: RegExp, not?: RegExp) => list.map((x, k) => k + 1).filter((i) => open(i) && re.test(list[i - 1]!) && !(not && not.test(list[i - 1]!)) && !/pregnan|utah|18 or older/i.test(list[i - 1]!));
   const flags = pick(SYMPTOM_FLAG, MEDS).filter((i) => !/^(symptoms|pattern|acne|when )/i.test(list[i - 1]!));
   const meds = pick(MEDS, /side effect|disease/i).filter((i) => !flags.includes(i));
-  return [flags, meds].filter((g) => g.length >= 2).map((g) => g.slice(0, GROUP_MAX));
+  const history = pick(HISTORY, /medicine|medicines|drugs?\b|allerg|warfarin|lithium|nitrate|interact|eGFR|reading|result|level\b/i).filter((i) => !flags.includes(i) && !meds.includes(i) && !isRedFlagItem(list[i - 1]!));
+  return [flags, meds, history].filter((g) => g.length >= 2).map((g) => g.slice(0, GROUP_MAX));
 }
 function groupsText(list: readonly string[], cov: Coverage): string {
   const g = questionGroups(list, cov);
@@ -165,7 +169,7 @@ emergency: present=true only when the patient's latest message shows signs that 
 identityUpdate: only when the patient's latest message gives identity details (legal first or last name, another last name their records may be under, a previous ZIP code, or birth date as YYYY-MM-DD), copied exactly as written; otherwise leave it out.${c.replies === 1 && c.introduced ? "\nYour reply comes right after a short line that already acknowledged the patient and restated their need: do not thank, greet or restate it again; start with your question." : ""}
 How to ask:
 - Short and calm: no filler ("as it appears on your ID", "if you prefer", "before we get started", "I just need to"), no overly familiar tone.
-- One topic per message: one clear question, or two short ones about the same thing. Up to 3 closely related items go in ONE natural question (e.g. "Any fever, belly pain, or deep pain during sex?" or "Any other medicines, like warfarin or lithium?"); the list under ITEMS THAT CAN SHARE ONE QUESTION shows which ones. Unrelated topics wait for the next message. No numbered lists, no walls of text, no recap of what they already told you.
+- One topic per message: one clear question, or two short ones about the same thing. Up to 3 closely related items go in ONE natural question (e.g. "Any fever, belly pain, or deep pain during sex?", "Any other medicines, like warfarin or lithium?" or "Any bladder infections or antibiotics this past year, or kidney problems?"); the list under ITEMS THAT CAN SHARE ONE QUESTION shows which ones. Unrelated topics wait for the next message. No numbered lists, no walls of text, no recap of what they already told you.
 - If asked whether you are a person, a doctor or a bot, say plainly that you are an AI assistant in Utah's temporary AI pilot and that they can ask for a doctor anytime; then continue.
 - Warm and steady, without repeating yourself: the clinic's first message already said one line of sympathy, so never open with another apology or sympathy line ("I'm sorry", "sorry to hear", "that sounds hard", or the same in any language). Start with the question; when the patient's latest message shares something hard or they sound frustrated, show it by how you phrase the question (plain, calm, specific), not with a separate sympathy sentence. Ask, don't lecture: no drug facts, doses, side effects or risks in your own words.
 - Never ask again about an item under ALREADY ANSWERED below, unless the patient's latest message contradicts it (then ask once, neutrally, which is right).

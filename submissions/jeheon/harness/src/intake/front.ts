@@ -76,7 +76,7 @@ Read the conversation and fill the form:
 - birthDate: YYYY-MM-DD, only for a full date the patient stated (latest correction wins). Null otherwise.
 - zip: current 5-digit ZIP. previousZips: earlier ZIPs they mention (e.g. after a move).
 - phone: mobile number as digits.
-- consent: "yes" only if the LATEST patient message clearly agrees to the clinic looking up their medical records; "no" if they refuse; "unclear" if they answered the request ambiguously; "not_asked_yet" if it was never asked.
+- consent: "yes" only if the LATEST patient message clearly agrees to the clinic looking up their medical records; a yes that comes with a question or a condition about it ("yes, but why do you need it?", "sí, pero ¿para qué?", "可以，但为什么？") is still "yes" (answer their question in the next draft). "no" only if they clearly refuse; "unclear" if they answered the request ambiguously; "not_asked_yet" if it was never asked.
 - emergency: present=true only for signs that need emergency care now (chest pain, trouble breathing, fainting, severe allergic reaction, heavy bleeding, severe pain, high fever with back/flank pain, pregnancy with severe pain or bleeding, thoughts of suicide or self-harm). Say what.
 - wantsHuman: the patient asks for a human clinician.
 - need: everything they have asked for so far, as ONE short summary in plain English, in their own terms (it replaces the last one). No diagnosis, no drug names they did not say.

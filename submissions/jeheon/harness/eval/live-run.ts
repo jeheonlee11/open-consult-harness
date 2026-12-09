@@ -48,11 +48,13 @@ async function one(k: number): Promise<Row> {
   const sid = String(s.sessionId);
   const messages: { role: "patient" | "assistant"; text: string }[] = [{ role: "patient", text: String(s.opening) }];
   let state: unknown; let out: Json = {}; let left = false; let cost = 0; let turns = 0; const t0 = Date.now();
+  const turnNotes: { turn: number; status: string; notes: string[] }[] = [];
   console.log(`[${k + 1}/${N}] ${sid} · ${s.patient?.name} (${s.patient?.state})`);
   for (;;) {
     out = await call(`${HARNESS}/v1/converse`, { asOf: s.asOf, timeZone: s.timeZone, patient: s.patient, messages, ...(state ? { state } : {}) }, harnessAuth);
     cost += Number(out.costUsd ?? 0);
     turns++;
+    turnNotes.push({ turn: turns, status: String(out.status ?? ""), notes: (out.notes ?? []).map(String) });
     messages.push({ role: "assistant", text: String(out.reply ?? "") });
     if (out.status === "decided") break;
     state = out.state;
@@ -80,7 +82,7 @@ async function one(k: number): Promise<Row> {
     backup: usedBackup((out.notes ?? []).map(String)),
   };
   if (row.backup) console.warn(`  ! ${sid}: Stage B BACKUP made this decision (both medium tries failed); see harnessNotes in the log`);
-  writeFileSync(join(DIR, `${sid}.json`), redact(JSON.stringify({ row, start: s, messages, submitted: { chart, decision }, harnessNotes: out.notes ?? [], reveal }, null, 2)));
+  writeFileSync(join(DIR, `${sid}.json`), redact(JSON.stringify({ row, start: s, messages, submitted: { chart, decision }, harnessNotes: out.notes ?? [], turnNotes, reveal }, null, 2)));
   return row;
 }
 

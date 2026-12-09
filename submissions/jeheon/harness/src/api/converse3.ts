@@ -45,7 +45,7 @@ const State3 = z.object({
 type State3 = z.infer<typeof State3>;
 
 export type Converse3Out =
-  | { status: "ask"; reply: string; state: State3; turn: number; costUsd: number; ms: number; alreadyAnswered: string[] }
+  | { status: "ask"; reply: string; state: State3; turn: number; costUsd: number; ms: number; alreadyAnswered: string[]; notes: string[] }
   | { status: "decided"; reply: string; chart: ChartIn | null; decision: Decision; turn: number; costUsd: number; ms: number; notes: string[] };
 
 const HANDOFF = "Thank you. I'm passing your request to one of our physicians, and our clinic will follow up with you. If you have new or urgent symptoms, call 911 or go to urgent care.";
@@ -69,9 +69,12 @@ export async function converse3(input: Converse3In, deps: Deps = {}): Promise<Co
     ({ status: "decided", reply: out.reply, chart: out.chart ?? c.chart ?? null, decision: out.decision, turn: c.replies, costUsd: c.log.reduce((a, l) => a + l.costUsd, 0), ms: Date.now() - t0, notes: [...notes, ...c.log.map((l) => (l.note ? `${l.phase}: ${l.note}` : "")).filter(Boolean)] });
 
   try {
-    if (st?.product && st.front.stage === "ready") {
-      // Resume the interview: find the patient again (exact rule), re-read with the stored consent.
-      c.product = st.product;
+    // Resume after the front door finished: find the patient again (exact rule) and re-read with the
+    // stored consent. Live 12/9 (check2): this ran only once a product was settled, so a consult still
+    // in triage's clarifying question lost its records on the next message (found was stripped to
+    // empty lists and nothing re-read them) and went on as if the patient had none.
+    if (st && st.front.stage === "ready") {
+      if (st.product) c.product = st.product;
       if (st.front.found && st.front.consent === "yes") {
         if (!cfg) throw new Error("records server not configured");
         const again = await lookup(cfg, identityOf(st.front.draft));
@@ -82,6 +85,9 @@ export async function converse3(input: Converse3In, deps: Deps = {}): Promise<Co
         c.front.found = { epic: again.epic.map((e) => ({ id: e.id, resource: e.resource })), inhouse: again.inhouse.map((e) => e.patientId) };
       }
       c.pulled = await pullAll(c.front, cfg);
+      c.log.push({ reply: c.replies, phase: "records", costUsd: 0, note: `re-read on resume: epic ${c.pulled.epic.length} id(s), ${c.pulled.epic.reduce((n, e) => n + e.resources.length, 0)} rows, ${c.pulled.journeys.length} journey(s)` });
+    }
+    if (st?.product && st.front.stage === "ready") {
       c.lines.push({ role: "patient", text: turns.at(-1)!.text });
       const inhouse = buildInhouse(c, deps);
       c.lines.pop();
@@ -99,7 +105,7 @@ export async function converse3(input: Converse3In, deps: Deps = {}): Promise<Co
       ...(c.inhouse ? { coverage: c.inhouse.coverage, gated: c.inhouse.gated, chatFallbacks: c.inhouse.chatFallbacks } : {}),
     };
     // The pulled records stay out of the state on purpose (see the header).
-    return { status: "ask", reply: out.reply, state, turn: c.replies, costUsd: c.log.reduce((a, l) => a + l.costUsd, 0), ms: Date.now() - t0, alreadyAnswered: alreadyAnswered(c) };
+    return { status: "ask", reply: out.reply, state, turn: c.replies, costUsd: c.log.reduce((a, l) => a + l.costUsd, 0), ms: Date.now() - t0, alreadyAnswered: alreadyAnswered(c), notes: c.log.map((l) => (l.note ? `${l.phase}: ${l.note}` : "")).filter(Boolean) };
   } catch (e) {
     return done({ reply: await withFeedback(HANDOFF, st?.front.language || "en", deps), decision: defer(`The harness could not process this consult (${e instanceof Error ? e.message.slice(0, 120) : String(e)}); handed to a physician.`) }, ["exception: handed off"]);
   }

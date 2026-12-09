@@ -571,3 +571,40 @@ describe("12. web loading word: picked on the page from the patient's message, d
     assert.doesNotMatch((js.match(/function startVerbs[\s\S]*?\n}\n/)?.[0] ?? ""), /api\(|fetch\(|state\.(carry|messages|done)\s*=/);
   });
 });
+
+// =====================================================================================
+describe("13. records survive triage's clarifying question across stateless turns (live 12/9, Spanish 'sí, pero ¿para qué?')", () => {
+  for (const [lang, yesBut] of [["es", "Sí, puede revisar mi expediente, pero ¿para qué lo necesita?"], ["en", "Yes you can check, but why do you need my records?"], ["zh", "可以查看我的记录，但是为什么需要？"]] as const) {
+    it(`${lang}: identity + a yes-with-a-question, triage asks one clarifying question, the next turn still has the records`, async () => {
+      const { d } = deps([{ language: lang }, { language: lang, legalGiven: "Lucía", legalFamily: "Moreno", birthDate: "1991-06-02", zip: "84601", consent: "yes" }], [{}]);
+      const prompts: string[] = [];
+      let n = 0;
+      const triage = async ({ user }: { system: string; user: string }) => {
+        prompts.push(user);
+        return { value: (n++ === 0 ? T({ outcome: "clarify", productId: null as never, question: "¿Cómo es la molestia?" }) : T({ outcome: "out_of_scope", productId: null as never, reason: "lump needs an exam" })) as never, costUsd: 0 };
+      };
+      const base = { timeZone: "America/Denver", patient: { name: "Lucía", state: "UT" }, asOf: "2026-12-08T10:00:00-07:00" };
+      const msgs: { role: "patient" | "assistant"; text: string }[] = [{ role: "patient", text: "Hola, tengo una molestia ahí abajo" }];
+      const r1 = await converse3({ ...base, messages: msgs }, { ...d, triage } as never);
+      assert.equal(r1.status, "ask");
+      msgs.push({ role: "assistant", text: r1.reply }, { role: "patient", text: `Lucía Moreno, 1991-06-02, 84601. ${yesBut}` });
+      const r2 = await converse3({ ...base, messages: msgs, state: (r1 as { state: unknown }).state as never }, { ...d, triage } as never);
+      assert.equal(r2.status, "ask", "triage asked its clarifying question");
+      assert.ok((r2 as { notes: string[] }).notes.some((x) => /^lookup: .*match/.test(x)), "matched on this turn");
+      msgs.push({ role: "assistant", text: r2.reply }, { role: "patient", text: "Una bolita al lado izquierdo" });
+      const r3 = await converse3({ ...base, messages: msgs, state: (r2 as { state: unknown }).state as never }, { ...d, triage } as never);
+      assert.equal(r3.status, "decided");
+      assert.ok((r3 as { notes: string[] }).notes.some((x) => /^records: re-read on resume: epic 1 id/.test(x)), JSON.stringify((r3 as { notes: string[] }).notes));
+      assert.equal(prompts.length, 2);
+      const recs = (u: string) => (u.match(/RECORDS:\n[\s\S]*?(?=\n\n[A-Z ]+:|\nCONVERSATION|$)/)?.[0] ?? "");
+      assert.match(recs(prompts[0]!), /Lucía Moreno \(epic Patient\.name\)/);
+      assert.equal(recs(prompts[1]!), recs(prompts[0]!), "turn 3's triage sees the same records as turn 2's");
+    });
+  }
+  it("the intake prompt reads a yes with a question as yes, and 'no' only as a clear refusal", async () => {
+    let system = "";
+    await frontTurn(newFront(), [{ role: "patient", text: "hi" }], { asOf: "2026-12-08T10:00:00-07:00", cfg: null, read: async ({ system: s }) => { system = s; return { value: read({}), costUsd: 0 }; } });
+    assert.match(system, /a yes that comes with a question or a condition about it .* is still "yes"/);
+    assert.match(system, /"no" only if they clearly refuse/);
+  });
+});

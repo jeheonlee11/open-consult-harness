@@ -65,7 +65,7 @@ export async function converse3(input: Converse3In, deps: Deps = {}): Promise<Co
   if (st) { c.front = structuredClone(st.front); c.clarifications = st.clarifications; }
   const cfg = deps.cfg === undefined ? recordsConfig() : deps.cfg;
   const done = (out: { reply: string; decision: Decision; chart?: ChartIn | null }, notes: string[] = []): Converse3Out =>
-    ({ status: "decided", reply: out.reply, chart: out.chart ?? c.chart ?? null, decision: out.decision, turn: c.replies + 1, costUsd: c.log.reduce((a, l) => a + l.costUsd, 0), ms: Date.now() - t0, notes: [...notes, ...c.log.map((l) => (l.note ? `${l.phase}: ${l.note}` : "")).filter(Boolean)] });
+    ({ status: "decided", reply: out.reply, chart: out.chart ?? c.chart ?? null, decision: out.decision, turn: c.replies, costUsd: c.log.reduce((a, l) => a + l.costUsd, 0), ms: Date.now() - t0, notes: [...notes, ...c.log.map((l) => (l.note ? `${l.phase}: ${l.note}` : "")).filter(Boolean)] });
 
   try {
     if (st?.product && st.front.stage === "ready") {

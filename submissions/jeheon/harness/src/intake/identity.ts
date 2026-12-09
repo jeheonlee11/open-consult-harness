@@ -29,6 +29,9 @@ export const IntakeRead = z.object({
   wantsHuman: z.boolean(),
   /** The patient's need in plain English (symptoms, what they want), empty if none yet. */
   need: z.string(),
+  /** What the patient said about where they are or live, in their words ("" if nothing), and whether
+   *  they clearly said they are physically outside Utah RIGHT NOW (where they live does not count). */
+  location: z.object({ said: z.string(), outsideUtahNow: z.boolean() }).optional(),
   /** Next clinic message in the patient's language (see the prompt for what it must ask). */
   reply: z.string(),
 });

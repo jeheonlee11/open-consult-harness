@@ -97,6 +97,7 @@ function decide(c: R3Consult, reply: string, d: Decision): TurnOut & { chart?: C
 export function intakeChart(c: R3Consult): ChartIn {
   const facts: ChartIn["facts"] = [];
   if (c.front.need.length) facts.push({ label: "Reason for visit", value: c.front.need.join("; "), source: "conversation", date: c.start3.asOf.slice(0, 10), status: "patient-reported", quote: c.start3.opening });
+  if (c.front.locationSaid) facts.push({ label: "Location (patient's words during intake)", value: c.front.locationSaid, source: "conversation", date: c.start3.asOf.slice(0, 10), status: "patient-reported", quote: c.front.locationSaid });
   for (const n of c.pulled?.notes ?? c.front.notes) facts.push({ label: "Records lookup", value: n, source: "records server", date: c.start3.asOf.slice(0, 10), status: "current", quote: "" });
   return { facts, conflicts: [] };
 }

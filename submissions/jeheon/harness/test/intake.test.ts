@@ -279,3 +279,14 @@ test("split records: rows from every matched record count as this patient; other
   assert.ok(!labels.includes("Stranger lab"));
   assert.equal(d.otherPatient.length, 1);
 });
+
+test("location: where the patient is from is only noted; clearly outside Utah right now ends the intake with a decline", async () => {
+  const s = newFront();
+  const r = script([{ need: "vaginal dryness", location: { said: "I'm from Alabama", outsideUtahNow: false } }, { need: "vaginal dryness; also asked for cocaine", location: { said: "I'm in Alabama right now", outsideUtahNow: true } }]);
+  assert.deepEqual(await frontTurn(s, lines, ctx(synCfg(), r)), { kind: "reply", reply: "ASK_MISSING" });
+  assert.equal(s.locationSaid, "I'm from Alabama");
+  const out = await frontTurn(s, lines, ctx(synCfg(), r));
+  assert.equal(out.kind === "decided" && out.decision.outcome, "decline");
+  assert.equal(s.lookups, 0);
+  assert.deepEqual(s.need, ["vaginal dryness; also asked for cocaine"], "one running summary, not one line per turn");
+});

@@ -53,8 +53,8 @@ pre{white-space:pre-wrap;font-size:11.5px;background:var(--card);border:1px soli
 body.drawer-closed{grid-template-columns:0 minmax(0,1fr)}
 body.drawer-closed aside{overflow:hidden;padding-left:0;padding-right:0;border-right-color:transparent;visibility:hidden}
 aside{transition:padding .25s ease,visibility .25s}
-#drawerTab{position:fixed;top:50%;left:var(--side-w);transform:translate(-50%,-50%);z-index:5;width:22px;height:44px;padding:0;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--muted);font-size:14px;line-height:1;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.06);transition:left .25s ease}
-#drawerTab:hover{color:var(--ink)}
+#drawerTab{position:fixed;top:50%;left:var(--side-w);transform:translate(-50%,-50%);z-index:5;width:22px;height:44px;padding:0;border-radius:999px;border:1px solid var(--green);background:var(--green);color:#fff;font-size:14px;font-weight:600;line-height:1;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.12);transition:left .25s ease,background .15s ease}
+#drawerTab:hover{background:#9f4716;border-color:#9f4716}
 body.drawer-closed #drawerTab{left:11px}
 
 /* ---------- main chat ---------- */

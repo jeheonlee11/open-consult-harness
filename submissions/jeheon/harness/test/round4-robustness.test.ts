@@ -318,6 +318,7 @@ describe("6. web/index.html: parses, uses the real /v1/converse fields, keeps no
     assert.match(html, /<body class="drawer-closed">/);
     assert.match(html, /<button id="drawerTab"[^>]*>&gt;<\/button>/);
     assert.match(html, /transition:grid-template-columns/);
+    assert.match(html, /#drawerTab\{[^}]*background:var\(--green\);color:#fff/, "white arrow on the orange accent");
     assert.match(js, /open \? "<" : ">"/);
     assert.match(js, /e\.metaKey \|\| e\.ctrlKey/);
     assert.match(js, /e\.key === "\[" && !typing/);

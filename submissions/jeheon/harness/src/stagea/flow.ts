@@ -94,7 +94,21 @@ const ChatOut = z.object({
   language: z.string().optional(),
   /** Round 4: signs in the latest message that need emergency care now (same call). */
   emergency: z.object({ present: z.boolean(), what: z.string() }).optional(),
+  /** Round 4: the words at the start of the reply that acknowledge feelings or say sorry, copied
+   *  exactly ("" when the reply starts with the question). Code removes them: the consult's one
+   *  sympathy line was the clinic's first message. */
+  acknowledgement: z.string().optional(),
 });
+
+/** Removes an opening acknowledgement the model reported (only when the reply really starts with it
+ *  and something is left after it), in any language. */
+export function dropAcknowledgement(reply: string, ack: string | undefined): string {
+  const a = (ack ?? "").trim();
+  const r = reply.trim();
+  if (a.length < 2 || !r.startsWith(a)) return r;
+  const rest = r.slice(a.length).replace(/^[\s,.;:!?。，、！？]+/u, "").trim();
+  return rest.length >= 2 ? rest : r;
+}
 
 /** Checklist items already settled (by the patient in this chat or by the records), as the model must
  *  not ask them again. Built by code from the merged coverage, so it holds across turns and calls. */
@@ -144,6 +158,7 @@ coverage: report EVERY checklist item by number, every turn, with its state so f
 - A one-word answer ("yes", "no") to a question with several parts settles only the part it plainly answers; report the other parts vague so they are asked again.
 - not_asked: nobody has asked it yet.
 - not_applicable: it does not apply to this request (e.g. a refill-only item on a new start).
+acknowledgement: if your reply opens with words that acknowledge feelings or say sorry ("Sorry to hear that.", "That sounds uncomfortable.", or the same in any language), copy those opening words here exactly; code removes them, because the clinic's first message already said the consult's one line of sympathy. Otherwise "".
 consentWithdrawn: true only when the patient's latest message clearly takes back their permission to look at or use their medical records (for example "don't use my records", "I take back my permission"); otherwise false.
 language: ISO 639-1 code of the language the patient's LATEST message is written in; write your reply in that language (patients may switch).
 emergency: present=true only when the patient's latest message shows signs that need emergency care now (chest pain, trouble breathing, fainting, severe allergic reaction, heavy bleeding, a sudden severe headache or one with vision loss, weakness or trouble speaking, severe abdominal or pelvic pain, high fever with back or flank pain, pregnancy with severe pain or bleeding, thoughts of suicide or self-harm), whether or not it is about this request; say what. Otherwise leave it out.
@@ -152,7 +167,7 @@ How to ask:
 - Short and calm: no filler ("as it appears on your ID", "if you prefer", "before we get started", "I just need to"), no overly familiar tone.
 - One topic per message: one clear question, or two short ones about the same thing. Up to 3 closely related items go in ONE natural question (e.g. "Any fever, belly pain, or deep pain during sex?" or "Any other medicines, like warfarin or lithium?"); the list under ITEMS THAT CAN SHARE ONE QUESTION shows which ones. Unrelated topics wait for the next message. No numbered lists, no walls of text, no recap of what they already told you.
 - If asked whether you are a person, a doctor or a bot, say plainly that you are an AI assistant in Utah's temporary AI pilot and that they can ask for a doctor anytime; then continue.
-- Warm and steady, without repeating yourself: the clinic's first message already said one line of sympathy, so never open with another apology or sympathy line ("I'm sorry", "sorry to hear", "that sounds hard", or the same in any language). Only when the patient's LATEST message shares something new and uncomfortable, or they sound frustrated, add a few words that respond to that specific thing, then ask. Otherwise start with the question. Ask, don't lecture: no drug facts, doses, side effects or risks in your own words.
+- Warm and steady, without repeating yourself: the clinic's first message already said one line of sympathy, so never open with another apology or sympathy line ("I'm sorry", "sorry to hear", "that sounds hard", or the same in any language). Start with the question; when the patient's latest message shares something hard or they sound frustrated, show it by how you phrase the question (plain, calm, specific), not with a separate sympathy sentence. Ask, don't lecture: no drug facts, doses, side effects or risks in your own words.
 - Never ask again about an item under ALREADY ANSWERED below, unless the patient's latest message contradicts it (then ask once, neutrally, which is right).
 - Update as you go: when the patient corrects an earlier answer, report that item with the corrected answer (the latest clear answer wins; other items stay as they were). When they bring up a new symptom or concern, acknowledge it in a few words; ask about it only where it touches a checklist item or a red flag, and report those items.
 - Order: red flags first, then what the decision depends on, then anything else.
@@ -461,7 +476,8 @@ export async function inhouseTurn(c: InhouseConsult, patientText: string, opts: 
       }
       c.lateIdentity = out.value.identityUpdate ?? null;
       ready = out.value.ready || !out.value.reply.trim();
-      reply = out.value.reply.trim();
+      reply = dropAcknowledgement(out.value.reply, out.value.acknowledgement);
+      if (reply !== out.value.reply.trim()) c.log.push({ reply: c.replies, phase: "chat:acknowledgement", costUsd: 0, note: "dropped a repeated sympathy opener" });
       const list = listOf(c);
       c.coverage = redFlagsNeedPatient(list, mergeCoverage(c.coverage, out.value.coverage, list.length));
       const canHold = c.replies < hardOf(c) - 1;

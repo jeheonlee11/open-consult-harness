@@ -611,3 +611,33 @@ describe("13. records survive triage's clarifying question across stateless turn
     assert.match(system, /"no" only if they clearly refuse/);
   });
 });
+
+// =====================================================================================
+describe("14. one sympathy line per consult, enforced by code in any language", async () => {
+  const { dropAcknowledgement } = await import("../src/stagea/flow.ts");
+  it("the reported opener is removed (English, Korean, Spanish, Chinese); the question stays", () => {
+    assert.equal(dropAcknowledgement("Sorry to hear that. Any fever or back pain?", "Sorry to hear that."), "Any fever or back pain?");
+    assert.equal(dropAcknowledgement("자주 화장실에 가야 해서 많이 불편하시겠습니다. 열이나 오한이 있나요?", "자주 화장실에 가야 해서 많이 불편하시겠습니다."), "열이나 오한이 있나요?");
+    assert.equal(dropAcknowledgement("Lamento que te sientas así, ¿tienes fiebre?", "Lamento que te sientas así"), "¿tienes fiebre?");
+    assert.equal(dropAcknowledgement("听起来很不舒服。您有发烧吗？", "听起来很不舒服。"), "您有发烧吗？");
+  });
+  it("nothing removed when the report does not match the start, is empty, or would leave nothing", () => {
+    assert.equal(dropAcknowledgement("Any fever?", ""), "Any fever?");
+    assert.equal(dropAcknowledgement("Any fever? Sorry to ask.", "Sorry to ask."), "Any fever? Sorry to ask.");
+    assert.equal(dropAcknowledgement("Sorry to hear that.", "Sorry to hear that."), "Sorry to hear that.");
+  });
+  it("an interview turn: the model's sympathy opener never reaches the patient", async () => {
+    const { d } = deps([{ legalGiven: "Tess", legalFamily: "Varga", birthDate: "1994-02-14", phone: "4355550122", consent: "yes" }], [{ reply: "That sounds really uncomfortable. Any fever, chills, or back pain?", acknowledgement: "That sounds really uncomfortable." }]);
+    const c = open("Tess");
+    await toInterview(c, d, "Tess Varga 1994-02-14 4355550122 yes");
+    const out = await turn3(c, "it burns when I pee", d);
+    assert.ok(!/uncomfortable/.test(out.reply), out.reply);
+    assert.match(out.reply, /Any fever, chills, or back pain\?/);
+  });
+  it("prompts: the interview reports its opener; triage's confirm is one sentence with no sympathy", () => {
+    const flow = readFileSync(new URL("../src/stagea/flow.ts", import.meta.url), "utf8");
+    const tri = readFileSync(new URL("../src/intake/triage.ts", import.meta.url), "utf8");
+    assert.match(flow, /acknowledgement: if your reply opens with words that acknowledge feelings or say sorry/);
+    assert.match(tri, /confirm is ONE short sentence that says what happens next .* with no apology or sympathy/);
+  });
+});

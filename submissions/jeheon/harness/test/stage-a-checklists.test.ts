@@ -67,6 +67,17 @@ describe("checklists: 27 of 27 catalog products", () => {
     assert.equal(checklistFor("zepbound")[3], "current dose, last dose taken and any missed weeks");
     assert.equal(checklistFor("estradiol").length, 13);
   });
+  it("vaginal-infection lists (yeast, BV, STI) all screen pelvic or belly pain and deep pain during sex, as patient-only red flags", async () => {
+    const { needsPatientAnswer } = await import("../src/stagea/coverage.ts");
+    for (const id of ["fluconazole", "bv-treatment", "sti-treatment"]) {
+      for (const kind of ["new", "refill"] as const) {
+        const item = checklistFor(id, kind).find((x) => /pelvic/.test(x));
+        assert.ok(item && /pain with sex|pain during sex/.test(item), `${id} ${kind}: ${item}`);
+        assert.equal(needsPatientAnswer(item!), true);
+      }
+      assert.ok(tiersFor(id)!.redFlags.some((x) => /pelvic|PID/.test(x)), `${id} red flags`);
+    }
+  });
   it("every refill or renewal asks whether the medicine was actually started and how it is going; a new start does not", async () => {
     const { REFILL_USE_ITEM, CHECKLIST } = await import("../src/stagea/checklist.ts");
     const { needsPatientAnswer, redFlagsNeedPatient } = await import("../src/stagea/coverage.ts");

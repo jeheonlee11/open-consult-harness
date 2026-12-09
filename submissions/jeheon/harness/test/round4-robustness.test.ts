@@ -319,10 +319,10 @@ describe("6. web/index.html: parses, uses the real /v1/converse fields, keeps no
   });
   it("desktop drawer: starts closed, an edge tab (> / <) and [ or Ctrl/Cmd+B toggle it, the narrow-screen Panels button stays, nothing stored", () => {
     assert.match(html, /<body class="drawer-closed">/);
-    assert.match(html, /<button id="drawerTab"[^>]*>&gt;<\/button>/);
+    assert.match(html, /<button id="drawerTab"[^>]*><\/button>/);
+    assert.match(html, /#drawerTab::before\{content:"<"\}\nbody\.drawer-closed #drawerTab::before\{content:">"\}/, "arrow drawn from the state: > closed, < open");
     assert.match(html, /transition:grid-template-columns/);
     assert.match(html, /#drawerTab\{[^}]*background:var\(--green\);color:#fff/, "white arrow on the orange accent");
-    assert.match(js, /open \? "<" : ">"/);
     assert.match(js, /e\.metaKey \|\| e\.ctrlKey/);
     assert.match(js, /e\.key === "\[" && !typing/);
     assert.match(js, /\$\("sideToggle"\)\.onclick/);

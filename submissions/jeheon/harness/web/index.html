@@ -56,6 +56,9 @@ aside{transition:padding .25s ease,visibility .25s}
 #drawerTab{position:fixed;top:50%;left:var(--side-w);transform:translate(-50%,-50%);z-index:5;width:22px;height:44px;padding:0;border-radius:999px;border:1px solid var(--green);background:var(--green);color:#fff;font-size:14px;font-weight:600;line-height:1;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.12);transition:left .25s ease,background .15s ease}
 #drawerTab:hover{background:#9f4716;border-color:#9f4716}
 body.drawer-closed #drawerTab{left:11px}
+/* The arrow is drawn from the drawer's actual state, so it can never disagree with it: > closed, < open. */
+#drawerTab::before{content:"<"}
+body.drawer-closed #drawerTab::before{content:">"}
 
 /* ---------- main chat ---------- */
 main{display:flex;flex-direction:column;min-width:0;height:100vh}
@@ -98,7 +101,7 @@ main{display:flex;flex-direction:column;min-width:0;height:100vh}
 </style>
 </head>
 <body class="drawer-closed">
-<button id="drawerTab" aria-controls="side" aria-expanded="false" title="Show panels ([ or Ctrl/Cmd+B)">&gt;</button>
+<button id="drawerTab" aria-controls="side" aria-expanded="false" title="Show panels ([ or Ctrl/Cmd+B)" aria-label="Show panels"></button>
 <aside id="side" class="collapsed">
   <div class="brand"><b>Consult tester</b><span class="row" style="flex:0 0 auto"><button id="sideToggle" class="small">Panels</button><button id="restart" disabled>New session</button></span></div>
 
@@ -335,7 +338,7 @@ const DRAWER_KEY = "consultTester.drawerOpen";
 function setDrawer(open) {
   try { localStorage.setItem(DRAWER_KEY, open ? "1" : "0"); } catch {}
   document.body.classList.toggle("drawer-closed", !open);
-  $("drawerTab").textContent = open ? "<" : ">";
+  $("drawerTab").setAttribute("aria-label", open ? "Hide panels" : "Show panels");
   $("drawerTab").setAttribute("aria-expanded", String(open));
   $("drawerTab").title = `${open ? "Hide" : "Show"} panels ([ or Ctrl/Cmd+B)`;
 }

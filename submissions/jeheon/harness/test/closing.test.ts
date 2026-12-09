@@ -28,7 +28,7 @@ describe("closing messages", () => {
   it("hand-off names the reason, what happens next and a safety net, with no promised timing", () => {
     const t = full(d("defer_to_physician"), "estradiol", { findings: [{ code: "late_start", severity: "judgment" }] });
     assert.match(t, /after menopause needs a physician's review/);
-    assert.match(t, /reply to you here/);
+    assert.match(t, /clinic will follow up with you/);
     assert.match(t, /call 911/);
     assert.doesNotMatch(t, /\b(hours?|days?|business)\b/);
   });

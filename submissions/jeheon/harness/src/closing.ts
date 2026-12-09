@@ -151,7 +151,7 @@ export function closingParts(d: Decision, productId: string, ctx: ClosingContext
     default:
       return {
         reason: reasonText(ctx, ["judgment", "hold", "stop"]) || "Your request needs a physician's review before anything is prescribed.",
-        next: `A physician at our clinic will review your answers and records and reply to you here; you don't need to do anything until then. ${SAFETY_NET}`,
+        next: `A physician at our clinic will review your answers and records, and our clinic will follow up with you. ${SAFETY_NET}`,
         howTo: "", warnings: "",
       };
   }

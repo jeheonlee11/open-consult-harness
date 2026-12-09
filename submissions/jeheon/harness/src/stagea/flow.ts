@@ -272,7 +272,7 @@ const OUTCOME_LINE: Record<string, string> = {
   decline: "I'm not able to prescribe this today.",
   needs_more: "I can't prescribe this yet; a little more is needed first.",
   urgent_care: "What you describe needs to be checked in person today. Please go to urgent care or an emergency department now, or call 911 if it gets worse.",
-  defer_to_physician: "I'm passing your request to one of our physicians, who will review your records and answers and reply to you here.",
+  defer_to_physician: "I'm passing your request to one of our physicians, who will review your records and answers, and our clinic will follow up with you.",
 };
 const NEEDS: Record<string, string> = {
   labs: "lab tests",
@@ -364,7 +364,7 @@ export async function inhouseTurn(c: InhouseConsult, patientText: string, opts: 
         if (c.recordsRead) {
           const d = defer("The patient withdrew consent to use their medical records after they were read; a physician must review without them.");
           c.decided = d;
-          let text = "Understood. We will not use your medical records. I'm passing your request to one of our physicians, who will reply to you here. If you have new or urgent symptoms, call 911 or go to urgent care.";
+          let text = "Understood. We will not use your medical records. I'm passing your request to one of our physicians, and our clinic will follow up with you. If you have new or urgent symptoms, call 911 or go to urgent care.";
           if (c.translate) text = await c.translate(text);
           c.lines.push({ role: "assistant", text });
           return { reply: text, decision: d };

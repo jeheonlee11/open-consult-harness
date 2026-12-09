@@ -59,7 +59,7 @@ export function openR3(id: string, start: Start3): R3Consult {
   return { kind: "r3", id, start3: start, openedAt: Date.now(), lines: [], replies: 0, front: newFront(), clarifications: 0, pulled: null, inhouse: null, decided: null, chart: null, start: { request: { productId: "(triage)" } }, log: [] };
 }
 
-const HANDOFF = "Thank you. I'm passing your request to one of our physicians, who will review it and reply to you here. If you have new or urgent symptoms, call 911 or go to urgent care.";
+const HANDOFF = "Thank you. I'm passing your request to one of our physicians, who will review it, and our clinic will follow up with you. If you have new or urgent symptoms, call 911 or go to urgent care.";
 
 const Translated = z.object({ text: z.string() });
 /** Code-written English → the patient's language. Falls back to the English text. */

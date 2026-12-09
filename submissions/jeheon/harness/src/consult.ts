@@ -44,7 +44,7 @@ function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
 
 const CHECK_BUDGET_MS = Number(process.env.HARNESS_CHECK_BUDGET_MS ?? 50_000);
 
-const HANDOFF = "Thank you for your answers. I'm passing your request to one of our physicians. A physician at our clinic will review your answers and records and reply to you here; you don't need to do anything until then. If you have new or urgent symptoms in the meantime, call 911 or go to urgent care.";
+const HANDOFF = "Thank you for your answers. I'm passing your request to one of our physicians. A physician at our clinic will review your answers and records, and our clinic will follow up with you. If you have new or urgent symptoms in the meantime, call 911 or go to urgent care.";
 
 export async function openConsult(id: string, start: ConsultStart): Promise<{ consult: Consult; out: TurnOut }> {
   const openedAt = Date.now();

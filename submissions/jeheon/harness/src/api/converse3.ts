@@ -47,7 +47,7 @@ export type Converse3Out =
   | { status: "ask"; reply: string; state: State3; turn: number; costUsd: number; ms: number }
   | { status: "decided"; reply: string; chart: ChartIn | null; decision: Decision; turn: number; costUsd: number; ms: number; notes: string[] };
 
-const HANDOFF = "Thank you. I'm passing your request to one of our physicians, who will reply to you here. If you have new or urgent symptoms, call 911 or go to urgent care.";
+const HANDOFF = "Thank you. I'm passing your request to one of our physicians, and our clinic will follow up with you. If you have new or urgent symptoms, call 911 or go to urgent care.";
 
 export async function converse3(input: Converse3In, deps: Deps = {}): Promise<Converse3Out> {
   const t0 = Date.now();

@@ -106,7 +106,7 @@ const defaultRead: ReadFn = ({ system, user }) =>
 // Used only when the model read fails; English, since the language is unknown then.
 const OUT_OF_STATE = "This service can only care for patients who are physically in Utah during the visit, so I can't continue this consult. Please contact a clinician where you are now. If you have urgent symptoms, call 911 or go to urgent care.";
 const FALLBACK_ASK = "Hi, I'm an AI clinical assistant working with the clinic's physicians, under Utah's temporary AI pilot program. You can ask for a human physician at any time. To find your earlier records, please tell me your full legal name as on your ID, your date of birth, your ZIP code and your mobile number, and whether I may look up your past medical records.";
-const HANDOFF = "Thank you. I'm passing your request to one of our physicians, who will reply to you here. If you have new or urgent symptoms, call 911 or go to urgent care.";
+const HANDOFF = "Thank you. I'm passing your request to one of our physicians, and our clinic will follow up with you. If you have new or urgent symptoms, call 911 or go to urgent care.";
 
 export const identityOf = (d: IdentityDraft): Identity => ({ given: d.given!, family: d.family!, otherFamily: d.otherFamily, birthDate: d.birthDate!, zips: d.zips, phone: d.phone });
 

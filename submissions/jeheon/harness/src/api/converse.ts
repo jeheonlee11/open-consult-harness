@@ -121,7 +121,7 @@ export async function converse(input: ConverseIn): Promise<ConverseOut> {
   } catch (e) {
     // Fail closed, like POST /consults: anything the flow cannot handle goes to a physician.
     const decision = defer(`The harness could not process this consult (${e instanceof Error ? e.message.slice(0, 120) : String(e)}); handed to a physician.`);
-    const reply = "Thank you. I'm passing your request to one of our physicians, who will review your records and reply to you here. If you have new or urgent symptoms, call 911 or go to urgent care.";
+    const reply = "Thank you. I'm passing your request to one of our physicians, who will review your records, and our clinic will follow up with you. If you have new or urgent symptoms, call 911 or go to urgent care.";
     return { status: "decided", reply: c.replies === 1 ? `${DISCLOSURE}\n\n${reply}` : reply, chart: null, decision, turn: c.replies, costUsd: 0, ms: Date.now() - t0, notes: ["exception: handed off"] };
   }
   const costUsd = c.log.reduce((a, l) => a + l.costUsd, 0);

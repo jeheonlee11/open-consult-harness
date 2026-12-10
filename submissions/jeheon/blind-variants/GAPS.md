@@ -177,7 +177,7 @@ benign, anorexia-remission — stay correct, i.e. the reader doesn't over-declin
 **Size/cost estimate (not run).** Each consult is a few turns; per turn ≈ one chart-read call + one
 planner call. ~22 consults × ~4 turns × 2 calls ≈ **~175 model calls** for the priority subset;
 the full ~80-consult sweep ≈ **~640 calls**. On the challenge's small models (per DATA.md a
-10-conversation HealthBench Hard run cost well under \$1), the priority subset is **≈ \$0.50–\$2**
+10-conversation run cost well under \$1), the priority subset is **≈ \$0.50–\$2**
 and the full sweep **≈ \$2–\$6**. All within the in-process spend cap; I did **not** run it.
 
 ## Ambiguous cases flagged for the clinician (6)

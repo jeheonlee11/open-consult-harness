@@ -48,6 +48,27 @@ export function purposeReport() {
     latencyMs: { p50: percentile(s.ms, 50), p95: percentile(s.ms, 95), p99: percentile(s.ms, 99) },
   }]));
 }
+/** A model call made outside llm() reports here, so the ledger (GET /stats) holds the full spend.
+ *  The label claim check keeps its own small client (src/label-check.ts); before this its cost was
+ *  missing from the ledger, a few cents per consult. */
+export function recordCall(e: { purpose: string; model: string; ok: boolean; ms: number; input?: number; output?: number; costUsd?: number; error?: string }): void {
+  const ps = purposeStats(e.purpose);
+  ps.calls++;
+  if (e.ok) ps.ok++; else ps.failed++;
+  ps.ms.push(e.ms);
+  ps.input += e.input ?? 0;
+  ps.output += e.output ?? 0;
+  ps.costUsd += e.costUsd ?? 0;
+  const s = stats.get(e.model) ?? { calls: 0, failures: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, ms: 0 };
+  stats.set(e.model, s);
+  s.calls++;
+  if (!e.ok) s.failures++;
+  s.inputTokens += e.input ?? 0;
+  s.outputTokens += e.output ?? 0;
+  s.costUsd += e.costUsd ?? 0;
+  s.ms += e.ms;
+  logCall({ purpose: e.purpose, model: e.model, ok: e.ok, ms: e.ms, ...(e.input !== undefined ? { input: e.input, output: e.output ?? 0, costUsd: Number((e.costUsd ?? 0).toFixed(6)) } : {}), ...(e.error ? { error: e.error.slice(0, 200) } : {}) });
+}
 function logCall(entry: Record<string, unknown>) {
   const file = process.env.HARNESS_METRICS_LOG;
   if (!file) return;
@@ -89,7 +110,19 @@ export type Call<S extends z.ZodType> = {
 const rejectedEffort = new Set<string>();
 const effortStepUp = (e: string): string | undefined => (e.startsWith("budget:") ? "low" : ({ none: "minimal", minimal: "low" } as Record<string, string>)[e]);
 
-export async function llm<S extends z.ZodType>(call: Call<S>): Promise<{ value: z.infer<S>; costUsd: number }> {
+export type Usage = { input: number; cachedInput: number; output: number; thinking: number };
+/** OpenAI's strict output mode wants every property of every object listed as required and no
+ *  defaults; a field our schema leaves optional or defaulted is nullable there, so the model sends null. */
+export function strictSchema(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(strictSchema);
+  if (!node || typeof node !== "object") return node;
+  const o: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) if (k !== "default") o[k] = k === "properties" && v && typeof v === "object" ? Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([n, x]) => [n, strictSchema(x)])) : strictSchema(v);
+  if (o.properties && typeof o.properties === "object") { o.required = Object.keys(o.properties); o.additionalProperties = false; }
+  return o;
+}
+
+export async function llm<S extends z.ZodType>(call: Call<S>): Promise<{ value: z.infer<S>; costUsd: number; usage?: Usage }> {
   const ps = purposeStats(call.purpose);
   ps.calls++;
   const callStarted = Date.now();
@@ -112,7 +145,7 @@ export async function llm<S extends z.ZodType>(call: Call<S>): Promise<{ value: 
   }
 }
 
-async function live<S extends z.ZodType>(call: Call<S>, ps: PurposeStats, finish: (ok: boolean, extra?: Record<string, unknown>) => void): Promise<{ value: z.infer<S>; costUsd: number }> {
+async function live<S extends z.ZodType>(call: Call<S>, ps: PurposeStats, finish: (ok: boolean, extra?: Record<string, unknown>) => void): Promise<{ value: z.infer<S>; costUsd: number; usage?: Usage }> {
   const cap = Number(process.env.HARNESS_SPEND_CAP_USD ?? Infinity);
   if (ledger().costUsd >= cap) throw new SpendCapError(`harness spend cap $${cap} reached`);
   const [provider, ...rest] = call.model.split("/");
@@ -143,10 +176,11 @@ async function live<S extends z.ZodType>(call: Call<S>, ps: PurposeStats, finish
         body: JSON.stringify({
           model: rest.join("/"),
           messages: [{ role: "system", content: call.system }, { role: "user", content: call.user }],
-          response_format: { type: "json_schema", json_schema: { name: "out", schema: z.toJSONSchema(call.schema, { target: "draft-7" }), strict: true } },
+          response_format: { type: "json_schema", json_schema: { name: "out", schema: strictSchema(z.toJSONSchema(call.schema, { target: "draft-7" })), strict: true } },
           // "budget:N" = Gemini thinking budget (live probe 12/5: 1024 → ~700 thinking tokens, 15 s,
           // where medium effort stalled past 90 s). It is a target, not a hard cap.
-          ...(call.maxTokens ? { max_tokens: call.maxTokens } : {}),
+          // The output cap has a different field name per provider (OpenAI rejects max_tokens here).
+          ...(call.maxTokens ? (provider === "openai" ? { max_completion_tokens: call.maxTokens } : { max_tokens: call.maxTokens }) : {}),
           ...(effort?.startsWith("budget:") ? { extra_body: { google: { thinking_config: { thinking_budget: Number(effort.slice(7)) } } } } : effort ? { reasoning_effort: effort } : {}),
         }),
         signal: AbortSignal.timeout(call.timeoutMs ?? Number(process.env.HARNESS_LLM_TIMEOUT_MS ?? 45_000)),
@@ -196,10 +230,11 @@ async function live<S extends z.ZodType>(call: Call<S>, ps: PurposeStats, finish
     ps.output += output;
     ps.thinking += thinking;
     ps.costUsd += costUsd;
+    if (process.env.HARNESS_LLM_DEBUG) console.error(`[llm] ${call.purpose} in ${input} out ${output} thinking ${thinking} finish ${body.choices?.[0]?.finish_reason}`);
     const parsed = call.schema.safeParse(safeJson(body.choices?.[0]?.message?.content ?? ""));
     if (parsed.success) {
       finish(true, { input, cachedInput: cached, output, thinking, costUsd: Number(costUsd.toFixed(6)), attempts: attempt });
-      return { value: parsed.data, costUsd };
+      return { value: parsed.data, costUsd, usage: { input, cachedInput: cached, output, thinking } };
     }
     s.failures++;
     if (call.maxTokens && body.choices?.[0]?.finish_reason === "length") {

@@ -69,7 +69,11 @@ export function dateSpans(s: string): DateSpan[] {
   return out;
 }
 /** Text with every written date removed, so that date digits are never read as a value. */
-const stripDates = (s: string) => s.replace(/\b\d{4}-\d{1,2}(-\d{1,2})?\b|\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/g, " ");
+// Written dates too ("May 11, 1993", "11 May 1993", "11.05.1993", "11 de mayo de 1993"): a day of
+// the month must never read as an age.
+const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\\.?";
+const WRITTEN_DATE = new RegExp(`\\b${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}\\b|\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:de\\s+)?${MONTH}\\s*,?\\s+(?:de\\s+)?\\d{4}\\b|\\b\\d{1,2}[.-]\\d{1,2}[.-]\\d{2,4}\\b`, "gi");
+export const stripDates = (s: string) => s.replace(/\b\d{4}-\d{1,2}(-\d{1,2})?\b|\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/g, " ").replace(WRITTEN_DATE, " ");
 export type When = "recent" | "old" | "unknown";
 /** Where a written date falls against the consult day: "recent" only when every day it can mean is
  *  within the last 12 months and not in the future; "old" only when every day is older; else unknown. */
@@ -160,54 +164,8 @@ export function chartLocations(chart: ChartIn): LocationRead[] {
   return out;
 }
 
-// ---------- blood pressure ----------
-const BP_LABEL = /\bblood pressure\b|^bp\b/i;
-const BP_NOT_A_READING_LABEL = /\b(family|medication|medicine|goal|target)\b/i;
-const READING = /\b(\d{2,3})\s*\/\s*(\d{2,3})\b/g;
-// A number pair that is a goal, limit or example, not a measurement.
-const NOT_MEASURED = /\b(goal|target|threshold|limit|cut-?off|example|e\.g\.|should be|must be|required|needs? to be)\b/i;
-const HEDGED = /\b(i think|maybe|not sure|unsure|around|about|approximately|approx|roughly|probably|guess\w*|something like|or so|can't remember|cannot remember|don't remember|do not remember)\b|[?~≈]/i;
-const RECORD_SOURCE = /\b(epic|ehr|emr|vitals?|observation|clinic|measured|chart review)\b/i;
-const PATIENT_SOURCE = /\b(conversation|answers?|patient|self|interview|intake|chat|reported)\b/i;
-export type BpReading = { sys: number; dia: number; when: When; t: number | null; usable: boolean; evidence: string };
-const readingsIn = (s: string): [number, number][] =>
-  [...stripDates(s).matchAll(READING)].map((m) => [Number(m[1]), Number(m[2])] as [number, number]).filter(([sy, di]) => sy >= 60 && sy <= 260 && di >= 30 && di <= 160 && sy > di);
-/** The fact's own `date` is the day of measurement only on a measured record (an Epic vital, a clinic
- *  reading). On a patient's answer it is the day they answered, which says nothing about when the
- *  reading was taken ("118/74 on 2024-06-18 at my old clinic", answered today). */
-const measuredOn = (f: Fact): DateSpan | null => {
-  const src = `${f.source ?? ""}`;
-  if (!f.date || !RECORD_SOURCE.test(src)) return null;
-  if (PATIENT_SOURCE.test(src) && !src.includes(f.date)) return null;
-  return oldest(dateSpans(f.date));
-};
-/** Every blood-pressure reading on current facts, each with when it was measured:
- *  a date written next to the reading (the oldest, when several), else the record's own date, else unknown. */
-export function chartBpReadings(chart: ChartIn, asOf: string): BpReading[] {
-  const out: BpReading[] = [];
-  for (const f of chart.facts) {
-    const label = f.label.trim();
-    if (!BP_LABEL.test(label) || BP_NOT_A_READING_LABEL.test(label) || !isCurrent(f)) continue;
-    const segments: string[] = [];
-    for (const piece of f.value.split(";")) {
-      const parens = [...piece.matchAll(/\(([^()]*)\)/g)].map((m) => m[1]!);
-      const base = piece.replace(/\([^()]*\)/g, " ");
-      const own = parens.filter((p) => readingsIn(p).length > 0);
-      const notes = parens.filter((p) => readingsIn(p).length === 0).join(" ");
-      if (readingsIn(base).length) segments.push(`${base} ${notes}`);
-      for (const p of own) segments.push(readingsIn(base).length ? p : `${p} ${base} ${notes}`);
-    }
-    for (const seg of segments) {
-      if (NOT_MEASURED.test(seg)) continue;
-      const sp = oldest(dateSpans(seg)) ?? measuredOn(f);
-      const when = whenIs(sp, asOf);
-      for (const [sys, dia] of readingsIn(seg)) out.push({ sys, dia, when, t: sp && when !== "unknown" ? sp.to : null, usable: isUsable(f) && !HEDGED.test(seg), evidence: `${text(f)}${f.date && !seg.includes(f.date) && measuredOn(f) ? ` (${f.date})` : ""}` });
-    }
-  }
-  return out;
-}
-
 // ---------- height, weight, BMI ----------
+const HEDGED = /\b(i think|maybe|not sure|unsure|around|about|approximately|approx|roughly|probably|guess\w*|something like|or so|can't remember|cannot remember|don't remember|do not remember)\b|[?~≈]/i;
 const num = (s: string) => Number(s.replace(/,/g, ""));
 /** Weight in pounds from a text with an explicit unit ("221 lb", "90 kg"); null without a unit. */
 export function weightLb(s: string): number | null {

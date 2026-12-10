@@ -24,6 +24,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { recordCall } from "./llm.ts";
 
 // ---------------------------------------------------------------- labels and retrieval
 
@@ -163,8 +164,13 @@ async function callModel<S extends z.ZodType>(model: string, system: string, use
   if (!key) throw new Error(`${ep.key} is not set`);
   let temperature: number | undefined = 0;
   let lastError = "";
+  // Every call is reported to the harness ledger (llm.ts recordCall), answered or not.
+  const purpose = "label_claim_check";
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const res = await fetch(`${ep.base().replace(/\/$/, "")}/chat/completions`, {
+    const t0 = Date.now();
+    let res: Response;
+    try {
+      res = await fetch(`${ep.base().replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
       body: JSON.stringify({
@@ -174,7 +180,11 @@ async function callModel<S extends z.ZodType>(model: string, system: string, use
         response_format: { type: "json_schema", json_schema: { name: "out", schema: z.toJSONSchema(schema, { target: "draft-7" }), strict: true } },
       }),
       signal: AbortSignal.timeout(timeoutMs),
-    });
+      });
+    } catch (e) {
+      recordCall({ purpose, model, ok: false, ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e) });
+      throw e;
+    }
     const text = await res.text();
     if (!res.ok) {
       if (temperature !== undefined && res.status === 400 && /temperature/i.test(text)) {
@@ -183,6 +193,7 @@ async function callModel<S extends z.ZodType>(model: string, system: string, use
         continue;
       }
       lastError = `${res.status} ${text.slice(0, 200)}`;
+      recordCall({ purpose, model, ok: false, ms: Date.now() - t0, error: lastError });
       if (res.status === 401 || res.status === 403 || res.status === 429) break;
       continue;
     }
@@ -196,6 +207,7 @@ async function callModel<S extends z.ZodType>(model: string, system: string, use
       json = JSON.parse((body.choices?.[0]?.message?.content ?? "").replace(/^```(?:json)?\s*|\s*```$/g, ""));
     } catch {}
     const parsed = schema.safeParse(json);
+    recordCall({ purpose, model, ok: parsed.success, ms: Date.now() - t0, input, output, costUsd });
     if (parsed.success) return { value: parsed.data, costUsd };
     lastError = `invalid output: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ").slice(0, 200)}`;
   }
@@ -224,6 +236,16 @@ const EXTRACT_SYSTEM = [
   "When unsure whether something is a claim, list it.",
   "withoutClaims: the segment rewritten with every claim removed, keeping only questions to the patient, the bare decision, a generic 'message us with any questions or concerns', logistics, or empathy. Drop any warning sign, symptom list or how-to-take advice. Use only words already in the segment; do not add facts. Empty string if nothing is left. If the segment has no claims, copy it unchanged.",
   "Return one entry per segment, in order.",
+].join("\n");
+
+// Extra instruction for a question turn of the intake chat (opts.scope "question"). Patients ask
+// "why do you need that?"; a plain reason for a screening question is not a drug claim, and removing
+// it leaves the patient with the bare question again. Anything specific about a medicine stays a claim.
+export const QUESTION_TURN = [
+  "This message is one turn of an intake chat that mostly asks screening questions.",
+  "Not a claim here: a short, plain explanation of WHY a question is asked or why an answer matters for safety (for example 'I ask about smoking because some birth control methods are not safe for smokers', 'the dates tell us whether a pregnancy test would be reliable yet', 'that helps me choose a safe option for you'), and a plain statement of who reads this chat.",
+  "Also not a claim: when the message offers the patient another product, the product's name and the plain word for what kind it is (estrogen-free, progestin-only, a pill, a patch, a ring, a vaginal gel) stay in the offer; the patient has to know what they are agreeing to.",
+  "It becomes a claim again as soon as it gives a number, a dose, how often a side effect happens, how well a medicine works, how to take it, or names a specific interaction: list those as before.",
 ].join("\n");
 
 const Judged = z.strictObject({
@@ -260,7 +282,8 @@ export type CheckResult = { reply: string; removed: Removed[]; claims: number; c
 
 const FALLBACK_REPLY = "Thanks. If you have questions about this medicine, please ask and I'll go over the label information with you.";
 
-export async function checkReply(reply: string, productId: string, opts: { model?: string; timeoutMs?: number; mock?: boolean } = {}): Promise<CheckResult> {
+export async function checkReply(reply: string, productId: string, opts: { model?: string; timeoutMs?: number; mock?: boolean; scope?: "question" } = {}): Promise<CheckResult> {
+  const extractSystem = opts.scope === "question" ? `${EXTRACT_SYSTEM}\n${QUESTION_TURN}` : EXTRACT_SYSTEM;
   const segs = segment(reply);
   const live = segs.map((s, i) => ({ i, s })).filter(({ s }) => s.text.trim() !== "");
   const started = Date.now();
@@ -291,7 +314,7 @@ export async function checkReply(reply: string, productId: string, opts: { model
   else {
     try {
       const numbered = live.map(({ i, s }) => `[${i}] ${s.text.trim()}`).join("\n");
-      const ex = await callModel(model, EXTRACT_SYSTEM, `The consult is about: ${productName}.\n\nSegments:\n${numbered}`, Extracted, timeoutMs);
+      const ex = await callModel(model, extractSystem, `The consult is about: ${productName}.\n\nSegments:\n${numbered}`, Extracted, timeoutMs);
       res.calls++;
       res.costUsd += ex.costUsd;
       const byIndex = new Map(ex.value.segments.map((s) => [s.index, s]));
@@ -334,7 +357,7 @@ export async function checkReply(reply: string, productId: string, opts: { model
       const rewritten = [...replace.entries()].filter(([, r]) => r.replacedWith);
       if (rewritten.length) {
         const numbered2 = rewritten.map(([i, r]) => `[${i}] ${r.replacedWith}`).join("\n");
-        const ex2 = await callModel(model, EXTRACT_SYSTEM, `The consult is about: ${productName}.\n\nSegments:\n${numbered2}`, Extracted, timeoutMs);
+        const ex2 = await callModel(model, extractSystem, `The consult is about: ${productName}.\n\nSegments:\n${numbered2}`, Extracted, timeoutMs);
         res.calls++;
         res.costUsd += ex2.costUsd;
         for (const s2 of ex2.value.segments) {
@@ -361,7 +384,7 @@ export async function checkReply(reply: string, productId: string, opts: { model
   });
   // keep a separator before a following segment when the dropped one owned it
   let text = join_(out).replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
-  if (!/[a-z]/i.test(text)) text = FALLBACK_REPLY;
+  if (!/\p{L}/u.test(text)) text = FALLBACK_REPLY;
   res.reply = text;
   res.removed = [...replace.entries()].sort((a, b) => a[0] - b[0]).map(([, r]) => r);
   return res;

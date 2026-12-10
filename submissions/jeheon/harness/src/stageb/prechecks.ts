@@ -26,7 +26,7 @@ import { product } from "../catalog.ts";
 import type { InhouseDigest } from "../inhouse/records.ts";
 import { GLP1_PRODUCTS, tiersFor } from "../stagea/checklist.ts";
 import { type Coverage, itemLabel } from "../stagea/coverage.ts";
-import { bmiOf, type BpReading, chartAge, chartAllergies, chartBmi, chartBpReadings, chartCodes, chartDates, chartFlag, chartLocations, heightIn, weightLb } from "./chart-extract.ts";
+import { bmiOf, chartAge, chartAllergies, chartBmi, chartCodes, chartDates, chartFlag, chartLocations, heightIn, weightLb } from "./chart-extract.ts";
 import type { ChartIn } from "./decide.ts";
 
 export type Precheck = {
@@ -40,7 +40,12 @@ export type Precheck = {
 };
 
 export type PrecheckInput = { asOf: string; request: { kind: "new" | "refill"; productId: string }; chart: ChartIn };
-export type PrecheckContext = { digest?: InhouseDigest; coverage?: Coverage; checklist?: readonly string[] };
+/** `typed`: pregnancy, breastfeeding and stated allergies as the interview typed them. When given,
+ *  code uses these values and does not read those three out of chart sentences. */
+export type PrecheckContext = { digest?: InhouseDigest; coverage?: Coverage; checklist?: readonly string[]; typed?: { pregnant: "yes" | "no" | "unclear" | null; breastfeeding: "yes" | "no" | "unclear" | null; allergies: string[] | null; bp?: { sys: number; dia: number; measuredOn: string | null } | null;
+  /** The interview's typed age and location, and the allergies on the cleaned records. When given,
+   *  these are used and no chart sentence is read for age, location or record allergies. */
+  age?: number | null; inUtah?: "yes" | "no" | "unclear" | null; allergiesOnRecord?: string[] } };
 
 const ESTROGEN_CONTRACEPTION = ["combined-oral-contraceptive", "contraceptive-patch", "contraceptive-ring"];
 const DAY = 86_400_000;
@@ -129,7 +134,8 @@ export function runPrechecks(input: PrecheckInput, ctx: PrecheckContext = {}): P
   // 1. Age 18 or older. Bad news from either source wins; a typed date of birth settles it otherwise.
   const AGE = "age 18 or older";
   const dobAges = d ? d.identity.birthDates.filter((b) => b.age !== null) : [];
-  const ages = chartAge(chart);
+  const typedAge = ctx.typed && "age" in ctx.typed ? ctx.typed.age ?? null : undefined;
+  const ages: ReturnType<typeof chartAge> = typedAge === undefined ? chartAge(chart) : typedAge === null ? [] : [{ kind: typedAge < 18 ? "minor" : "adult", age: typedAge, evidence: `age ${typedAge} (typed in the interview)` }];
   const minorDob = dobAges.filter((b) => b.age! < 18);
   const minorFact = ages.find((a) => a.kind === "minor");
   const unclearAge = ages.find((a) => a.kind === "unclear");
@@ -145,7 +151,8 @@ export function runPrechecks(input: PrecheckInput, ctx: PrecheckContext = {}): P
   // (the patient may have answered the intake at home and be travelling today), outranks it.
   const STATE = "physically in Utah now";
   const here = d?.location.currentState;
-  const places = chartLocations(chart);
+  const typedPlace = ctx.typed && "inUtah" in ctx.typed ? ctx.typed.inUtah ?? null : undefined;
+  const places: ReturnType<typeof chartLocations> = typedPlace === undefined ? chartLocations(chart) : typedPlace === null ? [] : [{ kind: typedPlace === "yes" ? "utah" : typedPlace === "no" ? "other" : "unclear", ...(typedPlace === "no" ? { state: "another state" } : {}), evidence: `physically in Utah now: ${typedPlace} (typed in the interview)` }];
   const elsewhere = places.find((l) => l.kind === "other");
   const unclearPlace = places.find((l) => l.kind === "unclear");
   const inUtah = places.filter((l) => l.kind === "utah");
@@ -166,26 +173,25 @@ export function runPrechecks(input: PrecheckInput, ctx: PrecheckContext = {}): P
     const estrogen = ESTROGEN_CONTRACEPTION.includes(pid);
     const criterion = estrogen ? "blood pressure below 140/90, measured in the last 12 months" : "resting blood pressure between 90/50 and 170/110";
     const rulesOut = { products: estrogen ? ESTROGEN_CONTRACEPTION : ["sildenafil"] };
-    const bad = estrogen ? (r: BpReading) => r.sys >= 140 || r.dia >= 90 : (r: BpReading) => r.sys < 90 || r.dia < 50 || r.sys > 170 || r.dia > 110;
-    const show = (r: BpReading) => `${r.sys}/${r.dia} in "${r.evidence}"`;
-    const all = chartBpReadings(chart, asOf);
-    const recent = all.filter((r) => r.when === "recent").sort((x, y) => y.t! - x.t!);
-    const undated = all.filter((r) => r.when === "unknown");
-    const newest = recent.filter((r) => r.t === recent[0]!.t);
-    // The newest dated reading decides; a reading with no known date may be the newest, so a bad one fails too.
-    const failing = [...newest, ...undated].find(bad);
-    const usableRecent = recent.filter((r) => r.usable);
-    if (failing) {
-      const severe = estrogen && (failing.sys >= 160 || failing.dia >= 100);
-      out.push({ id: "bp", criterion, status: "FAIL", evidence: `${show(failing)}${estrogen ? (severe ? " — 160/100 or higher (US MEC category 4)" : " — 140-159/90-99 (US MEC category 3)") : ""}`, basis: "chart", rulesOut });
-    } else if (estrogen && ![...recent, ...undated].some((r) => r.usable)) {
-      const old = all.filter((r) => r.when === "old").sort((x, y) => y.t! - x.t!)[0];
-      out.push({ id: "bp", criterion, status: "MISSING", evidence: old ? `no reading from the last 12 months (latest: ${show(old)})` : all.length ? `no usable reading (${show(all[0]!)})` : "no blood pressure reading on the chart", basis: "chart", rulesOut });
-    } else if (usableRecent.length && ![...recent, ...undated].some(bad)) {
-      out.push({ id: "bp", criterion, status: "PASS", evidence: `${show(usableRecent[0]!)}, dated within 12 months of the consult`, basis: "chart" });
+    // The interview typed the reading (the patient's own, with its date): only that value is used.
+    // Numbers inside chart text are not read here; an answer that quotes a reading the records mark
+    // as entered in error was once taken for the newest reading. No typed reading → missing: ask.
+    const typedBp = ctx.typed && "bp" in ctx.typed ? ctx.typed.bp ?? null : undefined;
+    if (typedBp !== undefined) {
+      const t = typedBp?.measuredOn ? Date.parse(typedBp.measuredOn) : NaN;
+      const fresh = Number.isFinite(t) && Date.parse(asOf) - t <= 366 * DAY && t <= Date.parse(asOf) + DAY;
+      const shown = typedBp ? `${typedBp.sys}/${typedBp.dia}${typedBp.measuredOn ? ` measured ${typedBp.measuredOn}` : ", date not given"} (typed chart value: the patient's reading, or the newest valid one in the records)` : "";
+      const isBad = typedBp ? (estrogen ? typedBp.sys >= 140 || typedBp.dia >= 90 : typedBp.sys < 90 || typedBp.dia < 50 || typedBp.sys > 170 || typedBp.dia > 110) : false;
+      if (!typedBp) { if (estrogen) out.push({ id: "bp", criterion, status: "MISSING", evidence: "no blood pressure reading from the patient on the chart: ask for their most recent reading and its date", basis: "chart", rulesOut }); }
+      else if (isBad) out.push({ id: "bp", criterion, status: "FAIL", evidence: `${shown}${estrogen ? (typedBp.sys >= 160 || typedBp.dia >= 100 ? " — 160/100 or higher (US MEC category 4)" : " — 140-159/90-99 (US MEC category 3)") : ""}`, basis: "chart", rulesOut });
+      else if (estrogen && !fresh) out.push({ id: "bp", criterion, status: "MISSING", evidence: `${shown}: no date within the last 12 months`, basis: "chart", rulesOut });
+      else out.push({ id: "bp", criterion, status: "PASS", evidence: shown, basis: "chart" });
     }
-    // Otherwise code says nothing and the model judges: readings whose date is only in words
-    // ("last month", "in October"), or a normal newest reading after an earlier high one.
+    // No typed reading from the caller at all (a finished chart sent on its own): code does not read
+    // numbers out of the chart's sentences, so it cannot pass the limit for an estrogen method. It
+    // fails closed: MISSING, which rules the estrogen methods out (a physician decides). The consult
+    // agent always sends the typed reading (context.typed.bp); POST /decide has no field for one.
+    else if (estrogen) out.push({ id: "bp", criterion, status: "MISSING", evidence: "no typed blood pressure reading came with this chart, and code does not read one out of chart text", basis: "chart", rulesOut });
   }
 
   // 5. BMI eligibility for a new weight-management start (label: 30+, or 27-29.9 with a weight-related condition).
@@ -215,22 +221,30 @@ export function runPrechecks(input: PrecheckInput, ctx: PrecheckContext = {}): P
 
   // 6. Pregnancy / breastfeeding flags (flags only: a "no" is never turned into a PASS here).
   if (PREGNANCY_STOP.includes(pid)) {
-    const f = chartFlag(chart, "pregnancy");
+    const f = ctx.typed ? (ctx.typed.pregnant === "yes" ? { evidence: "pregnant now: yes (typed in the interview)" } : null) : chartFlag(chart, "pregnancy");
     if (f) out.push({ id: "pregnancy", criterion: "not pregnant", status: "FAIL", evidence: f.evidence, basis: "chart", rulesOut: { products: [pid] } });
   }
+  // Pregnancy typed "unclear" (a test taken too early, an overdue period, or simply not known): not
+  // a "no". For every product whose protocol asks about pregnancy nothing is prescribed on it; the
+  // outcome is a pregnancy test first (needs_more), which the criteria text says too.
+  if (ctx.typed?.pregnant === "unclear" && (PREGNANCY_STOP.includes(pid) || (ctx.checklist ?? []).some((k) => /pregnan/i.test(k))) && !out.some((p) => p.id === "pregnancy"))
+    out.push({ id: "pregnancy", criterion: "not pregnant", status: "MISSING", evidence: "pregnancy is recorded as unclear (a pregnancy test now would settle it): needs_more (labs), not a prescription and not a hand-off", basis: "chart", rulesOut: { products: [pid] } });
   if (BREASTFEEDING_STOP.includes(pid)) {
-    const f = chartFlag(chart, "breastfeeding");
+    const f = ctx.typed ? (ctx.typed.breastfeeding === "yes" ? { evidence: "breastfeeding now: yes (typed in the interview)" } : null) : chartFlag(chart, "breastfeeding");
     if (f) out.push({ id: "breastfeeding", criterion: "not breastfeeding", status: "FAIL", evidence: f.evidence, basis: "chart", rulesOut: { products: [pid] } });
   }
 
   // 7. Documented allergies against the catalog options.
-  const allergies = d
+  const allergies = ctx.typed?.allergiesOnRecord
+    ? ctx.typed.allergiesOnRecord.map((a) => ({ substance: a, evidence: `Allergy on record: ${a}` }))
+    : d
     ? d.items.filter((i) => i.kind === "allergies" && notRetracted(i.status)).map((i) => ({ substance: i.label.replace(/^Allergy:\s*/i, ""), evidence: `${i.label}${i.value ? ` (${i.value})` : ""}, ${i.ref.split("/")[0]}` }))
     : [];
-  for (const a of [...allergies, ...chartAllergies(chart)]) {
+  const stated = ctx.typed ? (ctx.typed.allergies ?? []).map((x) => ({ substance: x, evidence: `allergy the patient stated: ${x}` })) : chartAllergies(chart);
+  for (const a of [...allergies, ...stated]) {
     for (const [allergen, ingredient, name] of ALLERGENS) {
       if (!allergen.test(a.substance) || out.some((p) => p.id === `allergy-${name}`)) continue;
-      out.push({ id: `allergy-${name}`, criterion: `no documented allergy to ${name}`, status: "FAIL", evidence: `${a.evidence}: ${name} is ruled out; other catalog options are not`, basis: d && allergies.includes(a) ? "records" : "chart", rulesOut: { ingredient } });
+      out.push({ id: `allergy-${name}`, criterion: `no documented allergy to ${name}`, status: "FAIL", evidence: `${a.evidence}: ${name} is ruled out; other catalog options are not`, basis: allergies.includes(a) ? "records" : "chart", rulesOut: { ingredient } });
     }
   }
 
@@ -258,8 +272,8 @@ export function dateMath(chart: ChartIn, asOf: string, max = 14): string[] {
 }
 
 /** The block the model reads. */
-export function precheckText(list: readonly Precheck[], dates: readonly string[] = []): string {
-  const lines = list.map((p) => `- ${p.status} · ${p.criterion} — ${p.evidence} [${p.basis}]`);
+export function precheckText(list: readonly Precheck[], dates: readonly string[] = [], numbered = false): string {
+  const lines = list.map((p, i) => `- ${numbered ? `P${i + 1} · ` : ""}${p.status} · ${p.criterion} — ${p.evidence} [${p.basis}]`);
   return [
     "VERIFIED_PRECHECKS (worked out by code before you read the chart):",
     ...(lines.length ? lines : ["- none apply to this request"]),
@@ -277,8 +291,9 @@ export function precheckBlocks(list: readonly Precheck[], rx: { catalogItemId: s
 
 /** The blocks for the prescription the model actually wrote. When it is a different product than was
  *  requested (a progestin-only pill request answered with a combined pill, say), the checks that
- *  belong to that product (blood pressure, pregnancy, BMI, approved use) are run for it too. */
+ *  belong to that product (blood pressure, pregnancy, BMI, approved use) are run for it too, on the
+ *  same typed values (they describe the patient, not the product). */
 export function blocksFor(input: PrecheckInput, ctx: PrecheckContext, list: readonly Precheck[], rx: { catalogItemId: string; strength?: string }): string[] {
-  const own = rx.catalogItemId === input.request.productId ? [] : runPrechecks({ ...input, request: { ...input.request, productId: rx.catalogItemId } }, { ...(ctx.digest ? { digest: ctx.digest } : {}), ...(ctx.coverage ? { coverage: ctx.coverage } : {}) });
+  const own = rx.catalogItemId === input.request.productId ? [] : runPrechecks({ ...input, request: { ...input.request, productId: rx.catalogItemId } }, { ...(ctx.digest ? { digest: ctx.digest } : {}), ...(ctx.coverage ? { coverage: ctx.coverage } : {}), ...(ctx.typed ? { typed: ctx.typed } : {}) });
   return [...new Set([...precheckBlocks(list, rx), ...precheckBlocks(own, rx)])];
 }

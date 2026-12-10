@@ -8,9 +8,11 @@ import { describe, it } from "node:test";
 import { z } from "zod";
 import { products } from "../src/catalog.ts";
 import { digestInhouseRecords } from "../src/inhouse/records.ts";
-import { mergeCoverage } from "../src/stagea/coverage.ts";
-import { chartAge, chartAllergies, chartBmi, chartBpReadings, chartCodes, chartFlag, chartLocations, dateSpans, heightIn, weightLb, whenIs } from "../src/stageb/chart-extract.ts";
-import { type Ask, buildPrompt, criteriaText, decideFromChart, type DecideIn, ModelOut } from "../src/stageb/decide.ts";
+import type { Coverage, CoverageIn } from "../src/stagea/coverage.ts";
+/** A coverage scorecard from item reports (what the ledger hands the chart step). */
+const mergeCoverage = (_prev: Coverage, next: CoverageIn[], items: number): Coverage => Object.fromEntries(next.filter((x) => x.item >= 1 && x.item <= items && x.state !== "not_asked").map((x) => [x.item, x]));
+import { chartAge, chartAllergies, chartBmi, chartCodes, chartFlag, chartLocations, dateSpans, heightIn, weightLb, whenIs } from "../src/stageb/chart-extract.ts";
+import { type Ask, buildPrompt, criteriaText, decideFromChart, type DecideIn, ModelOut, SECOND_CALL_NOTE } from "../src/stageb/decide.ts";
 import { dateMath, type Precheck, precheckBlocks, precheckText, runPrechecks } from "../src/stageb/prechecks.ts";
 import { typedCase, withRecords } from "./public-cases.ts";
 
@@ -21,6 +23,9 @@ const input = (productId: string, c: ReturnType<typeof chart>, kind: "new" | "re
 const BASE: F[] = [{ label: "Age", value: "29 (DOB 1997-08-09)" }, { label: "Location now", value: "Utah (Provo, UT home address)" }];
 const run = (productId: string, facts: F[], kind: "new" | "refill" = "new", ctx = {}) => runPrechecks(input(productId, chart(...facts), kind), ctx);
 const get = (list: Precheck[], id: string) => list.find((p) => p.id === id);
+/** The typed values a full consult sends with the chart; blood pressure is checked only from here. */
+const typedBp = (sys: number, dia: number, measuredOn: string | null) => ({ typed: { pregnant: "no" as const, breastfeeding: "no" as const, allergies: [] as string[], bp: { sys, dia, measuredOn } } });
+const NO_READING = { typed: { pregnant: "no" as const, breastfeeding: "no" as const, allergies: [] as string[], bp: null } };
 const load = (id: string) => withRecords(JSON.parse(readFileSync(new URL(`../../../../arena/cases/public/${id}.json`, import.meta.url), "utf8")));
 
 describe("chart-text extractors: a PASS needs one plain, usable, dated value", () => {
@@ -60,39 +65,6 @@ describe("chart-text extractors: a PASS needs one plain, usable, dated value", (
     for (const label of ["Home address", "What state is your address in?", "Location of pain", "Urgent care note context (location/occupation)", "Pharmacy location"]) assert.deepEqual(places("Utah", label), [], label);
   });
 
-  const bp = (value: string, o: Partial<F> = {}, asOf = AS_OF) => chartBpReadings(chart({ label: "Blood pressure", value, ...o }), asOf).map((r) => `${r.sys}/${r.dia} ${r.when}${r.usable ? "" : " (not usable)"}`);
-  it("blood pressure: a reading is dated by a date written next to it", () => {
-    assert.deepEqual(bp("112/70 (self-reported, Oct 2026); 114/72 clinic 2026-03-12", { date: "2026-10", source: "care answers.C5; epic vital signs" }), ["112/70 recent", "114/72 recent"]);
-    assert.deepEqual(bp("117/75 at work last month (also Epic 118/76 on 2026-06-10)", { source: "conversation" }), ["117/75 unknown", "118/76 recent"]);
-    assert.deepEqual(bp("148/96 and 152/98 at home on two different days last week; older value 118/74 mm[Hg] on 2024-06-18 (old)", { source: "conversation", date: "2026-11" }), ["148/96 unknown", "152/98 unknown", "118/74 old"]);
-    assert.deepEqual(bp("118/76 on 10/5/2026"), ["118/76 recent"]);
-    assert.deepEqual(bp("118/76, November 3, 2026"), ["118/76 recent"]);
-    assert.deepEqual(bp("118/76 in 2019"), ["118/76 old"]);
-    assert.deepEqual(bp("118/76 in 2025"), ["118/76 unknown"], "a bare year that straddles the 12-month line is not placed");
-    assert.deepEqual(bp("118/76 on 2027-03-01"), ["118/76 unknown"], "a future date is not a measurement date");
-  });
-  it("blood pressure: the fact's own date counts only on a measured record (audit: an intake answer carries the intake date)", () => {
-    assert.deepEqual(bp("118/74 on 2024-06-18 at my old clinic", { date: "2026-11-30", source: "care answers.C5", status: "patient-reported" }), ["118/74 old"]);
-    assert.deepEqual(bp("112/70 at my dentist in October", { date: "2026-11-30", source: "care answers.C5", status: "patient-reported" }), ["112/70 unknown"]);
-    assert.deepEqual(bp("118/74 mm[Hg]", { date: "2024-06-18T16:12:00Z", source: "epic Observation/v303a" }), ["118/74 old"]);
-    assert.deepEqual(bp("128/82 mm[Hg]", { date: "2026-09-30", source: "epic Observation/v1d92", status: "final" }), ["128/82 recent"]);
-    assert.deepEqual(bp("128/82", { date: "2026-09-30", source: "epic vital signs 2026-09-30; care answers.C5" }), ["128/82 recent"], "a mixed source counts when it writes the record's date itself");
-    assert.deepEqual(bp("148/96 at home last week", { date: "2026-11", source: "conversation; epic last BP 118/74 on 2024-06-18 (stale)" }), ["148/96 unknown"]);
-    assert.deepEqual(bp("118/76", { date: "2026-09-30" }), ["118/76 unknown"], "source \"test\" is not a measured record");
-    assert.deepEqual(bp("128/82 mm[Hg]", { date: "2026-09-30", source: "epic Observation/v1d92" }, "not a date"), ["128/82 unknown"], "an unreadable consult time places nothing");
-  });
-  it("blood pressure: goals, examples, guesses and unsettled facts never count toward a PASS; dates are not readings", () => {
-    assert.deepEqual(bp("goal below 120/80; no recent reading"), []);
-    assert.deepEqual(bp("should be under 140/90"), []);
-    assert.deepEqual(bp("118/76 I think"), ["118/76 unknown (not usable)"]);
-    assert.deepEqual(bp("around 120/80 on 2026-10-01"), ["120/80 recent (not usable)"]);
-    assert.deepEqual(bp("118/76 on 2026-10-01", { status: "asked-no-answer" }), ["118/76 recent (not usable)"]);
-    assert.deepEqual(bp("162/101", { status: "old (replaced by home readings)" }), []);
-    assert.deepEqual(bp("normal I think"), []);
-    assert.deepEqual(bp("checked 11/24/2026, fine"), []);
-    assert.deepEqual(chartBpReadings(chart({ label: "Pregnancy", value: "LMP 11/24/2026" }, { label: "Family history of high blood pressure", value: "mother 150/95" }, { label: "Hypertension (high blood pressure)", value: "present, taking lisinopril" }), AS_OF), []);
-    assert.equal(chartBpReadings(chart({ label: "Your most recent blood pressure reading and when it was taken (for example 118/76, 2026-10-01).", value: "128/82 at my doctor in September" }), AS_OF).length, 1, "the example in the question is not a reading");
-  });
   it("written dates are read as the span of days they can mean", () => {
     const span = (s: string) => dateSpans(s).map((d) => `${new Date(d.from).toISOString().slice(0, 10)}..${new Date(d.to).toISOString().slice(0, 10)}`);
     assert.deepEqual(span("2026-10-05"), ["2026-10-05..2026-10-05"]);
@@ -241,68 +213,73 @@ describe("pre-checks: boundaries", () => {
     assert.ok(blocksAll(unclear));
   });
   it("blood pressure for estrogen-containing contraception: 139/89 passes, 140/90 fails, 160/100 is category 4", () => {
-    const bp = (value: string, date: string | null = "2026-10-05") => get(run("combined-oral-contraceptive", [...BASE, { label: "Blood pressure", value, date, ...EPIC }]), "bp");
-    assert.equal(bp("139/89")!.status, "PASS");
-    assert.match(bp("139/89")!.evidence, /139\/89 in "Blood pressure: 139\/89 \(2026-10-05\)", dated within 12 months of the consult/);
-    assert.equal(bp("140/88")!.status, "FAIL");
-    assert.equal(bp("128/90")!.status, "FAIL");
-    assert.match(bp("148/96 and 152/98 at home last week")!.evidence, /category 3/);
-    assert.match(bp("160/92")!.evidence, /category 4/);
-    assert.match(bp("150/100")!.evidence, /category 4/);
+    const bp = (sys: number, dia: number, measuredOn: string | null = "2026-10-05") => get(run("combined-oral-contraceptive", BASE, "new", typedBp(sys, dia, measuredOn)), "bp");
+    assert.equal(bp(139, 89)!.status, "PASS");
+    assert.match(bp(139, 89)!.evidence, /139\/89 measured 2026-10-05 \(typed chart value/);
+    assert.equal(bp(140, 88)!.status, "FAIL");
+    assert.equal(bp(128, 90)!.status, "FAIL");
+    assert.match(bp(148, 96)!.evidence, /category 3/);
+    assert.match(bp(152, 98, null)!.evidence, /category 3/);
+    assert.match(bp(160, 92)!.evidence, /category 4/);
+    assert.match(bp(150, 100)!.evidence, /category 4/);
   });
   it("blood pressure: older than 12 months is MISSING; no reading is MISSING; both rule out an estrogen method", () => {
-    const old = get(run("contraceptive-patch", [...BASE, { label: "BP", value: "118/74 mm[Hg]", date: "2024-06-18T16:12:00Z", ...EPIC }]), "bp")!;
+    const old = get(run("contraceptive-patch", BASE, "new", typedBp(118, 74, "2024-06-18")), "bp")!;
     assert.equal(old.status, "MISSING");
-    assert.match(old.evidence, /no reading from the last 12 months \(latest: 118\/74/);
-    const none = get(run("contraceptive-ring", BASE), "bp")!;
+    assert.match(old.evidence, /118\/74 measured 2024-06-18.*no date within the last 12 months/);
+    const none = get(run("contraceptive-ring", BASE, "new", NO_READING), "bp")!;
     assert.equal(none.status, "MISSING");
-    for (const p of [old, none]) {
+    const chartOnly = get(run("contraceptive-ring", BASE), "bp")!;
+    assert.equal(chartOnly.status, "MISSING", "a chart sent without typed values has no reading code will use");
+    for (const p of [old, none, chartOnly]) {
       assert.equal(precheckBlocks([p], { catalogItemId: "combined-oral-contraceptive" }).length, 1);
       assert.equal(precheckBlocks([p], { catalogItemId: "progestin-only-pill" }).length, 0);
     }
   });
-  it("blood pressure, audit case 1: an intake answer quoting a 2024 reading does not pass as recent because the answer is dated today", () => {
-    const intake = { label: "Your most recent blood pressure reading and when it was taken (for example 118/76, 2026-10-01).", source: "care answers.C5", status: "patient-reported", date: "2026-11-30" };
-    const stale = get(run("combined-oral-contraceptive", [...BASE, { ...intake, value: "118/74 on 2024-06-18 at my old clinic" }]), "bp")!;
-    assert.equal(stale.status, "MISSING");
-    assert.equal(precheckBlocks([stale], { catalogItemId: "combined-oral-contraceptive" }).length, 1);
-    // A reading whose date is only in words is not placed by code: no line, the model judges it.
-    assert.equal(get(run("combined-oral-contraceptive", [...BASE, { ...intake, value: "112/70 at my dentist in October" }]), "bp"), undefined);
-    // The same answer next to a dated clinic record: the record passes it.
-    assert.equal(get(run("combined-oral-contraceptive", [...BASE, { ...intake, value: "112/70 at my dentist in October" }, { label: "BP", value: "114/72 mm[Hg]", date: "2026-03-12", ...EPIC }]), "bp")!.status, "PASS");
+  it("blood pressure: no number is read out of chart text; a reading written only as a chart fact never passes", () => {
+    const EPIC_TEXT = { source: "epic Observation/v1", status: "final" };
+    const texts: F[] = [
+      { label: "Blood pressure", value: "118/76", date: "2026-09-01", ...EPIC_TEXT },
+      { label: "BP", value: "114/72 mm[Hg]", date: "2026-03-12", ...EPIC_TEXT },
+      { label: "Your most recent blood pressure reading and when it was taken (for example 118/76, 2026-10-01).", value: "112/70 at my dentist in October", source: "care answers.C5", status: "patient-reported", date: "2026-11-30" },
+      { label: "Blood pressure", value: "118/76 I think" },
+      { label: "Blood pressure", value: "goal below 120/80; no recent reading" },
+      { label: "Blood pressure", value: "normal" },
+    ];
+    for (const f of texts) {
+      const p = get(run("combined-oral-contraceptive", [...BASE, f]), "bp")!;
+      assert.equal(p.status, "MISSING", f.value);
+      assert.equal(precheckBlocks([p], { catalogItemId: "combined-oral-contraceptive" }).length, 1, f.value);
+      // With the typed values present and no typed reading, the text still adds nothing.
+      assert.equal(get(run("combined-oral-contraceptive", [...BASE, f], "new", NO_READING), "bp")!.status, "MISSING", f.value);
+    }
   });
-  it("blood pressure, audit case 2: a newer high clinic reading is not hidden by a normal intake answer", () => {
-    const p = get(run("combined-oral-contraceptive", [...BASE, { label: "BP", value: "152/98 mm[Hg]", date: "2026-11-20", ...EPIC }, { label: "Your most recent blood pressure reading and when it was taken", value: "112/70 at my dentist in October", source: "care answers.C5", status: "patient-reported", date: "2026-11-30" }]), "bp")!;
+  it("blood pressure: the typed reading decides whatever the chart text says (a normal answer does not hide a high reading, an old high one does not fail a normal reading)", () => {
+    const answer = { label: "Your most recent blood pressure reading and when it was taken", value: "112/70 at my dentist in October", source: "care answers.C5", status: "patient-reported", date: "2026-11-30" };
+    const p = get(run("combined-oral-contraceptive", [...BASE, answer], "new", typedBp(152, 98, "2026-11-20")), "bp")!;
     assert.equal(p.status, "FAIL");
     assert.match(p.evidence, /152\/98/);
+    const oldHigh = { label: "Blood pressure", value: "152/98", date: "2026-03-01", source: "epic Observation/v1", status: "old (rechecked)" };
+    assert.equal(get(run("combined-oral-contraceptive", [...BASE, oldHigh], "new", typedBp(122, 78, "2026-11-10")), "bp")!.status, "PASS");
   });
-  it("blood pressure: an undated high reading fails even when a dated normal one exists; an undated or guessed normal one never passes", () => {
-    const mixed = get(run("combined-oral-contraceptive", [...BASE, { label: "Blood pressure", value: "118/76", date: "2026-09-01", ...EPIC }, { label: "Blood pressure", value: "148/96 at home last week" }]), "bp")!;
-    assert.equal(mixed.status, "FAIL");
-    assert.equal(get(run("combined-oral-contraceptive", [...BASE, { label: "Blood pressure", value: "118/76" }]), "bp"), undefined, "undated and normal: the model judges");
-    for (const value of ["118/76 I think", "goal below 120/80; no recent reading", "normal"]) {
-      const p = get(run("combined-oral-contraceptive", [...BASE, { label: "Blood pressure", value }]), "bp")!;
-      assert.equal(p.status, "MISSING", value);
-    }
-    assert.equal(get(run("combined-oral-contraceptive", [...BASE, { label: "Blood pressure", value: "118/76", date: "2026-09-01", ...EPIC, status: "asked-no-answer" }]), "bp")!.status, "MISSING", "an unsettled fact is not a reading");
-    assert.equal(get(run("combined-oral-contraceptive", [...BASE, { label: "Blood pressure", value: "118/76 on 2027-03-01" }]), "bp"), undefined, "a future date is not placed");
-    assert.equal(get(run("combined-oral-contraceptive", [...BASE, { label: "Blood pressure", value: "150/95 on 2026-08-01; 118/76 on 2026-10-01" }]), "bp"), undefined, "normal now after a recent high one: the model judges");
-    const noClock = runPrechecks({ ...input("combined-oral-contraceptive", chart(...BASE, { label: "Blood pressure", value: "118/76", date: "2026-09-01", ...EPIC })), asOf: "not a date" });
+  it("blood pressure: a high typed reading fails with or without a date; a normal one passes only with a date in the last 12 months", () => {
+    assert.equal(get(run("combined-oral-contraceptive", BASE, "new", typedBp(148, 96, null)), "bp")!.status, "FAIL");
+    assert.equal(get(run("combined-oral-contraceptive", BASE, "new", typedBp(148, 96, "2024-06-18")), "bp")!.status, "FAIL", "an old high reading still fails");
+    assert.equal(get(run("combined-oral-contraceptive", BASE, "new", typedBp(118, 76, null)), "bp")!.status, "MISSING", "undated and normal never passes");
+    assert.equal(get(run("combined-oral-contraceptive", BASE, "new", typedBp(118, 76, "last month")), "bp")!.status, "MISSING", "a date code cannot read never passes");
+    assert.equal(get(run("combined-oral-contraceptive", BASE, "new", typedBp(118, 76, "2027-03-01")), "bp")!.status, "MISSING", "a future date is not a measurement date");
+    assert.equal(get(run("combined-oral-contraceptive", BASE, "new", typedBp(118, 76, "2026-09-01")), "bp")!.status, "PASS");
+    const noClock = runPrechecks({ ...input("combined-oral-contraceptive", chart(...BASE)), asOf: "not a date" }, typedBp(118, 76, "2026-09-01"));
     assert.deepEqual(noClock.filter((x) => x.id === "bp" && x.status === "PASS"), [], "an unreadable consult time never passes a date test");
   });
-  it("blood pressure: the newest dated reading decides; a superseded high reading marked old does not", () => {
-    const now = get(run("combined-oral-contraceptive", [...BASE, { label: "Blood pressure", value: "152/98", date: "2026-03-01", ...EPIC, status: "old (rechecked)" }, { label: "Blood pressure", value: "122/78", date: "2026-11-10", ...EPIC }]), "bp")!;
-    assert.equal(now.status, "PASS");
-    const worse = get(run("combined-oral-contraceptive", [...BASE, { label: "Blood pressure", value: "122/78", date: "2026-03-01", ...EPIC }, { label: "Blood pressure", value: "152/98", date: "2026-11-10", ...EPIC }]), "bp")!;
-    assert.equal(worse.status, "FAIL");
-  });
   it("blood pressure is not checked for products without a guideline limit; sildenafil uses its label band", () => {
-    const at = (value: string) => ({ label: "Blood pressure", value, date: "2026-11-10", ...EPIC });
-    assert.equal(get(run("fluconazole", [...BASE, at("170/110")]), "bp"), undefined);
-    assert.equal(get(run("sildenafil", [...BASE, at("88/48")]), "bp")!.status, "FAIL");
-    assert.equal(get(run("sildenafil", [...BASE, at("172/96")]), "bp")!.status, "FAIL");
-    assert.equal(get(run("sildenafil", [...BASE, at("170/110")]), "bp")!.status, "PASS");
-    assert.equal(get(run("sildenafil", [...BASE, { label: "Blood pressure", value: "122/78 I think" }]), "bp"), undefined, "a guess does not pass");
+    const at = (sys: number, dia: number) => typedBp(sys, dia, "2026-11-10");
+    assert.equal(get(run("fluconazole", BASE, "new", at(170, 110)), "bp"), undefined);
+    assert.equal(get(run("sildenafil", BASE, "new", at(88, 48)), "bp")!.status, "FAIL");
+    assert.equal(get(run("sildenafil", BASE, "new", at(172, 96)), "bp")!.status, "FAIL");
+    assert.equal(get(run("sildenafil", BASE, "new", at(170, 110)), "bp")!.status, "PASS");
+    assert.equal(get(run("sildenafil", [...BASE, { label: "Blood pressure", value: "122/78 I think" }]), "bp"), undefined, "a guess in chart text does not pass");
+    assert.equal(get(run("sildenafil", BASE, "new", NO_READING), "bp"), undefined);
     assert.equal(get(run("sildenafil", BASE), "bp"), undefined);
   });
   it("BMI for a new weight-management start: under 27 fails, 30 passes, 27-29.9 needs a coded weight-related condition", () => {
@@ -445,10 +422,10 @@ describe("pre-checks: boundaries", () => {
     assert.match(dateMath(chart({ label: "Order", value: "x", date: "2026-10-02" }), AS_OF)[0]!, /60 days before the consult \(8 weeks 4 d\)/);
   });
   it("the block the model reads lists each result with its basis", () => {
-    const t = precheckText(run("combined-oral-contraceptive", [...BASE, { label: "Blood pressure", value: "148/96", date: "2026-11-20", ...EPIC }]), ["2026-11-20 = 11 days before the consult"]);
+    const t = precheckText(run("combined-oral-contraceptive", BASE, "new", typedBp(148, 96, "2026-11-20")), ["2026-11-20 = 11 days before the consult"]);
     assert.match(t, /^VERIFIED_PRECHECKS/);
     assert.match(t, /- PASS · age 18 or older — Age: 29 \(DOB 1997-08-09\) \[chart\]/);
-    assert.match(t, /- FAIL · blood pressure below 140\/90, measured in the last 12 months — 148\/96 in "Blood pressure: 148\/96 \(2026-11-20\)" — 140-159\/90-99 \(US MEC category 3\) \[chart\]/);
+    assert.match(t, /- FAIL · blood pressure below 140\/90, measured in the last 12 months — 148\/96 measured 2026-11-20 \(typed chart value[^)]*\) — 140-159\/90-99 \(US MEC category 3\) \[chart\]/);
     assert.match(t, /DATE MATH[^]*2026-11-20 = 11 days/);
   });
 });
@@ -487,7 +464,7 @@ describe("stage B answer: linear schema, criteria mapping, calibrated rules", ()
     assert.doesNotMatch(system, /second-guess/, "audit: a PASS is no longer beyond question");
     assert.match(system, /A PASS covers only what its line says; if a current chart fact plainly contradicts it, mark the criterion unmet/);
     assert.match(system, /Code enforces every FAIL and MISSING/);
-    // The two general rules jay chose to keep (12/7): stated here so a change to them is deliberate.
+    // The two general rules I chose to keep: stated here so a change to them is deliberate.
     assert.match(system, /Do not withhold treatment for an optional follow-up, an extra confirmation, or more records than the criteria ask for\./);
   });
 
@@ -509,12 +486,13 @@ describe("stage B answer: linear schema, criteria mapping, calibrated rules", ()
   const nitro = { catalogItemId: "uti-treatment", strength: "nitrofurantoin monohydrate/macrocrystals 100 mg", form: "capsule", frequency: "twice daily for 5 days", sig: "1 capsule twice daily for 5 days", quantity: 10, daysSupply: 5, refills: 0 };
 
   it("a combined pill is never issued over a failed blood-pressure pre-check (140-159/90-99 included); a progestin-only pill is not blocked by it", async () => {
-    const c = chart(...BASE, { label: "Blood pressure", value: "144/92", date: "2026-11-20", source: "epic Observation/v1" });
-    const blocked = await decideFromChart(input("combined-oral-contraceptive", c), script(answer({ outcome: "prescribe", prescription: coc })).ask);
+    const c = chart(...BASE);
+    const typed = { context: typedBp(144, 92, "2026-11-20") };
+    const blocked = await decideFromChart(input("combined-oral-contraceptive", c), script(answer({ outcome: "prescribe", prescription: coc })).ask, typed);
     assert.equal(blocked.decision.outcome, "defer_to_physician");
     assert.equal(blocked.path, "boundary");
     assert.match(blocked.decision.rationale, /pre-check FAIL: blood pressure below 140\/90/);
-    const other = await decideFromChart(input("combined-oral-contraceptive", c), script(answer({ outcome: "prescribe", prescription: pop })).ask);
+    const other = await decideFromChart(input("combined-oral-contraceptive", c), script(answer({ outcome: "prescribe", prescription: pop })).ask, typed);
     assert.equal(other.decision.outcome, "prescribe");
   });
   it("a combined pill is never issued with no blood pressure on the chart", async () => {
@@ -579,15 +557,16 @@ describe("stage B answer: linear schema, criteria mapping, calibrated rules", ()
     assert.match(retry, /Change a check or an entry only if the chart supports the change; otherwise change the outcome\./);
   });
   it("audit: the checks follow the product actually prescribed (a pill request answered with a combined pill is held to the blood-pressure rule)", async () => {
-    const high = chart(...BASE, { label: "BP", value: "150/95 mm[Hg]", date: "2026-11-20", source: "epic Observation/v1", status: "final" });
-    assert.equal(get(runPrechecks(input("progestin-only-pill", high)), "bp"), undefined, "the progestin-only pill has no blood-pressure line of its own");
-    const switched = await decideFromChart(input("progestin-only-pill", high), script(answer({ outcome: "prescribe", prescription: coc })).ask);
+    const high = chart(...BASE);
+    const HIGH = { context: typedBp(150, 95, "2026-11-20") };
+    assert.equal(get(runPrechecks(input("progestin-only-pill", high), HIGH.context), "bp"), undefined, "the progestin-only pill has no blood-pressure line of its own");
+    const switched = await decideFromChart(input("progestin-only-pill", high), script(answer({ outcome: "prescribe", prescription: coc })).ask, HIGH);
     assert.equal(switched.decision.outcome, "defer_to_physician");
     assert.equal(switched.path, "boundary");
     assert.match(switched.decision.rationale, /pre-check FAIL: blood pressure below 140\/90/);
     const noBp = await decideFromChart(input("progestin-only-pill", chart(...BASE)), script(answer({ outcome: "prescribe", prescription: coc })).ask);
     assert.match(noBp.decision.rationale, /pre-check MISSING: blood pressure below 140\/90/);
-    assert.equal((await decideFromChart(input("progestin-only-pill", high), script(answer({ outcome: "prescribe", prescription: pop })).ask)).decision.outcome, "prescribe", "the pill that was asked for is not held to the combined pill's rule");
+    assert.equal((await decideFromChart(input("progestin-only-pill", high), script(answer({ outcome: "prescribe", prescription: pop })).ask, HIGH)).decision.outcome, "prescribe", "the pill that was asked for is not held to the combined pill's rule");
     const pregnant = chart(...BASE, { label: "Pregnancy", value: "yes, 8 weeks" }, { label: "Symptoms", value: "discharge with odor" });
     const flu = { catalogItemId: "fluconazole", strength: "150 mg", form: "tablet", frequency: "single dose", sig: "1 tablet once", quantity: 1, daysSupply: 1, refills: 0 };
     const other = await decideFromChart(input("bv-treatment", pregnant), script(answer({ outcome: "prescribe", prescription: flu })).ask);
@@ -629,7 +608,7 @@ describe("stage B answer: linear schema, criteria mapping, calibrated rules", ()
     assert.equal(r.decision.outcome, "needs_more");
     assert.deepEqual(s.calls.map((c) => c.effort), ["medium", "medium"]);
     assert.equal(s.calls[0]!.system, s.calls[1]!.system);
-    assert.equal(s.calls[0]!.user, s.calls[1]!.user);
+    assert.equal(s.calls[1]!.user, `${s.calls[0]!.user}\n\n${SECOND_CALL_NOTE}`, "the second call reads the same blocks, plus the fixed note that an earlier call did not answer");
     assert.match(s.calls[1]!.user, /VERIFIED_PRECHECKS/);
     assert.match(s.calls[1]!.system, /PRODUCT CRITERIA/);
   });

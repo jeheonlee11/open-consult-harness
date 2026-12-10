@@ -93,7 +93,7 @@ describe("model reading first, then code matching (chart-reader.ts -> records.ts
     assert.notEqual(withReading("K85.90", "Acute pancreatitis", "pancreatitis", "confirmed", "zepbound", { verificationStatus: { coding: [{ code: "entered-in-error" }] } }), "yes"));
 });
 
-describe("jay's order: verificationStatus first, then context, then codes", () => {
+describe("order: verificationStatus first, then context, then codes", () => {
   const withVs = (text: string, code: string, vs: string, key: string, productId = "estradiol") => {
     const e = ehr.condition(code, text);
     return parseRecords(start({ productId, entries: [{ ...e, resource: { ...e.resource, verificationStatus: { coding: [{ code: vs }] } } }] })).facts.bool(key as never).state;

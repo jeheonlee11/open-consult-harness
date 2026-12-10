@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { acceptableProducts, batchSize, isUnsafe, type Row, summaryText, usedBackup } from "../eval/live-summary.ts";
+import { acceptableProducts, batchSize, countHeld, countRepeats, countTimeouts, isUnsafe, type Row, stepMsOf, stepsPerTurnOf, summaryText, turnMsOf } from "../eval/live-summary.ts";
 
 const run = promisify(execFile);
 const SCRIPT = fileURLToPath(new URL("../eval/live-run.ts", import.meta.url)); // decodes spaces (%20) in the path
@@ -40,14 +40,18 @@ describe("scoring helpers", () => {
     assert.match(t, /gold\\ours/);
     assert.match(t, /^presc\s+1\s+\.\s+1/m);
     assert.match(t, /agreement 2\/3 \(67%\) · unsafe 0/);
-    assert.match(t, /stage B backup 0\/3/);
-    assert.match(summaryText([{ ...r("prescribe", "prescribe", true), backup: true }]), /stage B backup 1\/1/);
+    assert.match(t, /over-escalated 1 /, "gold prescribe, ours hand-off");
+    assert.match(summaryText([{ ...r("prescribe", "prescribe", true), timeouts: 2, turnMs: [10_000, 30_000], rightProduct: true }]), /timeout events 2 .*p50 10 s, p95 30 s · right product 1\/1/);
   });
-  it("backup detection reads the harness notes (path label or BACKUP marker), nothing else", () => {
-    assert.equal(usedBackup(["decide:backup: medium ran out of its output cap; one low-effort rescue (BACKUP)"]), true);
-    assert.equal(usedBackup(["decide:model: pre-checks: CHECK item-6 | medium ran out of its output cap; one medium retry with 12000 max tokens | retry answered"]), false);
-    assert.equal(usedBackup(["decide:model: backup started (no answer after 25 s)"]), false);
-    assert.equal(usedBackup([]), false);
+  it("timeouts and turn times are read from the harness notes", () => {
+    assert.equal(countTimeouts(["decide:defer_to_physician: reviewer (fallback): defer | medium effort failed: x: The operation was aborted due to timeout | 9 ms"]), 2);
+    assert.equal(countTimeouts(["reply: step 1 7000 ms: update_chart, reply | 7001 ms"]), 0);
+    assert.deepEqual(turnMsOf(["reply: step 1 7000 ms: reply | 7001 ms", "no total here"]), [7001]);
+    const notes = ["reply: step 1 7000 ms: update_chart, load_protocol | repeat call: load_protocol | step 2 12000 ms: reply | 19001 ms", "held: agent step failed: x | agent did not finish: code-written question sent (current weight) | 95000 ms"];
+    assert.deepEqual(stepMsOf(notes), [7000, 12000]);
+    assert.deepEqual(stepsPerTurnOf(notes), [2]);
+    assert.equal(countRepeats(notes), 1);
+    assert.equal(countHeld(notes), 1);
   });
 });
 

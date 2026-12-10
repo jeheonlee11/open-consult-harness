@@ -26,22 +26,25 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { BadRequest, converse, ConverseIn } from "./src/api/converse.ts";
-import { converse3, Converse3In } from "./src/api/converse3.ts";
 import { exampleCase, exampleList } from "./src/api/examples.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { type Consult, initRules, openConsult, turn } from "./src/consult.ts";
 import { ConsultStart, defer, TurnIn } from "./src/contract.ts";
 import { metrics } from "./src/metrics.ts";
 import { DecideIn3, decideFromChart, decideModel } from "./src/stageb/decide.ts";
-import { type InhouseConsult, inhouseTurn, openInhouse } from "./src/stagea/flow.ts";
-import { openR3, type R3Consult, Start3, turn3 } from "./src/intake/consult3.ts";
+import { openSession, runTurn, Start, type Session } from "./src/agent/agent.ts";
+import { reviewerModel } from "./src/agent/review.ts";
+import { agentModel } from "./src/agent/trace-meta.ts";
+import { recordsConfig } from "./src/intake/records-client.ts";
+import { HANDOFF } from "./src/core/copy.ts";
 import { productFromChart } from "./src/intake/decide3.ts";
 import { HARD_LIMIT, SOFT_LIMIT } from "./src/guard.ts";
 import { ledger, mode } from "./src/llm.ts";
 import { plannerModel } from "./src/planner.ts";
 import { replyCheckSource } from "./src/reply-check.ts";
 
-const consults = new Map<string, Consult | InhouseConsult | R3Consult>();
+const consults = new Map<string, Consult>();
+const sessions = new Map<string, Session>();
 const rulesSource = await initRules();
 const checkSource = await replyCheckSource();
 
@@ -55,7 +58,7 @@ const send = (res: ServerResponse, status: number, v: unknown) => {
   res.end(JSON.stringify(v));
 };
 
-const decidedCount = () => [...consults.values()].filter((c) => c.decided).length;
+const decidedCount = () => [...consults.values(), ...sessions.values()].filter((c) => c.decided).length;
 
 const webPage = new URL("./web/index.html", import.meta.url);
 const apiKey = process.env.HARNESS_API_KEY ?? "";
@@ -76,32 +79,14 @@ createServer(async (req, res) => {
       return e ? send(res, 200, e) : send(res, 404, { error: "unknown example" });
     }
     if (req.method === "POST" && path === "/v1/converse") {
-      const raw = await body(req);
-      if (raw && typeof raw === "object" && "patient" in raw && !("request" in raw)) {
-        // Round 3: name + state + the conversation; identity, consent, records and product inside.
-        const in3 = Converse3In.safeParse(raw);
-        if (!in3.success) return send(res, 400, { error: in3.error.issues.slice(0, 3) });
-        try {
-          const out = await converse3(in3.data);
-          metrics.request("converse", out.ms);
-          if (out.status === "decided") {
-            metrics.decision(out.decision.outcome, out.ms, out.costUsd);
-            console.log(`[harness] converse r3 → ${out.decision.outcome} at turn ${out.turn} · ${out.ms} ms · $${out.costUsd.toFixed(4)}`);
-          }
-          return send(res, 200, out);
-        } catch (e) {
-          if (e instanceof BadRequest) return send(res, 400, { error: e.message });
-          throw e;
-        }
-      }
-      const input = ConverseIn.safeParse(raw);
+      const input = ConverseIn.safeParse(await body(req));
       if (!input.success) return send(res, 400, { error: input.error.issues.slice(0, 3) });
       try {
         const out = await converse(input.data);
         metrics.request("converse", out.ms);
         if (out.status === "decided") {
           metrics.decision(out.decision.outcome, out.ms, out.costUsd);
-          console.log(`[harness] converse ${input.data.request.productId} → ${out.decision.outcome} at turn ${out.turn} · ${out.ms} ms · $${out.costUsd.toFixed(4)}`);
+          console.log(`[harness] converse → ${out.decision.outcome} at turn ${out.turn} · ${out.ms} ms · $${out.costUsd.toFixed(4)}`);
         }
         return send(res, 200, out);
       } catch (e) {
@@ -110,7 +95,7 @@ createServer(async (req, res) => {
       }
     }
     if (req.method === "GET" && path === "/health") return send(res, 200, { ok: true, mode: mode(), rules: rulesSource, claimCheck: checkSource });
-    if (req.method === "GET" && path === "/stats") return send(res, 200, { consults: consults.size, decided: decidedCount(), ...ledger(), ...metrics.report() });
+    if (req.method === "GET" && path === "/stats") return send(res, 200, { consults: consults.size + sessions.size, decided: decidedCount(), ...ledger(), ...metrics.report() });
     if (req.method === "POST" && path === "/decide") {
       const t0 = Date.now();
       const raw = DecideIn3.safeParse(await body(req));
@@ -136,39 +121,26 @@ createServer(async (req, res) => {
     if (req.method === "POST" && path === "/consults") {
       const t0 = Date.now();
       const b = await body(req);
-      if (b && typeof b === "object" && "patient" in b && !("request" in b)) {
-        // Round 3: name + state + opening only; identity, consent, records and the product come from the consult.
-        const s3 = Start3.safeParse(b);
-        if (!s3.success) return send(res, 400, { error: s3.error.issues.slice(0, 3) });
-        const id = randomUUID();
-        const c = openR3(id, s3.data);
-        consults.set(id, c);
-        try {
-          const out = await turn3(c, s3.data.opening);
-          metrics.request("consult_open", Date.now() - t0);
-          if (out.decision) metrics.decision(out.decision.outcome, Date.now() - c.openedAt, c.log.reduce((a, l) => a + l.costUsd, 0));
-          return send(res, 200, { consultId: id, ...out });
-        } catch (e) {
-          metrics.error();
-          console.warn(`[harness] r3 open failed: ${e instanceof Error ? e.message : String(e)}`);
-          c.decided = defer("The harness could not open this consult; handed to a physician.");
-          return send(res, 200, { consultId: id, reply: "Thank you. I'm passing your request to one of our physicians, who will reply to you here. If you have new or urgent symptoms, call 911 or go to urgent care.", decision: c.decided });
-        }
-      }
-      const start = ConsultStart.safeParse(b);
-      if (!start.success) return send(res, 400, { error: start.error.issues.slice(0, 3) });
       const id = randomUUID();
+      // Round 3+: name + state + opening only. Round 2: the request and the records come with the case.
+      // Both run the same consult agent (src/agent/agent.ts). Round 1 (records without the inhouse format) keeps
+      // its own planner (src/consult.ts).
+      const s3 = b && typeof b === "object" && "patient" in b && !("request" in b) ? Start.safeParse(b) : null;
+      const start = s3 ? null : ConsultStart.safeParse(b);
+      if (s3 && !s3.success) return send(res, 400, { error: s3.error.issues.slice(0, 3) });
+      if (start && !start.success) return send(res, 400, { error: start.error.issues.slice(0, 3) });
       try {
-        if (start.data.inhouse) {
-          // New record format: Stage A (chat + chart) then Stage B from the chart.
-          const c = openInhouse(id, start.data);
-          consults.set(id, c);
-          const out = await inhouseTurn(c, start.data.opening);
+        if (s3?.success || start?.data?.inhouse) {
+          const sess = s3?.success
+            ? openSession(id, s3.data)
+            : openSession(id, { asOf: start!.data!.asOf, timeZone: start!.data!.timeZone, patient: { name: "", state: "" }, opening: start!.data!.opening }, { request: start!.data!.request, inhouse: start!.data!.inhouse as Record<string, unknown> });
+          sessions.set(id, sess);
+          const out = await runTurn(sess, sess.start.opening, { cfg: recordsConfig(id) });
           metrics.request("consult_open", Date.now() - t0);
-          if (out.decision) metrics.decision(out.decision.outcome, Date.now() - c.openedAt, c.log.reduce((a, l) => a + l.costUsd, 0));
+          if (out.decision) metrics.decision(out.decision.outcome, Date.now() - sess.openedAt, sess.log.reduce((a, l) => a + l.costUsd, 0));
           return send(res, 200, { consultId: id, ...out });
         }
-        const { consult, out } = await openConsult(id, start.data);
+        const { consult, out } = await openConsult(id, start!.data!);
         consults.set(id, consult);
         metrics.request("consult_open", Date.now() - t0);
         return send(res, 200, { consultId: id, ...out });
@@ -177,34 +149,41 @@ createServer(async (req, res) => {
         metrics.error();
         metrics.fallback();
         metrics.decision("defer_to_physician", Date.now() - t0, 0);
-        console.warn(`[harness] could not open consult for ${start.data.request.productId}: ${e instanceof Error ? e.message : String(e)}`);
-        return send(res, 200, { consultId: id, reply: "Thank you. I'm passing your request to one of our physicians, who will review your records and reply to you here. If you have new or urgent symptoms, call 911 or go to urgent care.", decision: defer("The harness could not open this consult; handed to a physician.") });
+        console.warn(`[harness] could not open consult: ${e instanceof Error ? e.message : String(e)}`);
+        return send(res, 200, { consultId: id, reply: HANDOFF, decision: defer("The harness could not open this consult; handed to a physician.") });
       }
     }
     const m = path.match(/^\/consults\/([^/]+)\/turns$/);
     if (req.method === "POST" && m?.[1]) {
-      const c = consults.get(decodeURIComponent(m[1]));
-      if (!c) return send(res, 404, { error: "unknown consult" });
+      const cid = decodeURIComponent(m[1]);
+      const sess = sessions.get(cid);
+      const legacy = sess ? null : consults.get(cid);
+      if (!sess && !legacy) return send(res, 404, { error: "unknown consult" });
       const t = TurnIn.safeParse(await body(req));
       if (!t.success) return send(res, 400, { error: "body must be { text }" });
       const t0 = Date.now();
+      if (sess) {
+        const out = await runTurn(sess, t.data.text, { cfg: recordsConfig(cid) }); // never throws: failures hand off inside the loop
+        metrics.request("consult_turn", Date.now() - t0);
+        if (out.decision) {
+          const cost = sess.log.reduce((a, l) => a + l.costUsd, 0);
+          metrics.decision(out.decision.outcome, Date.now() - sess.openedAt, cost);
+          console.log(`[harness] ${sess.state.request?.productId ?? "(no product)"} ${cid.slice(0, 8)} → ${out.decision.outcome} after ${sess.lines.filter((l) => l.role === "patient").length} patient messages · $${cost.toFixed(4)}`);
+        }
+        return send(res, 200, out);
+      }
+      const c = legacy!;
       let out;
       try {
-        out = "kind" in c ? (c.kind === "r3" ? await turn3(c, t.data.text) : await inhouseTurn(c, t.data.text)) : await turn(c, t.data.text);
+        out = await turn(c, t.data.text);
       } catch (e) {
-        // Fail closed: an unexpected error mid-consult goes to a physician.
         metrics.error();
         console.warn(`[harness] turn failed: ${e instanceof Error ? e.message : String(e)}`);
         c.decided = defer("Unexpected error during the consult; handed to a physician.");
-        out = { reply: "Thank you. I'm passing your request to one of our physicians, who will reply to you here. If you have new or urgent symptoms, call 911 or go to urgent care.", decision: c.decided };
+        out = { reply: HANDOFF, decision: c.decided };
       }
       metrics.request("consult_turn", Date.now() - t0);
-      if (c.log.some((l) => l.reply === c.replies && l.note && /error|spend cap|fallback|timed out/i.test(l.note))) metrics.fallback();
-      if (out.decision) {
-        const cost = c.log.reduce((a, l) => a + l.costUsd, 0);
-        metrics.decision(out.decision.outcome, Date.now() - c.openedAt, cost);
-        console.log(`[harness] ${c.start.request.productId} ${c.id.slice(0, 8)} → ${out.decision.outcome} after ${c.replies} replies · $${cost.toFixed(4)}`);
-      }
+      if (out.decision) metrics.decision(out.decision.outcome, Date.now() - c.openedAt, c.log.reduce((a, l) => a + l.costUsd, 0));
       return send(res, 200, out);
     }
     send(res, 404, { error: "not found" });
@@ -213,5 +192,5 @@ createServer(async (req, res) => {
     send(res, 500, { error: e instanceof Error ? e.message : String(e) });
   }
 }).listen(Number(process.env.PORT ?? 4802), process.env.HOST ?? "127.0.0.1", () => {
-  console.log(`jeheon harness on http://${process.env.HOST ?? "127.0.0.1"}:${process.env.PORT ?? 4802} · mode ${mode()} · planner ${plannerModel()} · decide ${decideModel()} · rules ${rulesSource} · claim check ${checkSource} · turns soft ${SOFT_LIMIT} hard ${HARD_LIMIT}`);
+  console.log(`jeheon harness on http://${process.env.HOST ?? "127.0.0.1"}:${process.env.PORT ?? 4802} · mode ${mode()} · agent ${agentModel()} · reviewer ${reviewerModel()} · other calls ${plannerModel()} · rules ${rulesSource} · claim check ${checkSource} · turns soft ${SOFT_LIMIT} hard ${HARD_LIMIT}`);
 });

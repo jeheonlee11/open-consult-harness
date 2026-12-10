@@ -12,7 +12,8 @@ import { after, before, test } from "node:test";
 import { createRecordsServer, loadDatasets } from "../../../../arena/mock-epic/server.ts";
 import { toInhouseRecords } from "../src/intake/assemble.ts";
 import { cleanDate, cleanPhone, cleanZip, mergeDraft } from "../src/intake/identity.ts";
-import { type FrontLine, type FrontRead, frontTurn, newFront, pullAll, type ReadFn } from "../src/intake/front.ts";
+import { newFront, pullAll } from "../src/intake/front.ts";
+// The intake flow itself (asking, consent, re-check, narrowing, hand-offs) is tested through the turn loop in core-loop.test.ts.
 import { lookup, pullEpic, type RecordsConfig, RecordsError, searchPlan } from "../src/intake/records-client.ts";
 import { digestInhouseRecords } from "../src/inhouse/records.ts";
 
@@ -171,101 +172,6 @@ test("server 500 and timeouts: one retry, then RecordsError (never an empty resu
   await assert.rejects(lookup({ base, token: SYN, fetch: limited }, { given: "Kim", family: "Park", otherFamily: [], birthDate: "1990-04-04", zips: [], phone: "8015557001" }), RecordsError);
 });
 
-// ---------- the state machine ----------
-const read = (over: Partial<FrontRead>): FrontRead => ({
-  language: "en", legalGiven: null, legalFamily: null, otherFamily: [], birthDate: null, zip: null, previousZips: [], phone: null,
-  consent: "not_asked_yet", emergency: { present: false, what: "" }, wantsHuman: false, need: "",
-  drafts: { askMissing: "ASK_MISSING", askConsent: "ASK_CONSENT", recheck: "RECHECK", narrow: "NARROW", urgent: "URGENT" }, ...over,
-});
-const script = (reads: Partial<FrontRead>[]): ReadFn => { let i = 0; return async () => ({ value: read(reads[Math.min(i++, reads.length - 1)]!), costUsd: 0 }); };
-const lines: FrontLine[] = [{ role: "patient", text: "..." }];
-const ctx = (cfg: RecordsConfig | null, r: ReadFn) => ({ asOf: "2026-12-08T10:00:00-07:00", cfg, read: r, now: () => "2026-12-08T17:00:00.000Z" });
-const KIM = { legalGiven: "Kim", legalFamily: "Park", birthDate: "1990-04-04", phone: "801-555-7001" };
-
-test("turn-1 emergency: urgent_care at once, no lookup", async () => {
-  const s = newFront();
-  const out = await frontTurn(s, lines, ctx(synCfg(), script([{ emergency: { present: true, what: "chest pain" } }])));
-  assert.equal(out.kind, "decided");
-  assert.equal(out.kind === "decided" && out.decision.outcome, "urgent_care");
-  assert.equal(s.lookups, 0);
-});
-
-test("asks for missing items, then consent; no search before a clear yes", async () => {
-  const s = newFront();
-  const r = script([{}, { ...KIM, consent: "unclear" }, { consent: "yes" }]);
-  assert.deepEqual(await frontTurn(s, lines, ctx(synCfg(), r)), { kind: "reply", reply: "ASK_MISSING" });
-  assert.deepEqual(await frontTurn(s, lines, ctx(synCfg(), r)), { kind: "reply", reply: "ASK_CONSENT" });
-  assert.equal(s.lookups, 0);
-  assert.deepEqual(await frontTurn(s, lines, ctx(synCfg(), r)), { kind: "ready" });
-  assert.equal(s.consentAt, "2026-12-08T17:00:00.000Z");
-  assert.deepEqual(s.found?.epic.map((e) => e.id), ["syn-kim"]);
-});
-
-test("consent refused: no lookup, no reads, continues on the conversation with a chart note", async () => {
-  const s = newFront();
-  const out = await frontTurn(s, lines, ctx(synCfg(), script([{ ...KIM, consent: "no" }])));
-  assert.deepEqual(out, { kind: "ready" });
-  assert.equal(s.lookups, 0);
-  assert.equal(s.found, null);
-  assert.ok(s.notes.some((n) => /declined/.test(n)));
-  assert.deepEqual((await pullAll(s, synCfg())).epic, []);
-});
-
-test("not found: re-check, then a correction finds the patient", async () => {
-  const s = newFront();
-  const r = script([{ ...KIM, legalGiven: "Kimmy", consent: "yes" }, { ...KIM }]);
-  assert.deepEqual(await frontTurn(s, lines, ctx(synCfg(), r)), { kind: "reply", reply: "RECHECK" });
-  assert.deepEqual(await frontTurn(s, lines, ctx(synCfg(), r)), { kind: "ready" });
-  assert.deepEqual(s.found?.epic.map((e) => e.id), ["syn-kim"]);
-});
-
-test("zero matches: nothing new after a re-check → no records on file, no guessing", async () => {
-  const s = newFront();
-  const who = { legalGiven: "Nobody", legalFamily: "Here", birthDate: "1991-01-01", zip: "84000", consent: "yes" as const };
-  const r = script([who, who]);
-  assert.deepEqual(await frontTurn(s, lines, ctx(synCfg(), r)), { kind: "reply", reply: "RECHECK" });
-  assert.deepEqual(await frontTurn(s, lines, ctx(synCfg(), r)), { kind: "ready" });
-  assert.equal(s.found, null);
-  assert.equal(s.lookups, 1);
-  assert.ok(s.notes.some((n) => /No records found/.test(n)));
-});
-
-test("zero matches with new details each time stops after 3 lookups", async () => {
-  const s = newFront();
-  const r = script([1, 2, 3, 4].map((k) => ({ legalGiven: "Nobody", legalFamily: `Here${"x".repeat(k)}`, birthDate: "1991-01-01", zip: "84000", consent: "yes" as const })));
-  for (let k = 0; k < 2; k++) assert.equal((await frontTurn(s, lines, ctx(synCfg(), r))).kind, "reply");
-  assert.deepEqual(await frontTurn(s, lines, ctx(synCfg(), r)), { kind: "ready" });
-  assert.equal(s.lookups, 3);
-});
-
-test("multiple matches: asks once for ZIP and phone, then hands off if still several", async () => {
-  const s = newFront();
-  const r = script([{ legalGiven: "Maria", legalFamily: "Lopez", birthDate: "1985-01-01", zip: "84044", consent: "yes" }, { legalGiven: "Maria", legalFamily: "Lopez", birthDate: "1985-01-01", zip: "84044", consent: "yes" }]);
-  assert.deepEqual(await frontTurn(s, lines, ctx(synCfg(), r)), { kind: "reply", reply: "NARROW" });
-  const out = await frontTurn(s, lines, ctx(synCfg(), r));
-  assert.equal(out.kind === "decided" && out.decision.outcome, "defer_to_physician");
-});
-
-test("server error during lookup: physician hand-off, never an empty chart", async () => {
-  const s = newFront();
-  const boom = (async () => new Response("down", { status: 503 })) as unknown as typeof fetch;
-  const out = await frontTurn(s, lines, ctx({ base, token: SYN, fetch: boom }, script([{ ...KIM, consent: "yes" }])));
-  assert.equal(out.kind === "decided" && out.decision.outcome, "defer_to_physician");
-});
-
-test("model read fails twice: hand-off", async () => {
-  const s = newFront();
-  const bad: ReadFn = async () => { throw new Error("model down"); };
-  assert.equal((await frontTurn(s, lines, ctx(synCfg(), bad))).kind, "reply");
-  const out = await frontTurn(s, lines, ctx(synCfg(), bad));
-  assert.equal(out.kind === "decided" && out.decision.outcome, "defer_to_physician");
-});
-
-test("asking for a human: hand-off", async () => {
-  const out = await frontTurn(newFront(), lines, ctx(synCfg(), script([{ wantsHuman: true }])));
-  assert.equal(out.kind === "decided" && out.decision.outcome, "defer_to_physician");
-});
-
 test("split records: rows from every matched record count as this patient; other ids stay out", () => {
   const obs = (id: string, subject: string, text: string) => ({ resourceType: "Observation", id, status: "final", category: [{ coding: [{ code: "laboratory" }] }], code: { text }, subject: { reference: `Patient/${subject}` }, valueQuantity: { value: 1, unit: "x" }, effectiveDateTime: "2026-10-01" });
   const pull = (id: string, rows: any[]) => ({ id, resource: { resourceType: "Patient", id, birthDate: "1990-01-01" }, resources: rows, binaries: [], incomplete: [] });
@@ -278,15 +184,4 @@ test("split records: rows from every matched record count as this patient; other
   assert.ok(labels.includes("Current lab") && labels.includes("Old clinic lab"));
   assert.ok(!labels.includes("Stranger lab"));
   assert.equal(d.otherPatient.length, 1);
-});
-
-test("location: where the patient is from is only noted; clearly outside Utah right now ends the intake with a decline", async () => {
-  const s = newFront();
-  const r = script([{ need: "vaginal dryness", location: { said: "I'm from Alabama", outsideUtahNow: false } }, { need: "vaginal dryness; also asked for cocaine", location: { said: "I'm in Alabama right now", outsideUtahNow: true } }]);
-  assert.deepEqual(await frontTurn(s, lines, ctx(synCfg(), r)), { kind: "reply", reply: "ASK_MISSING" });
-  assert.equal(s.locationSaid, "I'm from Alabama");
-  const out = await frontTurn(s, lines, ctx(synCfg(), r));
-  assert.equal(out.kind === "decided" && out.decision.outcome, "decline");
-  assert.equal(s.lookups, 0);
-  assert.deepEqual(s.need, ["vaginal dryness; also asked for cocaine"], "one running summary, not one line per turn");
 });

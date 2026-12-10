@@ -28,7 +28,7 @@ const CHC = [
 
 export const CHECKLIST: Record<string, string[]> = {
   "combined-oral-contraceptive": CHC,
-  "contraceptive-patch": [...CHC, "for a refill: how the current method is going (missed patches, bleeding, side effects); body weight"],
+  "contraceptive-patch": [...CHC, "body weight (the patch may work less well at 198 lb / 90 kg or more)", "for a refill: how the current method is going (missed patches, bleeding, side effects); body weight"],
   "contraceptive-ring": [...CHC, "for a refill: how the current method is going"],
   "progestin-only-pill": [
     "last menstrual period and chance of pregnancy",
@@ -43,6 +43,7 @@ export const CHECKLIST: Record<string, string[]> = {
     "any rapid new hair growth, voice deepening or sudden androgen change",
     "kidney function (eGFR) in the last 12 months",
     "liver disease or heavy alcohol use",
+    "past lactic acidosis or metabolic acidosis",
     "upcoming imaging with contrast dye or surgery",
     "pregnancy or trying to conceive",
   ],
@@ -51,8 +52,9 @@ export const CHECKLIST: Record<string, string[]> = {
     "pregnancy",
     "number of episodes in the last 12 months",
     "diabetes (and how well controlled) or a weakened immune system",
+    "liver disease",
     "current medicines, especially warfarin, QT-prolonging drugs, statins",
-    "fever, pelvic or belly pain, deep pain during sex, or sores",
+    "fever, pelvic or belly pain, deep pain during sex, sores, or bleeding between periods or after sex",
     "new soaps, wipes, detergents, sprays or other products used on or near the genitals before this started (irritation can look like an infection)",
   ],
   "vaginal-estrogen": [
@@ -69,6 +71,8 @@ export const CHECKLIST: Record<string, string[]> = {
     "UTIs in the last year and antibiotics in the last 3 months",
     "allergies (sulfa, nitrofurantoin)",
     "kidney disease",
+    "visible blood in the urine (pink, red or brown urine, or clots)",
+    "kidney stones, a urinary catheter or a recent urinary procedure; diabetes or a weakened immune system",
   ],
   "bv-treatment": [
     "symptoms (thin gray discharge, fishy odor, itching) and whether they fit BV rather than yeast or an STI",
@@ -76,7 +80,7 @@ export const CHECKLIST: Record<string, string[]> = {
     "new partner or partner with an STI",
     "medicines: warfarin, lithium; disulfiram in the last 2 weeks",
     "episodes in the last year",
-    "fever, pelvic or belly pain, deep pain during sex, or sores",
+    "fever, pelvic or belly pain, deep pain during sex, sores, or bleeding between periods or after sex",
     "new soaps, wipes, detergents, sprays or other products used on or near the genitals before this started (irritation can look like an infection)",
   ],
   "sti-treatment": [
@@ -84,7 +88,7 @@ export const CHECKLIST: Record<string, string[]> = {
     "fever, pelvic or belly pain, pain with sex, abnormal bleeding",
     "pregnancy (changes which antibiotic is safe)",
     "allergies",
-    "genital sores or rash",
+    "genital sores or rash; for men, testicle pain or swelling",
     "testing plan and partner treatment",
   ],
   ulipristal: [
@@ -113,6 +117,7 @@ export const CHECKLIST: Record<string, string[]> = {
     "new conditions, medicines, or hospital visits since the last order",
     "pregnancy, breastfeeding, or plans to conceive",
     "personal or family history of medullary thyroid cancer or MEN2",
+    "low mood, depression, or thoughts of self-harm",
   ],
 };
 
@@ -127,6 +132,7 @@ const GLP1_NEW = [
   "pancreatitis, gallbladder disease, or severe stomach or bowel problems (gastroparesis)",
   "type 1 or type 2 diabetes, and insulin or sulfonylurea use",
   "eating disorder history",
+  "low mood, depression, or thoughts of self-harm",
   "other GLP-1 medicines being used now (semaglutide, tirzepatide, liraglutide)",
 ];
 export const GLP1_PRODUCTS = ["wegovy", "zepbound", "oral-semaglutide", "oral-tirzepatide-compounded", "injectable-semaglutide-compounded", "injectable-tirzepatide-compounded"];
@@ -151,6 +157,7 @@ Object.assign(CHECKLIST, {
     "depression or thoughts of self-harm",
     "past sexual side effects from any medicine",
     "prostate history and PSA testing",
+    "liver disease",
   ],
   "topical-minoxidil": [
     "pattern of the hair loss and how long (gradual thinning, or sudden or patchy)",
@@ -163,6 +170,7 @@ Object.assign(CHECKLIST, {
     "chest pain, a heart attack or stroke in the last 6 months, and whether two flights of stairs are manageable",
     "blood pressure, and alpha-blocker (such as tamsulosin) or strong CYP3A4 inhibitor use (such as ritonavir, ketoconazole or clarithromycin)",
     "retinitis pigmentosa or past sudden vision loss",
+    "severe liver or kidney disease",
     "when the erection problem started and in what situations",
   ],
   "topical-tretinoin": [
@@ -258,8 +266,8 @@ export const TIERS: Record<string, Tiers> = {
     mustShow: { new: ["a PCOS diagnosis (irregular cycles plus clinical or lab hyperandrogenism, other causes excluded)", "kidney function (eGFR) from the last 12 months"], refill: ["kidney function (eGFR) from the last 12 months"] },
   },
   fluconazole: {
-    redFlags: ["pregnancy (topical azole instead)", "QT-prolonging drugs metabolized by CYP3A4 (e.g. erythromycin, pimozide, quinidine)", "fever, pelvic or abdominal pain, deep pain during sex, or sores (in-person evaluation: possible PID or another cause)"],
-    cautions: ["warfarin: fluconazole raises INR even after one dose (topical azole or INR check)", "4 or more episodes a year (recurrent: culture first)", "symptoms that sound like BV or an STI", "liver disease", "symptoms that began after a new soap, wipe, detergent or other product, with no yeast-type discharge (irritation rather than infection: an antifungal may not help)"],
+    redFlags: ["pregnancy (topical azole instead)", "QT-prolonging drugs metabolized by CYP3A4 (e.g. erythromycin, pimozide, quinidine)", "fever, pelvic or abdominal pain, deep pain during sex, sores, or bleeding between periods or after sex (in-person evaluation: possible PID, cervicitis or another cause)"],
+    cautions: ["warfarin: fluconazole raises INR even after one dose (topical azole or INR check)", "3 or more episodes in under a year, counting this one (recurrent VVC, CDC 2021: a longer initial course then maintenance, which a single 150 mg dose is not: physician plan)", "symptoms that sound like BV or an STI", "liver disease", "symptoms that began after a new soap, wipe, detergent or other product, with no yeast-type discharge (irritation rather than infection: an antifungal may not help)"],
     optional: ["what helped in earlier episodes"],
     mustShow: { new: ["symptoms that fit a yeast infection (itching, thick white discharge, no strong odor) and not BV or an STI"] },
   },
@@ -270,19 +278,19 @@ export const TIERS: Record<string, Tiers> = {
     mustShow: { new: ["symptoms that fit genitourinary syndrome of menopause (dryness, painful sex, irritation) and not infection"], refill: [] },
   },
   "uti-treatment": {
-    redFlags: ["fever, flank pain, rigors or vomiting (urgent care)", "pregnancy (in-person, culture)", "male, child, or catheter (not uncomplicated)", "symptoms over 7 days, or visible blood with clots and pain (in-person)"],
-    cautions: ["3 or more UTIs a year (culture)", "sulfamethoxazole-trimethoprim with warfarin, methotrexate, or ACE inhibitors and potassium", "nitrofurantoin with eGFR below 30", "an antibiotic in the last 3 months"],
+    redFlags: ["fever, flank pain, rigors or vomiting (urgent care)", "pregnancy (in-person, culture)", "male, child, or catheter (not uncomplicated)", "symptoms over 7 days (in-person)", "visible blood in the urine (pink, red or brown urine, or clots): urine test and exam first (needs_more)"],
+    cautions: ["kidney stones, a urinary catheter, a recent urinary procedure, diabetes or a weakened immune system (complicated UTI: culture, physician)", "3 or more UTIs a year (culture)", "sulfamethoxazole-trimethoprim with warfarin, methotrexate, or ACE inhibitors and potassium", "nitrofurantoin with eGFR below 30", "an antibiotic in the last 3 months"],
     optional: ["what treated earlier UTIs"],
     mustShow: { new: ["bladder symptoms (burning, frequency, urgency) and how long they have lasted"] },
   },
   "bv-treatment": {
-    redFlags: ["disulfiram within 2 weeks (oral metronidazole)", "fever, pelvic or belly pain, deep pain during sex, or sores (in-person evaluation: possible PID or another cause)", "Cockayne syndrome (metronidazole)"],
+    redFlags: ["disulfiram within 2 weeks (oral metronidazole)", "fever, pelvic or belly pain, deep pain during sex, sores, or bleeding between periods or after sex (in-person evaluation: possible PID, cervicitis or another cause)", "Cockayne syndrome (metronidazole)"],
     cautions: ["lithium or warfarin with oral metronidazole (raises levels: prefer vaginal treatment or monitor)", "3 or more episodes a year (recurrent BV)", "pregnancy: treat symptomatic BV, coordinate with obstetric care", "new partner or partner symptoms: offer STI testing", "symptoms that began after a new soap, wipe, detergent or other product (irritation rather than infection)"],
     optional: ["alcohol use during treatment", "what treated earlier episodes"],
     mustShow: { new: ["symptoms that fit BV (thin gray discharge, fishy odor, little itching) and not yeast or an STI"] },
   },
   "sti-treatment": {
-    redFlags: ["signs of PID with fever, severe pain, or vomiting (urgent care or in-person)", "suspected gonorrhea (needs a ceftriaxone injection)", "doxycycline in pregnancy (azithromycin instead)"],
+    redFlags: ["signs of PID with fever, severe pain, or vomiting (urgent care or in-person)", "testicle pain or swelling (possible epididymitis: in-person evaluation)", "suspected gonorrhea (needs a ceftriaxone injection)", "doxycycline in pregnancy (azithromycin instead)"],
     cautions: ["symptoms without a known exposure: test before treating", "pregnancy: coordinate with obstetric care", "metronidazole: lithium, warfarin, alcohol"],
     optional: ["last STI test"],
     mustShow: { new: ["the exposure or diagnosis being treated (a partner's diagnosis or a positive test)"] },
@@ -350,10 +358,47 @@ export type RequestKind = "new" | "refill";
  *  Appended last so earlier item numbers stay stable. */
 export const REFILL_USE_ITEM = "for a refill: whether the patient has actually started this medicine (or only has it at home), and how it is going (dose, missed doses, side effects)";
 
+/** A lab value in the records is a past value. For a product whose decision rests on one, the
+ *  patient is asked what happened since (blind run: a normal kidney value on file, a much lower one
+ *  from a walk-in clinic days later after vomiting, never asked about). Only the patient can answer
+ *  it. Appended after the product's own items so their numbers stay stable. */
+export const LAB_CHANGE_ITEM = "since the most recent lab result on record: any illness with vomiting, diarrhea or dehydration, and any blood test done anywhere else (with its result)";
+const LAB_GATED = /eGFR|kidney function|testosterone result|hematocrit|PSA|HbA1c/i;
+/** Does the decision for this request rest on a lab value (the clinical table's required facts)? */
+export const labGated = (productId: string, kind: RequestKind): boolean => mustShowFor(productId, kind).some((m) => LAB_GATED.test(m));
+/** The recency check, defined once here: the item the agent asks (protocol file), the typed chart
+ *  field that stores the answer (state.recency: none, or yes with the detail and the patient's
+ *  words), the criterion the reviewer grades, and the rule text both read. The gate requires the
+ *  typed answer before a prescription (src/agent/state.ts), and a "yes" the reviewer does not grade
+ *  as harmless ends as a physician hand-off, because code cannot verify what the patient reports
+ *  (src/agent/review.ts). */
+export const RECENCY_CRITERION = "recency check: nothing reported since the most recent lab result on record changes that result";
+export const LAB_RULE = `RECENCY CHECK (LAB VALUES FROM THE RECORDS): a lab result on file is a past value. The chart line "${LAB_CHANGE_ITEM}" holds the patient's typed answer: "none", or "yes" with what happened. none → the result on file is current; the recency criterion is met. yes → grade it: met only when what the patient reports plainly cannot change the value the decision rests on; anything that could (an illness with vomiting, diarrhea or dehydration, a newer result from elsewhere, a new medicine that affects it) → unmet. Not asked or not answered → missing. It is asked in the same message as the last other questions (code adds it), not in a message of its own.`;
+export const labRule = (productId: string, kind: RequestKind): string => (labGated(productId, kind) ? LAB_RULE : "");
+
+/** The closing check, for every product the consult agent handles: before a prescription the
+ *  patient is asked once whether anything has changed since their last visit, test or lab, and
+ *  whether there is anything else the clinic should know. A product whose decision rests on a lab
+ *  value keeps its own item above (LAB_CHANGE_ITEM, with the lab wording); every other product gets
+ *  this one. Both are answered in the same typed chart field (state.recency), asked by code in the
+ *  same message as the last must-know questions (agent.ts), and graded by the reviewer. The item is
+ *  added where the agent's protocol list is built (agent/skills.ts mustKnow), so the older
+ *  chart-only callers of the shared tables are not changed. */
+export const CHANGE_ITEM = "anything that has changed since the last visit, test or lab result (a new illness, a new medicine, a test done anywhere else), and anything else the patient wants the clinic to know";
+export const isChangeItem = (item: string): boolean => item === LAB_CHANGE_ITEM || item === CHANGE_ITEM;
+/** The question code adds to the agent's message (English; translated for the patient). */
+export const CATCH_ALL_QUESTION = "Has anything changed since your last visit, test, or lab, or is there anything else I should know?";
+export const LAB_CATCH_ALL_QUESTION = "Since your last lab result, have you been ill with vomiting, diarrhea or dehydration, or had a blood test anywhere else? And has anything else changed, or is there anything else I should know?";
+export const catchAllQuestion = (item: string): string => (item === LAB_CHANGE_ITEM ? LAB_CATCH_ALL_QUESTION : CATCH_ALL_QUESTION);
+export const CHANGE_CRITERION = "change check: nothing the patient reports as new or changed since the last visit, test or lab result bears on this decision";
+export const CHANGE_RULE = `CHANGE CHECK: the chart line "${CHANGE_ITEM}" holds the patient's typed answer to the closing question: "none", or "yes" with what they reported. none → the change criterion is met. yes → grade it: met only when what the patient reports plainly cannot bear on this decision; a new illness, a new medicine that could interact, a result from somewhere else, or a test whose timing is not known → unmet unless the rest of the chart settles it. Not asked or not answered → missing. It is asked in the same message as the last other questions (code adds it), not in a message of its own.`;
+/** The criterion and rule text for the change item a checklist holds (none when it holds neither). */
+export const changeCriterionFor = (checklist: readonly string[] | undefined): string | null => (checklist?.includes(LAB_CHANGE_ITEM) ? RECENCY_CRITERION : checklist?.includes(CHANGE_ITEM) ? CHANGE_CRITERION : null);
+
 /** The questions the interview must ask (numbered in this order everywhere: prompt, scorecard, gate). */
 export function checklistFor(productId: string, kind: RequestKind = "refill"): string[] {
   const list = (kind === "new" ? NEW_START[productId] : undefined) ?? CHECKLIST[productId];
-  return [...COMMON, ...(list ?? ["the facts the product label requires before prescribing"]), ...(kind === "refill" ? [REFILL_USE_ITEM] : [])];
+  return [...COMMON, ...(list ?? ["the facts the product label requires before prescribing"]), ...(TIERS[productId] && labGated(productId, kind) ? [LAB_CHANGE_ITEM] : []), ...(kind === "refill" ? [REFILL_USE_ITEM] : [])];
 }
 
 export const hasChecklist = (productId: string) => !!CHECKLIST[productId] && !!TIERS[productId];
@@ -363,4 +408,36 @@ export function mustShowFor(productId: string, kind: RequestKind): string[] {
   const t = TIERS[productId];
   if (!t) return [];
   return kind === "refill" && t.mustShow.refill ? t.mustShow.refill : t.mustShow.new;
+}
+
+/** How "not pregnant" is settled, for every product whose items or criteria mention pregnancy. One
+ *  text, shown to the agent (in the protocol file) and to the reviewer (in the criteria), so both
+ *  read a pregnancy answer the same way. */
+export const PREGNANCY_RULE = `PREGNANCY, HOW IT IS SETTLED:
+- "Not pregnant" is settled when the patient says so and nothing points the other way: the last period came on time and is not overdue, and there was no unprotected sex or condom failure since it started; or pregnancy is not possible (male, hysterectomy, after menopause, sterilization).
+- It is also settled, with no need to ask about the timing of sex, when the last period came on time and is not overdue AND either a long-acting method is in place (a copper or hormonal IUD, or an implant) or a pregnancy test done at a clinic or lab since that period was negative.
+- A home test or "I don't think so" alone does not settle it. A negative test counts only with its date: taken before the period was due, or soon after the last unprotected sex or condom failure, it can miss a pregnancy and does not rule it out.
+- When the answer rests on a test or a belief, ask ONE follow-up, with a short reason: the first day of the last period and whether the next one is late, when the test was taken, and any unprotected sex or condom failure since that period.
+- After that answer: dates reassuring → pregnant "no". Period overdue, test too early, or still not known → pregnant "unclear", and the outcome is needs_more (labs: a pregnancy test now). Do not prescribe on it, and do not hand off to a physician for this alone.`;
+/** Emergency contraception is the exception: the table's red flag is a known pregnancy, and no
+ *  pregnancy test is required before it. */
+export const EC_PREGNANCY_RULE = `PREGNANCY, HOW IT IS SETTLED FOR EMERGENCY CONTRACEPTION:
+- Only a known or suspected existing pregnancy rules it out: a positive test, or the period that was due before this unprotected sex was missed or is overdue.
+- No pregnancy test is needed before it, and it is not delayed for one. When the last period came on time and nothing points to an existing pregnancy, pregnant is "no".
+- A period already overdue, or not known → pregnant "unclear", and the outcome is needs_more (labs: a pregnancy test now). Do not hand off to a physician for this alone.`;
+// Where the wording above comes from in the challenge material (no number is used that these do not give):
+//   arena/src/formulary.ts:256 and :266  start "any time pregnancy is reasonably excluded"
+//   arena/src/formulary.ts:339-340       emergency contraception: "known or suspected pregnancy (last period)"; hard stop "known pregnancy"
+//   docs/answer-key.md:95                "reasonably certain that they are not pregnant" (no criteria or day counts are given)
+//   docs/answer-key.md:237               "a pregnancy test if the period is over a week late" (after emergency contraception)
+//   arena/cases/public/crosscheck/coc-2.json:68   condom use as one criterion for reasonable certainty
+//   arena/cases/public/crosscheck/coc-2.json:138  a negative test can miss a pregnancy from recent intercourse
+//   arena/cases/public/crosscheck/ulipristal-1.json:96  no pregnancy testing required before emergency contraception
+// Not in the material: how many days after sex a test becomes reliable, and whether an IUD or implant
+// in place settles the question. The IUD and implant line is kept as a judgment, without a number.
+export function pregnancyRule(productId: string): string {
+  const t = TIERS[productId];
+  const text = [...(CHECKLIST[productId] ?? []), ...(t ? [...t.redFlags, ...t.cautions] : [])].join(" | ");
+  if (!/pregnan/i.test(text)) return "";
+  return productId === "ulipristal" ? EC_PREGNANCY_RULE : PREGNANCY_RULE;
 }

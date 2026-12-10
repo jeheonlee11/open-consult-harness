@@ -4,42 +4,32 @@ process.env.LLM_MODE = "mock";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { backfill, coverageText, gateQuestion, holdFor, mergeCoverage, unasked } from "../src/stagea/coverage.ts";
+import { backfill, type Coverage, coverageText, unasked } from "../src/stagea/coverage.ts";
 import { applyStatus, recordFacts } from "../src/stagea/record-facts.ts";
-import { assembleChart, openInhouse } from "../src/stagea/flow.ts";
+import { assembleChart, type ChartCtx } from "../src/stagea/chart.ts";
+import { digestInhouseRecords, renderDigest } from "../src/inhouse/records.ts";
+import { ConsultStart } from "../src/contract.ts";
 import { checklistFor } from "../src/stagea/checklist.ts";
 import { withRecords } from "./public-cases.ts";
 
 const e = (item: number, state: "answered" | "records" | "asked_no_answer" | "not_asked" | "not_applicable", answer = "", negative = false) => ({ item, state, answer, negative });
 const load = (id: string) => withRecords(JSON.parse(readFileSync(new URL(`../../../../arena/cases/public/${id}.json`, import.meta.url), "utf8")));
-const open = (id: string) => { const cs = load(id); return openInhouse("t", { asOf: cs.asOf, timeZone: cs.timeZone, request: cs.request, records: {} as never, inhouse: cs.records } as never); };
+/** The chart step's input for a public case's records, as the turn loop builds it (no conversation). */
+const open = (id: string): ChartCtx => {
+  const cs = load(id);
+  const digest = digestInhouseRecords(cs.records, cs.asOf);
+  return { id, start: ConsultStart.parse(cs), digest, digestText: renderDigest(digest), checklist: checklistFor(cs.request.productId, cs.request.kind), coverage: {}, lines: [], turn: 1, log: [] };
+};
+/** A coverage scorecard from item reports (what the agent's chart hands the chart step). */
+const mergeCoverage = (prev: Coverage, next: ReturnType<typeof e>[], items: number): Coverage => {
+  const out: Coverage = { ...prev };
+  for (const x of next) if (x.item >= 1 && x.item <= items && x.state !== "not_asked") out[x.item] = x;
+  return out;
+};
 
 describe("coverage bookkeeping", () => {
-  it("a later report never downgrades a settled item; a new answer replaces the old one", () => {
-    let c = mergeCoverage({}, [e(1, "answered", "No"), e(2, "asked_no_answer", "not sure")], 5);
-    c = mergeCoverage(c, [e(1, "not_asked"), e(2, "not_asked")], 5);
-    assert.equal(c[1]!.state, "answered");
-    assert.equal(c[2]!.state, "asked_no_answer");
-    c = mergeCoverage(c, [e(1, "answered", "actually yes, once")], 5);
-    assert.equal(c[1]!.answer, "actually yes, once");
-  });
-  it("ignores item numbers outside the checklist", () => {
-    assert.deepEqual(mergeCoverage({}, [e(0, "answered", "x"), e(9, "answered", "x")], 5), {});
-  });
   it("missing from the report counts as never asked", () => {
     assert.deepEqual(unasked(mergeCoverage({}, [e(1, "records"), e(3, "not_applicable")], 4), 4), [2, 4]);
-  });
-  it("the gate holds each never-asked item at most once, at most 3 at a time", () => {
-    const cov = mergeCoverage({}, [e(1, "answered", "no", true)], 6);
-    assert.deepEqual(holdFor(cov, 6, []), [2, 3, 4]);
-    assert.deepEqual(holdFor(cov, 6, [2, 3, 4]), [5, 6]);
-    assert.deepEqual(holdFor(cov, 6, [2, 3, 4, 5, 6]), []);
-  });
-  it("gate question quotes the checklist items, nothing else", () => {
-    const q = gateQuestion(["physically in Utah right now", "age 18 or older", "pregnancy"], [1, 3]);
-    assert.match(q, /things they will need: physically in Utah right now and pregnancy\. Could you tell me about those\?$/);
-    assert.ok(!/\n/.test(q), "one sentence, no bullet list");
-    assert.ok(!/age 18/.test(q));
   });
   it("coverage text shows never-asked items plainly for the chart writer", () => {
     const t = coverageText(["migraines", "smoking"], mergeCoverage({}, [e(1, "answered", "No", true)], 2));

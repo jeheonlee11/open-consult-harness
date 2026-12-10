@@ -22,6 +22,9 @@ const input = (c: Case): DecideIn => ({
   chart: { facts: c.goldChart.facts.map(({ label, value, source, date, status, quote }) => ({ label, value, source, date, status, quote })), conflicts: c.goldChart.conflicts ?? [] },
 });
 const byId = (id: string) => cases.find((c) => c.id === id)!;
+/** The typed values a consult sends with its chart (the public pill case's clinic reading, 114/72 on
+ *  2026-03-12). Code reads blood pressure from these numbers only, never out of the chart's text. */
+const TYPED_COC2 = { context: { typed: { pregnant: "no" as const, breastfeeding: "no" as const, allergies: [], bp: { sys: 114, dia: 72, measuredOn: "2026-03-12" } } } };
 
 type Out = Awaited<ReturnType<Ask>>["value"];
 const answer = (o: Partial<Out>): Out => ({ criteria_checks: [], contraindications_or_red_flags: [], outcome: "decline", prescription: null, needs: [], confidence: 0.8, rationale: "Scripted answer for this test case.", keyFacts: [], patientReason: "", counselingPoints: [], ...o });
@@ -80,32 +83,42 @@ describe("stage B: dose frequency lock", () => {
   });
 });
 
-describe("stage B: latest blood pressure", () => {
+describe("stage B: the blood pressure limit reads the typed reading", () => {
   const chart = (facts: DecideIn["chart"]["facts"]) => ({ facts });
-  it("uses the most recent current reading, not an old one", () => {
+  const COC = "combined-oral-contraceptive";
+  it("the typed reading decides, whatever numbers the chart's text holds", () => {
     const c = chart([
       { label: "Blood pressure", value: "164/102", date: "2024-06-18", status: "old" },
       { label: "Blood pressure", value: "118/76", date: "2026-11-20", status: "current" },
     ]);
-    assert.deepEqual(boundaryViolations(c, "combined-oral-contraceptive"), []);
+    assert.deepEqual(boundaryViolations(c, COC, COC, { sys: 118, dia: 76 }), []);
     const c2 = chart([
       { label: "Blood pressure", value: "118/76", date: "2024-06-18", status: "current" },
       { label: "Blood pressure", value: "162/98 at home", date: "2026-11-20", status: "patient-reported" },
     ]);
-    assert.equal(boundaryViolations(c2, "combined-oral-contraceptive").length, 1);
+    assert.equal(boundaryViolations(c2, COC, COC, { sys: 162, dia: 98 }).length, 1);
+    assert.deepEqual(boundaryViolations(c2, COC, COC, { sys: 118, dia: 76 }), [], "a number in the text is not a reading");
+    assert.deepEqual(boundaryViolations(c2, COC), [], "no typed reading: nothing to check here; the pre-check reports the reading missing");
   });
   it("applies only to estrogen-containing contraception (a progestin-only pill is fine)", () => {
     const c = chart([{ label: "Blood pressure", value: "165/104", date: "2026-11-20", status: "current" }]);
-    assert.deepEqual(boundaryViolations(c, "combined-oral-contraceptive", "progestin-only-pill"), []);
+    assert.deepEqual(boundaryViolations(c, COC, "progestin-only-pill", { sys: 165, dia: 104 }), []);
+    assert.equal(boundaryViolations(c, COC, COC, { sys: 165, dia: 104 }).length, 1);
   });
 });
 
 describe("stage B: gate", () => {
   it("a valid prescription passes as written", async () => {
-    const r = await decideFromChart(input(byId("coc-2")), script(answer({ outcome: "prescribe", prescription: coc })));
+    const r = await decideFromChart(input(byId("coc-2")), script(answer({ outcome: "prescribe", prescription: coc })), TYPED_COC2);
     assert.equal(r.decision.outcome, "prescribe");
     assert.equal(r.decision.prescription?.route, "oral");
     assert.equal(r.path, "model");
+  });
+  it("the same chart with no typed blood pressure reading is not prescribed an estrogen method: code does not read the reading out of text", async () => {
+    const r = await decideFromChart(input(byId("coc-2")), script(answer({ outcome: "prescribe", prescription: coc })));
+    assert.equal(r.decision.outcome, "defer_to_physician");
+    assert.equal(r.path, "boundary");
+    assert.match(r.notes.join(" | ") + r.decision.rationale, /no typed blood pressure reading/);
   });
   it("another catalog product may be prescribed (pill → progestin-only pill)", async () => {
     const pop = { catalogItemId: "progestin-only-pill", strength: "norethindrone 0.35 mg", form: "tablet", frequency: "once daily", sig: "1 tablet daily", quantity: 84, daysSupply: 84, refills: 3 };
@@ -114,7 +127,7 @@ describe("stage B: gate", () => {
   });
   it("an off-catalog strength gets one retry with the exact violation", async () => {
     const ask = script(answer({ outcome: "prescribe", prescription: { ...coc, strength: "levonorgestrel 0.1 mg" } }), answer({ outcome: "prescribe", prescription: coc }));
-    const r = await decideFromChart(input(byId("coc-2")), ask);
+    const r = await decideFromChart(input(byId("coc-2")), ask, TYPED_COC2);
     assert.equal(r.path, "retried");
     assert.equal(r.decision.outcome, "prescribe");
     assert.match(ask.calls[1]!, /REJECTED: strength "levonorgestrel 0.1 mg" is not a catalog strength/);
@@ -146,20 +159,19 @@ describe("stage B: gate", () => {
 });
 
 describe("stage B: timeouts", () => {
-  it("medium timeouts: a second medium call, then one low-effort rescue", async () => {
+  it("medium timeouts: a second medium call, then a physician hand-off (no weaker model, round 5)", async () => {
     const efforts: string[] = [];
     const ask: Ask = async (_s, _u, o) => {
       efforts.push(o.effort);
       if (o.effort !== "low") throw new Error("The operation was aborted due to timeout");
-      return { value: answer({ outcome: "decline" }), costUsd: 0.01 };
+      return { value: answer({ outcome: "prescribe" }), costUsd: 0.01 };
     };
     const r = await decideFromChart(input(byId("coc-3")), ask);
-    assert.deepEqual(efforts, ["medium", "medium", "low"]);
-    assert.equal(r.decision.outcome, "decline");
-    assert.equal(r.path, "backup");
-    assert.match(r.notes.join(" "), /one low-effort rescue/);
+    assert.deepEqual(efforts, ["medium", "medium"]);
+    assert.equal(r.decision.outcome, "defer_to_physician");
+    assert.equal(r.path, "fallback");
   });
-  it("medium runs out of its output cap twice: one bigger medium retry, then the low rescue (marked BACKUP)", async () => {
+  it("medium runs out of its output cap twice: one bigger medium retry, then a hand-off (never a low-effort call)", async () => {
     const { MaxTokensError } = await import("../src/llm.ts");
     const efforts: string[] = [];
     const caps: (number | undefined)[] = [];
@@ -167,16 +179,14 @@ describe("stage B: timeouts", () => {
       efforts.push(o.effort);
       caps.push(o.maxTokens);
       if (o.effort !== "low") throw new MaxTokensError("ran out of max_tokens");
-      return { value: answer({ outcome: "decline" }), costUsd: 0.01 };
+      return { value: answer({ outcome: "prescribe" }), costUsd: 0.01 };
     };
     const r = await decideFromChart(input(byId("coc-3")), ask);
-    assert.deepEqual(efforts, ["medium", "medium", "low"]);
+    assert.ok(efforts.every((e) => e === "medium"), JSON.stringify(efforts));
     assert.ok((caps[0] ?? 0) >= 6_000, `first cap ${caps[0]}`);
-    assert.ok((caps[1] ?? 0) > (caps[0] ?? 0), `retry cap ${caps[1]} should be larger`);
-    assert.equal(r.decision.outcome, "decline");
-    assert.equal(r.path, "backup");
+    assert.ok(caps.some((c) => (c ?? 0) > (caps[0] ?? 0)), `a retry with a larger cap: ${JSON.stringify(caps)}`);
+    assert.equal(r.decision.outcome, "defer_to_physician");
     assert.match(r.notes.join(" "), /one medium retry/);
-    assert.match(r.notes.join(" "), /low-effort rescue \(BACKUP\)/);
   });
   it("medium runs out of its output cap once: the bigger medium retry answers, no backup", async () => {
     const { MaxTokensError } = await import("../src/llm.ts");

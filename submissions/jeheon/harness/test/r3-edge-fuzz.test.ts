@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runR3Fuzz } from "../eval/r3-edge-fuzz.ts";
 
-const FAMILIES = ["identity", "server", "consent", "conflict gate", "stage B", "pre-check", "triage", "intake: red flag", "converse"];
+const FAMILIES = ["identity", "server", "consent", "conflict gate", "stage B", "pre-check", "triage", "consult: red flag", "converse"];
 
 for (const seed of [7, 31]) {
   test(`round 3 edge cases, seed ${seed}: 0 failures across identity, server, consent, gates, triage and converse`, async () => {

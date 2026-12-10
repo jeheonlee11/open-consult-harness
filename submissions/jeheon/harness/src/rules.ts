@@ -80,3 +80,6 @@ export function coerceFact(def: FactDef | undefined, value: string): boolean | n
   }
   return value.trim() || null;
 }
+
+/** A fix that can be switched off on its own: on unless the variable is 0, off, false or no. */
+export const flagOn = (name: string): boolean => !/^(0|off|false|no)$/i.test((process.env[name] ?? "").trim());

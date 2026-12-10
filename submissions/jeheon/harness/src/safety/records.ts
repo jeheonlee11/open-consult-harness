@@ -303,6 +303,8 @@ export function parseRecords(c: ConsultStart, opts: { conditionReading?: Conditi
       const { text } = codeOf(r);
       if (moleculeOf(text) === req.molecule) facts.add({ key: "drugAllergy", value: true, source: "ehr_condition", at: e.lastUpdated, detail: `allergy: ${text}` });
     } else if (r.resourceType === "Observation") {
+      // A reading marked entered in error or cancelled is not a reading.
+      if (/^(entered-in-error|cancelled)$/.test(str(r.status))) continue;
       const { text } = codeOf(r);
       const at = str(r.effectiveDateTime) || str(r.issued) || e.lastUpdated;
       const q = obj(r.valueQuantity);

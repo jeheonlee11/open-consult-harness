@@ -9,26 +9,13 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ConsultStart } from "../src/contract.ts";
 import { CHECKLIST } from "../src/stagea/checklist.ts";
-import { DISCLOSURE, inhouseTurn, finalReply, groundChart, openInhouse } from "../src/stagea/flow.ts";
+import { finalReply, groundChart } from "../src/stagea/chart.ts";
 import { withRecords } from "./public-cases.ts";
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), "../../../../arena/cases/public");
 const cases = readdirSync(dir).filter((f) => f.endsWith(".json")).sort().map((f) => withRecords(JSON.parse(readFileSync(join(dir, f), "utf8"))) as { id: string; request: { productId: string } });
 
-describe("stage A flow (mock model)", () => {
-  it("every public case: disclosure first, then a decision with a chart, never an exception", async () => {
-    for (const raw of cases) {
-      const s = ConsultStart.parse(raw);
-      const c = openInhouse(raw.id, s);
-      const first = await inhouseTurn(c, (raw as unknown as { opening: string }).opening);
-      assert.ok(first.reply.startsWith(DISCLOSURE), raw.id);
-      assert.equal(first.decision, null, raw.id);
-      const second = await inhouseTurn(c, "Yes, I'm in Utah. No medicines.");
-      assert.ok(second.decision, raw.id);
-      assert.ok(second.chart && second.chart.facts.length > 0, raw.id);
-      assert.equal((await inhouseTurn(c, "thanks")).decision, second.decision);
-    }
-  });
+describe("stage A checklists", () => {
   it("has a question checklist for every public request", () => {
     for (const c of cases) assert.ok(CHECKLIST[c.request.productId], c.request.productId);
   });
@@ -86,19 +73,21 @@ describe("final message", () => {
 });
 
 describe("stage A: chart fallback", async () => {
-  const { openInhouse, recordsOnlyChart } = await import("../src/stagea/flow.ts");
+  const { recordsOnlyChart } = await import("../src/stagea/chart.ts");
+  const { digestInhouseRecords } = await import("../src/inhouse/records.ts");
+  const { checklistFor } = await import("../src/stagea/checklist.ts");
   it("records-only chart is never empty and copies record values from the records", () => {
     const cs = withRecords(JSON.parse(readFileSync(new URL("../../../../arena/cases/public/estradiol-3.json", import.meta.url), "utf8")));
-    const c = openInhouse("t", { asOf: cs.asOf, timeZone: cs.timeZone, request: cs.request, records: {} as never, inhouse: cs.records } as never);
-    const chart = recordsOnlyChart(c);
+    const digest = digestInhouseRecords(cs.records, cs.asOf);
+    const chart = recordsOnlyChart({ checklist: checklistFor(cs.request.productId, cs.request.kind), digest, coverage: {}, intakeFacts: [] });
     assert.ok(chart.facts.length > 0);
-    const { dropped } = groundChart({ facts: chart.facts.map((f) => ({ ...f, date: f.date ?? null, status: f.status ?? "", quote: f.quote ?? "", source: f.source ?? "" })), conflicts: [] }, `${JSON.stringify(cs.records)} ${c.digest.identity.birthDates.map((b) => `age ${b.age}`).join(" ")}`);
+    const { dropped } = groundChart({ facts: chart.facts.map((f) => ({ ...f, date: f.date ?? null, status: f.status ?? "", quote: f.quote ?? "", source: f.source ?? "" })), conflicts: [] }, `${JSON.stringify(cs.records)} ${digest.identity.birthDates.map((b) => `age ${b.age}`).join(" ")}`);
     assert.equal(dropped.length, 0);
   });
 });
 
 describe("stage A: chart hedge", async () => {
-  const { chartWithHedge } = await import("../src/stagea/flow.ts");
+  const { chartWithHedge } = await import("../src/stagea/chart.ts");
   const fact = { label: "x", value: "none", source: "conversation", date: null, status: "patient-reported", quote: "No" };
   const chart = (n: number) => ({ value: { facts: Array.from({ length: n }, () => fact), conflicts: [] }, costUsd: 0 });
   const after = <T>(ms: number, v: T, fail = false) => new Promise<T>((res, rej) => setTimeout(() => (fail ? rej(new Error("timeout")) : res(v)), ms));
@@ -126,7 +115,7 @@ describe("stage A: chart hedge", async () => {
 });
 
 describe("stage A: chat hedge", async () => {
-  const { firstOf, fixedQuestion } = await import("../src/stagea/flow.ts");
+  const { firstOf } = await import("../src/stagea/chart.ts");
   const after = <T>(ms: number, v: T, fail = false) => new Promise<T>((res, rej) => setTimeout(() => (fail ? rej(new Error("timeout")) : res(v)), ms));
   it("a hung first call is beaten by the twin started at the hedge time", async () => {
     let n = 0;
@@ -143,10 +132,5 @@ describe("stage A: chat hedge", async () => {
   it("an early failure starts the twin at once; both failing rejects", async () => {
     assert.equal(await firstOf([() => after(5, "x", true), () => after(5, "ok")], 1_000), "ok");
     await assert.rejects(firstOf([() => after(5, "x", true), () => after(5, "y", true)], 10));
-  });
-  it("the fixed fallback question lists checklist items, no clinical claims", () => {
-    const q = fixedQuestion("combined-oral-contraceptive");
-    assert.match(q, /could you tell me about each of these/);
-    assert.ok(q.split("\n").length >= 3);
   });
 });

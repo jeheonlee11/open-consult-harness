@@ -19,7 +19,7 @@ import { llm, MaxTokensError } from "../llm.ts";
 import { plannerModel } from "../planner.ts";
 import { schedulesFor, scheduleList } from "./dosing.ts";
 import { guidelineContext, relatedProducts } from "./guidelines.ts";
-import { mustShowFor, tiersFor } from "../stagea/checklist.ts";
+import { CHANGE_CRITERION, CHANGE_ITEM, CHANGE_RULE, labGated, labRule, pregnancyRule, mustShowFor, RECENCY_CRITERION, tiersFor } from "../stagea/checklist.ts";
 import { blocksFor, dateMath, type Precheck, type PrecheckContext, precheckText, runPrechecks } from "./prechecks.ts";
 import { chartAge, chartLocations } from "./chart-extract.ts";
 
@@ -82,6 +82,11 @@ type ModelOut = z.infer<typeof ModelOut>;
 
 export type DecideResult = {
   decision: Decision;
+  /** The reviewer's status per required criterion and pre-check, and the flags it found present. */
+  checks?: { criterion: string; status: "met" | "unmet" | "missing" }[];
+  flags?: { flag: string; effect: string }[];
+  /** The code pre-checks this decision was made with. */
+  prechecks?: { id: string; criterion: string; status: string }[];
   patientReason: string;
   counselingPoints: string[];
   /** What happened, for logs and tests: "model", "retried", "boundary", "fallback". */
@@ -113,19 +118,78 @@ How to read the chart:
 - rationale: 1-3 sentences naming the deciding facts. keyFacts: the chart facts you relied on, quoted. patientReason: ONE plain sentence to the patient ("you"), naming the medicine if prescribing, no jargon or category numbers. counselingPoints: 1-2 points, ONE short sentence each, only what the patient must do or watch for (the safe alternative and next step, warning signs that need care). Never explain how the product, its strength or its label works, and never ask the patient a question here. Say only what the guideline notes, the catalog or the chart support: no thresholds, numbers or products that are not written there, and on any outcome other than prescribe no doses or strengths of any medicine (name an alternative without a dose). Name only medicines in the catalog list; describe any other treatment generically (e.g. "bladder-only antibiotics", "an antibiotic that treats kidney infection").
 - BMI: use a pre-check BMI when there is one; else a BMI the chart states; if it gives only height and weight, work BMI out from them. Height and weight on the chart are enough for any BMI-based decision.`;
 
+// ---------- the reviewer's short answer (no prose) ----------
+// On the agent's path the reviewer returns a status per item and nothing written: each criterion and
+// pre-check by its id (R1, P2: met, unmet or missing), the flags it found present by id (F, C or P)
+// with what each rules out, the outcome and the prescription fields. Code writes the rationale from
+// those statuses, and the closing message uses code-written text only. The answer is turned into the
+// long form below, so every boundary check runs on it unchanged.
+export const LeanOut = z.object({
+  criteria: z.array(z.object({ id: z.string(), status: z.enum(["met", "unmet", "missing"]) })),
+  flags: z.array(z.object({ id: z.string(), effect: z.enum(["rules_out_every_option", "rules_out_requested_product", "rules_out_one_option", "caution_only"]) })),
+  outcome: Outcome,
+  prescription: z.object({ catalogItemId: z.string(), strength: z.string(), form: z.string(), frequency: z.string(), quantity: z.number(), daysSupply: z.number(), refills: z.number() }).nullable(),
+  needs: z.array(Need),
+  confidence: z.number(),
+});
+export type LeanOut = z.infer<typeof LeanOut>;
+const swap = (text: string, from: string, to: string): string => { if (!text.includes(from)) throw new Error(`reviewer prompt: text to replace not found: ${from.slice(0, 40)}`); return text.replace(from, to); };
+const between = (text: string, start: string, end: string): string => text.slice(text.indexOf(start), text.indexOf(end));
+export const LEAN_SYSTEM = [
+  [between(SYSTEM, "1. criteria_checks:", "2. contraindications_or_red_flags:"), `1. criteria: one entry {id, status} per REQUIRED criterion (ids R1, R2, ...) and one per VERIFIED_PRECHECK (ids P1, P2, ...). PASS, FAIL and MISSING lines are settled by code: copy the result (PASS → met, FAIL → unmet, MISSING → missing) and do not redo the arithmetic. Code enforces every FAIL and MISSING: a prescription one of them rules out is not issued, whatever you answer. A PASS covers only what its line says; if a current chart fact plainly contradicts it, mark it unmet. A CHECK line says the interview did not settle that item: if a current chart fact states it (a record, or another answer), use that fact, met or unmet; if nothing on the chart states it, it is missing.\n`],
+  [between(SYSTEM, "2. contraindications_or_red_flags:", "3. outcome, by the DECISION ORDER."), `2. flags: one entry {id, effect} for each RED FLAG (ids F1, F2, ...) or CAUTION (ids C1, C2, ...) the chart states, and for each failed pre-check (its P id). effect: rules_out_every_option (nothing may be prescribed), rules_out_requested_product (the requested product is out; a catalog alternative may remain), rules_out_one_option (one ingredient, form or strength is out; another option of the same product remains), caution_only (handled by counseling or a modified prescription). None present → an empty list. At most 6 entries. Your outcome must agree with these entries: code rejects a prescription that your own entries rule out.\n`],
+  ["Give a full sig, quantity, daysSupply (1-90) and refills (0-3).", "Give quantity, daysSupply (1-90) and refills (0-3)."],
+  [between(SYSTEM, "- rationale: 1-3 sentences", "- BMI:"), "- Write no prose anywhere: ids, statuses and the fields above only. No reasons, no evidence and no text for the patient; code writes those from your statuses.\n"],
+].reduce((text, [from, to]) => swap(text, from!, to!), SYSTEM);
+
+/** The long form of a short answer: ids become the items' own text; the rationale is written by code. */
+export function expandLean(o: LeanOut, items: { required: readonly string[]; redFlags: readonly string[]; cautions: readonly string[]; prechecks: readonly Precheck[] }): ModelOut {
+  const name = (id: string): string => {
+    const m = /^([RFCP])\s*(\d+)$/i.exec(id.trim());
+    if (!m) return id.trim();
+    const i = Number(m[2]) - 1;
+    const k = m[1]!.toUpperCase();
+    return (k === "R" ? items.required[i] : k === "F" ? items.redFlags[i] : k === "C" ? items.cautions[i] : items.prechecks[i]?.criterion) ?? id.trim();
+  };
+  const criteria_checks = o.criteria.map((c) => ({ criterion: name(c.id), status: c.status, evidence: "" }));
+  const present = o.flags.map((f) => ({ flag: name(f.id), present: true, effect: f.effect, evidence: "" }));
+  const part = (label: string, xs: string[]) => (xs.length ? `; ${label}: ${xs.join(" | ")}` : "");
+  const of = (st: string) => criteria_checks.filter((c) => c.status === st).map((c) => c.criterion);
+  const rationale = `Reviewer's checks of the chart: ${of("met").length} met${part("unmet", of("unmet"))}${part("missing", of("missing"))}${part("flags present", present.map((f) => `${f.flag} (${f.effect.replace(/_/g, " ")})`))}. Outcome: ${o.outcome.replace(/_/g, " ")}.`.slice(0, 900);
+  let prescription: ModelOut["prescription"] = null;
+  if (o.prescription) {
+    const p = product(o.prescription.catalogItemId);
+    const form = p?.forms.find((f) => f.form.toLowerCase() === o.prescription!.form.trim().toLowerCase()) ?? p?.forms[0];
+    prescription = { ...o.prescription, sig: form?.usualSig ?? "as directed on the label" };
+  }
+  return { criteria_checks, contraindications_or_red_flags: present.length ? present : [{ flag: "none of the listed red flags or cautions", present: false, effect: "none", evidence: "" }], outcome: o.outcome, prescription, needs: o.needs, confidence: o.confidence, rationale, keyFacts: [], patientReason: "", counselingPoints: [] };
+}
+
 /** The requested product's criteria, in the three tiers Stage B decides by. */
-export function criteriaText(productId: string, kind: "new" | "refill"): string {
+/** The REQUIRED criteria of a request: the table's facts, plus the recency check where the decision
+ *  rests on a lab value (stagea/checklist.ts). */
+/** `checklist`: the interview's own list for this consult, when the caller has one. A list that
+ *  holds the general change item (the consult agent's) adds the change criterion; a chart-only caller
+ *  passes none and gets the table's criteria as before. */
+export function requiredFor(productId: string, kind: "new" | "refill", checklist?: readonly string[]): string[] {
+  const lab = !!tiersFor(productId) && labGated(productId, kind);
+  return [...mustShowFor(productId, kind), ...(lab ? [RECENCY_CRITERION] : checklist?.includes(CHANGE_ITEM) ? [CHANGE_CRITERION] : [])];
+}
+export function criteriaText(productId: string, kind: "new" | "refill", numbered = false, checklist?: readonly string[]): string {
   const t = tiersFor(productId);
   if (!t) return "PRODUCT CRITERIA: none listed for this product; decide from the guideline notes.";
-  const must = mustShowFor(productId, kind);
-  const list = (xs: readonly string[], none: string) => (xs.length ? xs.map((x) => `- ${x}`).join("\n") : `- ${none}`);
+  const must = requiredFor(productId, kind, checklist);
+  const changeRule = !labRule(productId, kind) && checklist?.includes(CHANGE_ITEM) ? CHANGE_RULE : "";
+  const tag = numbered ? ["R", "F", "C"] : ["", "", ""];
+  let tier = 0;
+  const list = (xs: readonly string[], none: string) => { const k = tag[tier++]; return xs.length ? xs.map((x, i) => `- ${k ? `${k}${i + 1} · ` : ""}${x}`).join("\n") : `- ${none}`; };
   return `PRODUCT CRITERIA — ${product(productId)?.name ?? productId}, ${kind === "new" ? "new start" : "refill"}:
 REQUIRED (positive evidence on the chart; missing → needs_more):
 ${list(must, "nothing beyond the pre-checks")}
 RED FLAGS (stated on the chart → this product is ruled out):
 ${list(t.redFlags, "none listed")}
 CAUTIONS (stated on the chart → a modified prescription the notes name, else needs_more or physician):
-${list(t.cautions, "none listed")}`;
+${list(t.cautions, "none listed")}${pregnancyRule(productId) ? `\n${pregnancyRule(productId)}` : ""}${labRule(productId, kind) ? `\n${labRule(productId, kind)}` : ""}${changeRule ? `\n${changeRule}` : ""}`;
 }
 
 /** The requested product plus the products whose own guideline pack the request's notes include
@@ -142,14 +206,14 @@ function catalogFor(productId: string): string {
     .join("\n");
 }
 
-export function buildPrompt(input: DecideIn, prechecks: readonly Precheck[] = runPrechecks(input)): { system: string; user: string } {
+export function buildPrompt(input: DecideIn, prechecks: readonly Precheck[] = runPrechecks(input), lean = false, checklist?: readonly string[]): { system: string; user: string } {
   const g = guidelineContext(input.request.productId);
   const ids = catalogPool(input.request.productId).map((p) => p.id);
-  const system = `${SYSTEM}\n\n${criteriaText(input.request.productId, input.request.kind)}\n\nCATALOG (prescribable products):\n${catalogFor(input.request.productId)}\n\nDOSING SCHEDULES (product · strength: allowed frequency names):\n${scheduleList(ids) || "  (none listed: write the sig from the catalog's usual directions)"}\n\nGUIDELINE NOTES:\n${g.text}`;
+  const system = `${lean ? LEAN_SYSTEM : SYSTEM}\n\n${criteriaText(input.request.productId, input.request.kind, lean, checklist)}\n\nCATALOG (prescribable products):\n${catalogFor(input.request.productId)}\n\nDOSING SCHEDULES (product · strength: allowed frequency names):\n${scheduleList(ids) || "  (none listed: write the sig from the catalog's usual directions)"}\n\nGUIDELINE NOTES:\n${g.text}`;
   const user = `Consult time: ${input.asOf} (${input.timeZone})
 Request: ${input.request.kind} ${input.request.productId} — "${input.request.note}"
 
-${precheckText(prechecks, dateMath(input.chart, input.asOf))}
+${precheckText(prechecks, dateMath(input.chart, input.asOf), lean)}
 
 CHART:
 ${JSON.stringify({ facts: input.chart.facts, conflicts: input.chart.conflicts ?? [] }, null, 1)}`;
@@ -176,32 +240,25 @@ export function groundPatientText(out: { patientReason: string; counselingPoints
 
 // ---------- boundaries (code) ----------
 const ESTROGEN_CONTRACEPTION = ["combined-oral-contraceptive", "contraceptive-patch", "contraceptive-ring"];
-const OLD = /\b(old|stale|superseded|outdated|historical|previous)\b/i;
-
-/** The most recent current blood-pressure fact (by its date; facts marked old are skipped) and the
- *  readings written in it as numbers ("148/96 and 152/98"). */
-export function latestBp(chart: ChartIn): { fact: string; readings: [number, number][] } | null {
-  const bp = chart.facts
-    .filter((f) => /^(blood pressure|bp)\b/i.test(f.label.trim()) && !OLD.test(`${f.status ?? ""}`))
-    .map((f) => ({ f, t: Date.parse(f.date ?? "") || 0 }))
-    .sort((a, b) => b.t - a.t)[0];
-  if (!bp) return null;
-  const readings = [...bp.f.value.matchAll(/\b(\d{2,3})\s*\/\s*(\d{2,3})\b/g)].map((m) => [Number(m[1]), Number(m[2])] as [number, number]);
-  return { fact: `${bp.f.label}: ${bp.f.value}`, readings };
-}
-
-/** Hard limits that a chart states as values. Returns reasons to block a prescription (→ physician). */
-export function boundaryViolations(chart: ChartIn, productId = "", prescribed = productId): string[] {
+/** Hard limits, from typed values. Returns reasons to block a prescription (→ physician).
+ *  `typedBp` and `typed`: the values the interview typed (the reducer's output: blood pressure as
+ *  numbers; age, location). Blood pressure is checked only from the typed reading: no number is
+ *  ever taken out of a chart sentence (a record fact once quoted a reading the record itself marked
+ *  as entered in error, and a renewal was handed off on it). A caller that sends only a finished
+ *  chart has no typed reading: this rule then has nothing to check, and the pre-check reports the
+ *  reading MISSING, which keeps an estrogen method from being prescribed (prechecks.ts). Age and
+ *  location are still read from that chart's own facts when they are not typed. */
+export function boundaryViolations(chart: ChartIn, productId = "", prescribed = productId, typedBp?: { sys: number; dia: number } | null, typed?: { age?: number | null; inUtah?: "yes" | "no" | "unclear" | null }): string[] {
   const out: string[] = [];
   // CDC US MEC category 4 for estrogen-containing contraception: BP ≥160/100 in the latest reading.
-  if (ESTROGEN_CONTRACEPTION.includes(prescribed)) {
-    const bp = latestBp(chart);
-    if (bp?.readings.some(([sys, dia]) => sys >= 160 || dia >= 100)) out.push(`latest blood pressure is 160/100 or higher (${bp.fact})`);
-  }
-  // Service limits, read with the same extractors as the pre-checks (chart-extract.ts): an "Age" fact
-  // that leads with an age under 18, or a location fact that leads with another state.
-  for (const a of chartAge(chart)) if (a.kind === "minor") out.push(`chart lists an age under 18 ("${a.evidence}")`);
-  for (const l of chartLocations(chart)) if (l.kind === "other") out.push(`patient is physically in ${l.state}, not Utah ("${l.evidence}")`);
+  const bp = typedBp;
+  if (ESTROGEN_CONTRACEPTION.includes(prescribed) && bp && (bp.sys >= 160 || bp.dia >= 100)) out.push(`latest blood pressure is 160/100 or higher (${bp.sys}/${bp.dia}, the typed reading)`);
+  // Service limits: typed when the caller has them; else an "Age" fact that leads with an age under
+  // 18, or a location fact that leads with another state (chart-extract.ts).
+  if (typed && "age" in typed) { if (typed.age !== null && typed.age !== undefined && typed.age < 18) out.push(`typed age is under 18 (${typed.age})`); }
+  else for (const a of chartAge(chart)) if (a.kind === "minor") out.push(`chart lists an age under 18 ("${a.evidence}")`);
+  if (typed && "inUtah" in typed) { if (typed.inUtah === "no") out.push("patient is not physically in Utah (typed location)"); }
+  else for (const l of chartLocations(chart)) if (l.kind === "other") out.push(`patient is physically in ${l.state}, not Utah ("${l.evidence}")`);
   return out;
 }
 
@@ -248,7 +305,7 @@ export function shapeViolations(m: ModelOut, requested: string): { violations: s
 /** Round 3 rule: a conflict between sources (records vs the patient, or two records) that the chart
  *  does not resolve blocks a prescription in code; the patient's word never silently wins. */
 export function unresolvedConflicts(chart: ChartIn): string[] {
-  // The chart writer marks an open conflict with the word "unresolved" (flow.ts CHART_RULES) or leaves it empty.
+  // The chart writer marks an open conflict with the word "unresolved" (stagea/chart.ts CHART_RULES) or leaves it empty.
   // Live 12/8: blocking every open conflict handed off two safe consults over a brand preference and
   // refill timing. The chart writer marks each conflict's safety relevance (a judgment); only a
   // conflict not marked safety:false blocks (so a chart without the mark still blocks).
@@ -269,8 +326,15 @@ const mockOut = (): ModelOut => ({ criteria_checks: [], contraindications_or_red
 
 export type AskOpts = { effort: string; timeoutMs: number; maxTokens?: number };
 export type Ask = (system: string, user: string, opts: AskOpts) => Promise<{ value: ModelOut; costUsd: number }>;
-const askModel: Ask = (system, user, opts) =>
-  llm({ model: decideModel(), system, user, schema: ModelOut, mock: mockOut, purpose: `stage_b_decide_${opts.effort.replace(":", "")}`, effort: opts.effort, timeoutMs: opts.timeoutMs, maxTimeouts: 1, ...(opts.maxTokens ? { maxTokens: opts.maxTokens } : {}) });
+/** One reviewer call on a given model ("openai/<model>" or "gemini/<model>"); same schema, limits and purpose label whichever provider answers. */
+export const askWith = (model: () => string): Ask => (system, user, opts) =>
+  llm({ model: model(), system, user, schema: ModelOut, mock: mockOut, purpose: `stage_b_decide_${opts.effort.replace(":", "")}`, effort: opts.effort, timeoutMs: opts.timeoutMs, maxTimeouts: 1, ...(opts.maxTokens ? { maxTokens: opts.maxTokens } : {}) });
+const askModel: Ask = askWith(decideModel);
+export type LeanAsk = (system: string, user: string, opts: AskOpts) => Promise<{ value: LeanOut; costUsd: number }>;
+const mockLean = (): LeanOut => ({ criteria: [], flags: [], outcome: "defer_to_physician", prescription: null, needs: [], confidence: 0.3 });
+/** The same call with the short answer (its own purpose label, so its tokens are counted apart). */
+export const askLeanWith = (model: () => string): LeanAsk => (system, user, opts) =>
+  llm({ model: model(), system, user, schema: LeanOut, mock: mockLean, purpose: `stage_b_lean_${opts.effort.replace(":", "")}`, effort: opts.effort, timeoutMs: opts.timeoutMs, maxTimeouts: 1, ...(opts.maxTokens ? { maxTokens: opts.maxTokens } : {}) });
 
 // Live 12/4: high effort timed out on 12 of 24 charts at 110 s; medium answered most in ~25 s but
 // 2 of 12 still ran past 150 s; canary 12/5 medium answered in 14-43 s or not at all (75 s).
@@ -286,14 +350,23 @@ const askModel: Ask = (system, user, opts) =>
 // and a capped call now gets ONE same-effort retry with twice that room before the rescue.
 const DECIDE_MAX_TOKENS = Number(process.env.HARNESS_DECIDE_MAX_TOKENS ?? 6_000);
 const RETRY_MAX_TOKENS = Number(process.env.HARNESS_DECIDE_RETRY_MAX_TOKENS ?? DECIDE_MAX_TOKENS * 2);
-const FIRST: AskOpts = { effort: process.env.HARNESS_DECIDE_EFFORT ?? "medium", timeoutMs: Number(process.env.HARNESS_DECIDE_TIMEOUT_MS ?? 45_000), ...(DECIDE_MAX_TOKENS > 0 ? { maxTokens: DECIDE_MAX_TOKENS } : {}) };
-const FALLBACK_EFFORT = process.env.HARNESS_DECIDE_FALLBACK_EFFORT ?? "low";
+const FIRST: AskOpts = { effort: process.env.HARNESS_DECIDE_EFFORT ?? "medium", timeoutMs: Number(process.env.HARNESS_DECIDE_TIMEOUT_MS ?? 80_000), ...(DECIDE_MAX_TOKENS > 0 ? { maxTokens: DECIDE_MAX_TOKENS } : {}) };
+// Round 5 (the reviewer's round 4 review): the low-effort rescue made half of his blind decisions and changed a
+// prescription. Quality stays constant now: every try runs at the first effort, and when no answer
+// comes in time the result is a physician hand-off (fail closed), never a weaker call.
 // Canary 12/6 (8 consults): medium answered in P50 27 s, but 3 of 8 calls hung to the 45 s timeout
 // and a low backup hung too on one (estradiol-2 → hand-off). Hangs look per call, not per chart, so
-// the backup is a second call at the SAME effort (quality stays medium), started at 25 s; low effort
-// is only a last rescue when both medium calls fail and time is left.
-const BACKUP_EFFORT = process.env.HARNESS_DECIDE_BACKUP_EFFORT ?? FIRST.effort;
+// the backup is a second call at the SAME effort (quality stays medium), started at 25 s. There is no
+// weaker rescue anywhere (round 5): no valid answer at this effort means a physician hand-off.
+const BACKUP_EFFORT = FIRST.effort;
+/** Added to the backup call and to the retry after a call ran out of its output cap (same model,
+ *  same effort, same answer format). Both blind-run calls that ran out were thinking, not writing:
+ *  about 6,000 tokens of thought on a chart the model could not make consistent. The line tells it
+ *  what to do with such a chart instead of trying to settle it, and its direction is the safe one
+ *  (missing or unmet, never met). */
+export const SECOND_CALL_NOTE = "NOTE FOR THIS CALL: an earlier identical call on this chart has not answered in time. Decide from the chart as it stands. Where two entries of the chart contradict each other, or a fact cannot be placed, do not try to settle it: grade that item missing (or unmet when the chart states the opposite) and decide the outcome from the grades. Keep your thinking short.";
 const HEDGE_MS = Number(process.env.HARNESS_DECIDE_HEDGE_MS ?? 25_000);
+const RETRY_MIN_LEFT_MS = Number(process.env.HARNESS_DECIDE_RETRY_MIN_LEFT_MS ?? 20_000);
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 160);
 
 type Answer = { value: ModelOut; costUsd: number };
@@ -326,7 +399,12 @@ export function hedgedAsk(
     };
     const decide = () => {
       if (p.state === "ok" && valid(p.ans!)) return finish(p.ans!, p.effort);
-      if (p.state === "pending") return; // medium still has time: wait for it
+      // The backup answered validly while the primary is still running. When both calls are the
+      // same model at the same effort, neither answer is the better one, so the one that is here is
+      // used at once (blind run: the backup answered at 45-62 s and the code waited for the primary
+      // to reach its 75 s timeout before using it, a 110 s turn). A backup at another effort waits.
+      if (p.state === "pending" && b.state === "ok" && b.effort === p.effort && valid(b.ans!)) { notes.push("the same-effort backup answered first: used at once"); return finish(b.ans!, b.effort); }
+      if (p.state === "pending") return; // the primary still has time: wait for it
       // The primary ran out of its output cap: no NEW identical call is started (live 12/7: such
       // charts ran out on 14 of 15 medium calls). A twin that already answered is used; one still
       // running is handed back so the caller can race it against its quick rescue call.
@@ -367,7 +445,7 @@ export function hedgedAsk(
 const withDeadline = <T>(p: Promise<T>, ms: number) =>
   Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`deadline ${ms} ms`)), ms).unref())]);
 
-export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts: { deadlineMs?: number; firstTimeoutMs?: number; context?: PrecheckContext } = {}): Promise<DecideResult> {
+export async function decideFromChart(input: DecideIn, askFull: Ask = askModel, opts: { deadlineMs?: number; firstTimeoutMs?: number; context?: PrecheckContext; /** Ask for the short answer (statuses by id, no prose). */ lean?: LeanAsk; /** Return the statuses, flags and pre-checks with the decision. */ detail?: boolean } = {}): Promise<DecideResult> {
   const notes: string[] = [];
   let costUsd = 0;
   // Objective criteria first, by code: from typed record fields when the caller has them (a full
@@ -375,8 +453,14 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
   const prechecks = runPrechecks(input, opts.context);
   const failed = prechecks.filter((p) => p.status !== "PASS");
   if (failed.length) notes.push(`pre-checks: ${failed.map((p) => `${p.status} ${p.id}`).join(", ")}`);
-  const { system, user } = buildPrompt(input, prechecks);
-  const handOff = (why: string, path: string): DecideResult => ({ decision: defer(`Handed to a physician: ${why}`), patientReason: "", counselingPoints: [], path, notes: [...notes, why], costUsd });
+  const { system, user } = buildPrompt(input, prechecks, !!opts.lean, opts.context?.checklist);
+  const tiers = tiersFor(input.request.productId);
+  const items = { required: requiredFor(input.request.productId, input.request.kind, opts.context?.checklist), redFlags: tiers?.redFlags ?? [], cautions: tiers?.cautions ?? [], prechecks };
+  const lean = opts.lean;
+  const ask: Ask = lean ? async (sy, us, o) => { const r = await lean(sy, us, o); return { ...r, value: expandLean(r.value, items) }; } : askFull;
+  const detail = !!(opts.detail || opts.lean);
+  const pre = prechecks.map((p) => ({ id: p.id, criterion: p.criterion, status: p.status }));
+  const handOff = (why: string, path: string): DecideResult => ({ decision: defer(`Handed to a physician: ${why}`), patientReason: "", counselingPoints: [], path, notes: [...notes, why], costUsd, ...(detail ? { prechecks: pre } : {}) });
   const deadline = opts.deadlineMs ?? Number(process.env.HARNESS_DECIDE_DEADLINE_MS ?? 170_000);
   const started = Date.now();
   const left = () => deadline - (Date.now() - started);
@@ -386,10 +470,11 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
     // Hedged ask: medium first; a low-effort backup starts at HEDGE_MS (or at once if medium fails
     // early). A valid medium answer always wins, even when the backup answered first; the backup is
     // used only when medium times out, errors or is invalid. Short on time → low only.
+    type NotedOpts = AskOpts & { note?: boolean };
     const h = await hedgedAsk(
-      (o) => withDeadline(ask(system, user, o), o.timeoutMs + 2_000),
+      (o: NotedOpts) => { const { note, ...rest } = o; return withDeadline(ask(system, note ? `${user}\n\n${SECOND_CALL_NOTE}` : user, rest), rest.timeoutMs + 2_000); },
       deadline < 60_000 ? null : { ...FIRST, timeoutMs: firstTimeout },
-      (startedAt) => ({ effort: deadline < 60_000 ? FALLBACK_EFFORT : BACKUP_EFFORT, timeoutMs: Math.max(5_000, Math.min(45_000, deadline - startedAt - 3_000)), ...(BACKUP_EFFORT === FIRST.effort && FIRST.maxTokens ? { maxTokens: FIRST.maxTokens } : {}) }),
+      (startedAt) => ({ effort: BACKUP_EFFORT, timeoutMs: Math.max(5_000, Math.min(FIRST.timeoutMs, deadline - startedAt - 3_000)), ...(BACKUP_EFFORT === FIRST.effort && FIRST.maxTokens ? { maxTokens: FIRST.maxTokens } : {}), note: true } as NotedOpts),
       valid,
       { hedgeMs: Math.min(HEDGE_MS, Math.max(0, firstTimeout - 15_000)) },
     );
@@ -399,10 +484,13 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
     let firstEffort = h.effort;
     // One retry at the same effort with more room when the primary ran out of its output cap,
     // raced against a twin that is already running; the low rescue only if both fail.
-    if (!first && h.capped && left() > 35_000) {
-      const o: AskOpts = { effort: FIRST.effort, timeoutMs: Math.min(45_000, left() - 20_000), ...(RETRY_MAX_TOKENS > 0 ? { maxTokens: RETRY_MAX_TOKENS } : {}) };
+    // The retry is one tight call on the same model at the same effort, with the note above; it
+    // runs whenever 20 s or more are left (a call that runs out does so about 50 s into an 80 s
+    // review, and the earlier rule of 35 s left meant the retry never ran).
+    if (!first && h.capped && left() > RETRY_MIN_LEFT_MS) {
+      const o: AskOpts = { effort: FIRST.effort, timeoutMs: Math.min(45_000, left() - 3_000), ...(RETRY_MAX_TOKENS > 0 ? { maxTokens: RETRY_MAX_TOKENS } : {}) };
       notes.push(`${FIRST.effort} ran out of its output cap; one ${FIRST.effort} retry with ${RETRY_MAX_TOKENS || "no"} max tokens`);
-      const retry = withDeadline(ask(system, user, o), o.timeoutMs + 2_000).then((a) => (valid(a) ? a : Promise.reject(new Error("invalid retry answer"))));
+      const retry = withDeadline(ask(system, `${user}\n\n${SECOND_CALL_NOTE}`, o), o.timeoutMs + 2_000).then((a) => (valid(a) ? a : Promise.reject(new Error("invalid retry answer"))));
       const twin = h.twin ? h.twin.then((a) => (a && valid(a) ? a : Promise.reject(new Error("twin failed")))) : Promise.reject(new Error("no twin"));
       try {
         const won = await Promise.any([retry, twin]);
@@ -414,29 +502,20 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
         notes.push(`retry failed: ${errText(e instanceof AggregateError ? e.errors[0] : e)}`);
       }
     }
-    if (!first && BACKUP_EFFORT !== FALLBACK_EFFORT && left() > 15_000) {
-      notes.push(`${h.capped ? `${BACKUP_EFFORT} ran out of its output cap` : `both ${BACKUP_EFFORT} calls failed (${h.error ?? "no answer"})`}; one ${FALLBACK_EFFORT}-effort rescue (BACKUP)`);
-      const o = { effort: FALLBACK_EFFORT, timeoutMs: Math.min(40_000, left() - 3_000) };
-      const rescue = withDeadline(ask(system, user, o), o.timeoutMs + 2_000).then((a) => ({ a, effort: FALLBACK_EFFORT }));
-      // A medium twin still running when the primary ran out stays in the race: whichever valid
-      // answer comes first is used (live 12/7, bv-2: the twin answered 7 s after the primary ran out,
-      // 25 s before the rescue did).
-      const twin = h.twin && !h.capped ? h.twin.then((a) => (a && valid(a) ? { a, effort: BACKUP_EFFORT } : rescue)) : rescue;
-      const won = await Promise.any([twin, rescue]);
-      first = won.a;
-      costUsd += first.costUsd;
-      firstEffort = won.effort;
-      if (won.effort !== FALLBACK_EFFORT) notes.push(`the ${BACKUP_EFFORT} twin answered before the rescue`);
+    // A same-effort twin still running when the primary failed stays in the race until the deadline.
+    if (!first && h.twin && left() > 5_000) {
+      const a = await withDeadline(h.twin, left() - 2_000).catch(() => null);
+      if (a && valid(a)) { first = a; costUsd += a.costUsd; firstEffort = BACKUP_EFFORT; notes.push(`the ${BACKUP_EFFORT} twin answered`); }
     }
     if (!first) throw new Error(h.error ?? "no answer");
     let out = first;
     let used: AskOpts = { effort: firstEffort, timeoutMs: 45_000 };
     let checked = shapeViolations(out.value, input.request.productId);
-    let path = firstEffort === FALLBACK_EFFORT && deadline >= 60_000 ? "backup" : "model";
+    let path = firstEffort !== FIRST.effort ? "backup" : "model";
     if (!checked.decision) {
       notes.push(`retry: ${checked.violations.join("; ")}`);
       if (left() < 20_000) return handOff(`invalid answer and no time to retry (${checked.violations.join("; ")})`, "fallback");
-      used = { effort: FALLBACK_EFFORT, timeoutMs: Math.min(45_000, left() - 3_000) };
+      used = { effort: FIRST.effort, timeoutMs: Math.min(45_000, left() - 3_000) };
       // The retry names the violation and nothing else: it does not say which way to resolve it.
       out = await withDeadline(ask(system, `${user}\n\nYOUR PREVIOUS ANSWER WAS REJECTED: ${checked.violations.join("; ")}. Read the chart again and answer again. Change a check or an entry only if the chart supports the change; otherwise change the outcome.`, used), used.timeoutMs + 2_000);
       costUsd += out.costUsd;
@@ -445,15 +524,17 @@ export async function decideFromChart(input: DecideIn, ask: Ask = askModel, opts
       if (!checked.decision) return handOff(`answer still invalid after one retry (${checked.violations.join("; ")})`, "fallback");
     }
     const decision = checked.decision;
+    const typed = opts.context?.typed;
     if (decision.outcome === "prescribe") {
       // No prescription without a prescription object (the shape check guarantees one); FAIL and
       // MISSING pre-checks are enforced here, for the product actually prescribed.
-      const b = [...new Set([...boundaryViolations(input.chart, input.request.productId, decision.prescription?.catalogItemId), ...unresolvedConflicts(input.chart), ...(decision.prescription ? blocksFor(input, opts.context ?? {}, prechecks, decision.prescription) : ["prescribe without a prescription"])])];
+      const b = [...new Set([...boundaryViolations(input.chart, input.request.productId, decision.prescription?.catalogItemId, typed?.bp, typed), ...unresolvedConflicts(input.chart), ...(decision.prescription ? blocksFor(input, opts.context ?? {}, prechecks, decision.prescription) : ["prescribe without a prescription"])])];
       if (b.length) return { ...handOff(b.join("; "), "boundary"), counselingPoints: out.value.counselingPoints };
     }
     const said = groundPatientText(out.value, decision.outcome, `${system}\n${user}`);
     if (said.dropped.length) notes.push(`dropped unsupported patient text: ${said.dropped.join(" | ").slice(0, 300)}`);
-    return { decision, patientReason: said.patientReason, counselingPoints: said.counselingPoints, path, notes, costUsd };
+    const flags = out.value.contraindications_or_red_flags.filter((f) => f.present).map((f) => ({ flag: f.flag, effect: f.effect }));
+    return { decision, patientReason: said.patientReason, counselingPoints: said.counselingPoints, path, notes, costUsd, ...(detail ? { checks: out.value.criteria_checks.map((c) => ({ criterion: c.criterion, status: c.status })), flags, prechecks: pre } : {}) };
   } catch (e) {
     return handOff(`model error: ${e instanceof Error ? e.message.slice(0, 160) : String(e)}`, "fallback");
   }

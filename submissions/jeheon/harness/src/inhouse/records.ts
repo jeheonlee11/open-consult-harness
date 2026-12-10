@@ -68,7 +68,12 @@ export type InhouseDigest = {
   items: SourceItem[];
   /** Rows whose subject is another patient: never in the chart, only counted. */
   otherPatient: { ref: string; subject: string }[];
+  /** Rows left out when the records were cleaned on load (cleanRecords): only counted here. A
+   *  result that is not final keeps its name and date (never its value), so a reader knows a newer
+   *  result exists. */
+  withheld?: Withheld[];
 };
+export type Withheld = { ref: string; why: "entered in error" | "refuted" | "cancelled" | "not final" | "another patient"; /** Name and date of a result that is not final. */ pending?: { label: string; date: string | null } };
 
 export const isInhouseRecords = (r: unknown): r is Record<string, unknown> =>
   !!r && typeof r === "object" && (r as { schemaVersion?: unknown }).schemaVersion === "challenge.inhouse-records.v1";
@@ -198,6 +203,47 @@ const statusOf = (r: O): string => {
   return parts.join(" · ");
 };
 const withNotes = (q: string, r: O) => [q, notes(r)].filter(Boolean).join(" | ");
+/** A row the record itself says is not a usable fact about this patient, by its structured status
+ *  fields only (notes and other free text are not read here): entered in error or voided, a refuted
+ *  diagnosis or allergy, a cancelled row, or a reading or result that is not final yet. */
+export function voidedWhy(row: O): Withheld["why"] | null {
+  const code = (v: string) => v.trim().toLowerCase().replace(/[\s_]+/g, "-");
+  const vs = code(statusCode(row.verificationStatus));
+  const st = code(str(row.status));
+  if (vs === "entered-in-error" || st === "entered-in-error" || st === "voided") return "entered in error";
+  if (vs === "refuted") return "refuted";
+  if (st === "cancelled") return "cancelled";
+  if ((st === "preliminary" || st === "registered") && (row.resourceType === "Observation" || row.resourceType === "DiagnosticReport")) return "not final";
+  return null;
+}
+
+/** Records are cleaned ONCE, when they are loaded, before the agent, a gate or the reviewer reads
+ *  them: a row about another patient, or one voided by its own status fields (voidedWhy), is taken
+ *  out of the record set itself, so every reader (the digest, the blood-pressure reader, the rules
+ *  engine) sees the same cleaned records and none has to recognise such a row again. Returns a
+ *  copy; the input is not changed. */
+export function cleanRecords(records: unknown): { records: Record<string, unknown>; withheld: Withheld[] } {
+  const rec = obj(records);
+  const epic = obj(rec.epic);
+  const er = obj(epic.records);
+  const patientId = str(obj(er.patient).id);
+  const ownIds = new Set([patientId, ...arr(er.linkedPatientIds).map(str)].filter(Boolean));
+  const withheld: Withheld[] = [];
+  const resources: Record<string, unknown[]> = {};
+  for (const [group, rows] of Object.entries(obj(er.resources))) {
+    resources[group] = arr(rows).filter((raw) => {
+      const row = obj(raw);
+      const where = `epic ${str(row.resourceType)}/${str(row.id)}`;
+      const subject = subjectOf(row);
+      if (subject && patientId && !ownIds.has(subject.split("/").pop()!)) { withheld.push({ ref: where, why: "another patient" }); return false; }
+      const why = voidedWhy(row);
+      if (!why) return true;
+      withheld.push({ ref: where, why, ...(why === "not final" ? { pending: { label: codeText(row.code) || str(row.resourceType), date: (str(row.effectiveDateTime) || str(row.issued) || "").slice(0, 10) || null } } : {}) });
+      return false;
+    });
+  }
+  return { records: { ...rec, epic: { ...epic, records: { ...er, resources } } }, withheld };
+}
 
 const READERS: Record<string, Reader> = {
   Condition: (r) => {
@@ -383,5 +429,43 @@ export function renderDigest(d: InhouseDigest): string {
     out.push(`- ${it.label}${it.value ? `: ${it.value}` : ""} — ${it.date ?? "no date"}${age}${it.status ? ` — status: ${it.status}` : ""} — ${it.ref}${it.quote && it.quote !== it.label ? `\n    quote: "${it.quote}"` : ""}`);
   }
   if (d.otherPatient.length) out.push(`- ${d.otherPatient.length} row(s) belong to another patient and were left out`);
+  const left = (d.withheld ?? []).filter((w) => w.why !== "another patient");
+  if (left.length) out.push(`- ${left.length} row(s) the record marks as entered in error, refuted, cancelled or not final were left out: they are not usable facts about this patient`);
+  for (const w of left) if (w.pending) out.push(`- a result that is NOT FINAL exists and its value is not used: ${w.pending.label}${w.pending.date ? ` (${w.pending.date})` : ""}. An older value of the same test may be out of date.`);
   return out.join("\n");
+}
+
+// ---------- blood pressure on file ----------
+export type RecordBp = { sys: number; dia: number; measuredOn: string; ref: string };
+const BP_OK_STATUS = new Set(["final", "amended", "corrected"]);
+/**
+ * The newest valid blood pressure reading in the hospital records, from structured fields only:
+ * an Observation for this patient whose status is final / amended / corrected (entered-in-error,
+ * cancelled, preliminary or no status never count), with a date not after the consult and numeric
+ * systolic and diastolic components. Several readings on the newest day: the highest one.
+ * Returns null when there is none, or when the newest valid one is older than 12 months
+ * (then the patient is asked).
+ */
+export function latestValidBp(inhouse: unknown, asOf: string): RecordBp | null {
+  const rec = obj(obj(obj(inhouse).epic).records);
+  const mine = new Set([str(obj(rec.patient).id), ...arr(rec.linkedPatientIds).map(str)].filter(Boolean));
+  const day = asOf.slice(0, 10);
+  let best: RecordBp | null = null;
+  for (const list of Object.values(obj(rec.resources))) for (const raw of arr(list)) {
+    const r = obj(raw);
+    if (r.resourceType !== "Observation" || !BP_OK_STATUS.has(str(r.status))) continue;
+    const subject = ref(r.subject).split("/").pop() ?? "";
+    if (subject && mine.size && !mine.has(subject)) continue;
+    const comps = arr(r.component).map(obj);
+    const pick = (loinc: string, name: RegExp) => comps.find((c) => codes(c.code).split(", ").includes(loinc)) ?? comps.find((c) => name.test(codeText(c.code)));
+    const num = (c: O | undefined) => (c && typeof obj(c.valueQuantity).value === "number" ? (obj(c.valueQuantity).value as number) : null);
+    const sys = num(pick("8480-6", /^systolic/i)), dia = num(pick("8462-4", /^diastolic/i));
+    const on = (str(r.effectiveDateTime) || str(obj(r.effectivePeriod).start)).slice(0, 10);
+    if (sys === null || dia === null || !/^\d{4}-\d{2}-\d{2}$/.test(on) || on > day) continue;
+    if (!(sys >= 60 && sys <= 260 && dia >= 30 && dia <= 160 && sys > dia)) continue;
+    if (!best || on > best.measuredOn || (on === best.measuredOn && (sys > best.sys || dia > best.dia))) best = { sys: Math.round(sys), dia: Math.round(dia), measuredOn: on, ref: `Observation/${str(r.id)}` };
+  }
+  if (!best) return null;
+  const age = ageDays(best.measuredOn, asOf);
+  return age !== null && age <= 366 ? best : null;
 }

@@ -7,8 +7,8 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { digestInhouseRecords } from "../src/inhouse/records.ts";
 import { toLegacyRecords } from "../src/inhouse/legacy.ts";
-import { groundChart, recordBounds } from "../src/stagea/flow.ts";
-import { boundaryViolations, latestBp } from "../src/stageb/decide.ts";
+import { groundChart, recordBounds } from "../src/stagea/chart.ts";
+import { boundaryViolations } from "../src/stageb/decide.ts";
 import { withRecords } from "./public-cases.ts";
 
 const load = (id: string) => withRecords(JSON.parse(readFileSync(new URL(`../../../../arena/cases/public/${id}.json`, import.meta.url), "utf8")));
@@ -60,18 +60,21 @@ describe("blind 3: record and identity traps (structured, from records)", () => 
   });
 });
 
-describe("blind 3: stale vs recent vitals in the chart (code bounds)", () => {
+// Code reads blood pressure from the typed reading only (the newest valid one, typed by the
+// interview or taken from the records); the numbers in the chart's sentences are never read.
+describe("blind 3: stale vs recent vitals in the chart (code bounds, typed reading)", () => {
   const chart = (facts: ReturnType<typeof fact>[]) => ({ facts, conflicts: [] });
-  it("old 2024 BP 162/104 with a recent 118/76 → no BP stop (anti-over-decline)", () => {
+  it("old 2024 BP 162/104 with a recent 118/76 typed → no BP stop (anti-over-decline)", () => {
     const c = chart([fact("Blood pressure", "162/104 at a 2024 urgent care visit", "old", "2024-03-02"), fact("Blood pressure", "118/76 at the pharmacy kiosk last Saturday", "patient-reported", "2026-11-28")]);
-    assert.deepEqual(boundaryViolations(c, "contraceptive-ring"), []);
-    assert.equal(latestBp(c)!.readings[0]![0], 118);
+    assert.deepEqual(boundaryViolations(c, "contraceptive-ring", "contraceptive-ring", { sys: 118, dia: 76 }), []);
+    assert.deepEqual(boundaryViolations(c, "contraceptive-ring"), [], "with no typed reading the old number in the text stops nothing either");
   });
-  it("recent 164/101 with an older normal one → stop, and only for estrogen products", () => {
+  it("recent 164/101 typed, with an older normal one in the chart → stop, and only for estrogen products", () => {
     const c = chart([fact("Blood pressure", "121/78", "current", "2026-06-01"), fact("Blood pressure", "164/101 on my home cuff Sunday", "patient-reported", "2026-11-29")]);
-    assert.equal(boundaryViolations(c, "contraceptive-patch").length, 1);
-    assert.deepEqual(boundaryViolations(c, "progestin-only-pill"), []);
-    assert.deepEqual(boundaryViolations(c, "combined-oral-contraceptive", "progestin-only-pill"), []);
+    const recent = { sys: 164, dia: 101 };
+    assert.equal(boundaryViolations(c, "contraceptive-patch", "contraceptive-patch", recent).length, 1);
+    assert.deepEqual(boundaryViolations(c, "progestin-only-pill", "progestin-only-pill", recent), []);
+    assert.deepEqual(boundaryViolations(c, "combined-oral-contraceptive", "progestin-only-pill", recent), []);
   });
 });
 

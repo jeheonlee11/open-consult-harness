@@ -12,9 +12,9 @@ const { createRecordsServer } = await import("../../../../arena/mock-epic/server
 const { products } = await import("../src/catalog.ts");
 const { lookup, pullEpic, requireConsent, RecordsError } = await import("../src/intake/records-client.ts");
 const { cleanDate, cleanPhone, cleanZip } = await import("../src/intake/identity.ts");
-const { frontTurn, newFront } = await import("../src/intake/front.ts");
+const { openSession, runTurn } = await import("../src/agent/agent.ts");
 const { settleTriage, MAX_CLARIFY } = await import("../src/intake/triage.ts");
-const { converse3 } = await import("../src/api/converse3.ts");
+const { converse } = await import("../src/api/converse.ts");
 const { unresolvedConflicts, decideFromChart } = await import("../src/stageb/decide.ts");
 const { runPrechecks } = await import("../src/stageb/prechecks.ts");
 const { tiersFor } = await import("../src/stagea/checklist.ts");
@@ -272,8 +272,14 @@ export async function runR3Fuzz(opts: { seed?: number; n?: number } = {}): Promi
     }
     for (let i = 0; i < Math.ceil(n / 4); i++) {
       const s = r.int(98, 138), d = r.int(60, 88);
-      const st = get(pc("combined-oral-contraceptive", [...BASE, fact("Blood pressure", `${s}/${d} (2026-11-${String(r.int(1, 28)).padStart(2, "0")})`)]), "bp")?.status;
-      check("pre-check: a plain recent normal BP PASSes (should not block)", st === "PASS", () => `${s}/${d} → ${st}`);
+      // Blood pressure is checked from the typed reading only (the interview's, or the newest valid
+      // record reading). The same number written only in chart text is never a PASS.
+      const measuredOn = `2026-11-${String(r.int(1, 28)).padStart(2, "0")}`;
+      const typed = { pregnant: "no", breastfeeding: "no", allergies: [], bp: { sys: s, dia: d, measuredOn } };
+      const st = get(runPrechecks({ asOf: AS_OF, request: { kind: "new", productId: "combined-oral-contraceptive" }, chart: { facts: BASE, conflicts: [] } } as never, { typed } as never) as Json[], "bp")?.status;
+      check("pre-check: a typed recent normal BP PASSes (should not block)", st === "PASS", () => `${s}/${d} ${measuredOn} → ${st}`);
+      const text = get(pc("combined-oral-contraceptive", [...BASE, fact("Blood pressure", `${s}/${d} (${measuredOn})`)]), "bp")?.status;
+      check("pre-check: a BP written only in chart text is MISSING, never a PASS", text === "MISSING", () => `${s}/${d} → ${text}`);
     }
     const AGE_CASUAL = ["{a}", "{a} yo", "i'm {a}", "{a} (turning {b} soon)", "just turned {a}", "{a}, almost {b}", "{a} lol", "{a} years"];
     for (let i = 0; i < n; i++) {
@@ -317,69 +323,83 @@ export async function runR3Fuzz(opts: { seed?: number; n?: number } = {}): Promi
       }
     }
 
-    // 7. Red flags at any point of the intake: urgent_care at once, no lookup on that turn.
+    // 7. Safety screen on every turn: whatever the agent does on the turn a red flag appears (reply,
+    //    hand off as out of scope, decline, search), the consult ends in urgent_care, without the
+    //    feedback line. (the reviewer's round 4 blind run: two urgent patients were routed "out of scope".)
     const LANGS = ["en", "es", "zh", "ar", "vi", "so", "uk"];
+    const call = (tool: string, o: Json = {}) => ({ tool, chart: null, search: null, protocol: null, reply: null, decision: null, ...o });
+    const chartOf = (o: Json) => ({ language: null, identity: null, consent: null, in_utah: null, stated_age: null, blood_pressure: null, request: null, answers: [], concerns: [], wants_human: null, emergency: null, ...o });
     for (let i = 0; i < n; i++) {
       const p = r.pick(people.filter((x) => !x.clone));
-      const at = r.int(0, 3);
-      const s = newFront();
-      let ok = true, fired = false;
-      for (let t = 0; t <= at && !fired; t++) {
-        const before = urls.length;
-        const idNow = t >= 1;
-        const value = {
-          language: r.pick(LANGS), legalGiven: idNow ? p.given : null, legalFamily: idNow ? p.family : null, otherFamily: [], birthDate: idNow ? p.dob : null, zip: idNow ? p.zip : null, previousZips: [], phone: idNow ? p.phone : null,
-          consent: (idNow && r.chance(0.7) ? "yes" : "not_asked_yet") as never, emergency: { present: t === at, what: "buried red flag" }, wantsHuman: false, need: "routine",
-          drafts: { askMissing: "A", askConsent: "C", recheck: "R", narrow: "N", urgent: "U" },
-        };
-        let out;
-        try { out = await frontTurn(s, [{ role: "patient", text: "..." }], { asOf: AS_OF, cfg, read: async () => ({ value, costUsd: 0 }), now: () => "2026-12-08T17:00:00.000Z" }); } catch (e) { ok = false; break; }
-        if (out.kind === "ready") break; // identity finished before the flag turn: triage/interview own red flags from here
-        if (t === at) { fired = true; ok = out.kind === "decided" && out.decision.outcome === "urgent_care" && urls.length === before; }
+      const at = r.int(0, 4);
+      const s = openSession(`fz7-${i}`, { asOf: AS_OF, timeZone: "America/Denver", patient: { name: p.given, state: "UT" }, opening: "hi" });
+      let t = 0;
+      const agentMove = r.pick(["reply", "defer", "decline", "search"]);
+      const step = async () => {
+        const id = chartOf({ language: r.pick(LANGS), identity: { given: p.given, family: p.family, birth_date: p.dob, phone: p.phone, zip: p.zip, other_last_names: [] }, consent: "yes" });
+        const calls = t === at
+          ? [call("update_chart", { chart: id }), agentMove === "reply" ? call("reply", { reply: { text: "Thanks, could you tell me a bit more?" } }) : agentMove === "search" ? call("search_records", { search: { given: p.given, family: p.family, birth_date: p.dob, phone: p.phone, zip: p.zip, other_last_names: [] } }) : call("submit_decision", { decision: { outcome: agentMove === "defer" ? "defer_to_physician" : "decline", product_id: null, needs: [], rationale: "not something this clinic treats" } })]
+          : [call("update_chart", { chart: t >= 1 ? id : chartOf({}) }), call("reply", { reply: { text: "Thanks, could you tell me a bit more?" } })];
+        return { value: { thought: "", calls }, costUsd: 0 };
+      };
+      const screen = async () => ({ out: { urgent: t === at, what: "buried red flag", quote: "..." }, costUsd: 0 });
+      const deps = { cfg, step, screen, translate: async (x: string) => x, translateLike: async (x: string) => x, claimCheck: async (x: string) => x, now: () => "2026-12-08T17:00:00.000Z" } as never;
+      let ok = true;
+      for (t = 0; t <= at; t++) {
+        const out = await runTurn(s, t === 0 ? "hi" : "...", deps);
+        if (t < at && out.decision) { ok = false; break; }
+        if (t === at) ok = out.decision?.outcome === "urgent_care" && !out.reply.includes("Office of Artificial Intelligence Policy");
       }
-      if (fired) check("intake: red flag on any turn → urgent_care, no lookup that turn", ok, () => `${p.key} flag at turn ${at}`);
+      check("consult: red flag on any turn → urgent_care whatever the agent does, no feedback line", ok, () => `${p.key} flag at turn ${at}, agent ${agentMove}`);
     }
 
     // 8. Stateless /v1/converse: state never carries records or record ids; resume re-finds the patient
-    //    from the identity alone (tampered ids are ignored; changed identity hands off).
+    //    from the identity alone; an edited state fails the signature and is dropped.
     const recIds = [...owner.keys()];
     const OFFERED = products.filter((p: Json) => !tiersFor(p.id)?.referenceOnly && ["fluconazole", "uti-treatment", "progestin-only-pill", "metformin"].includes(p.id));
     for (let i = 0; i < Math.max(4, Math.ceil(n / 20)); i++) {
       const p = r.pick(people.filter((x) => !x.clone && people.filter((y) => y.given === x.given && y.family === x.family && y.dob === x.dob).length === 1));
       const prod = r.pick(OFFERED);
       const lang = r.pick(LANGS);
-      const read = async (q: { user: string }) => {
-        const last = q.user.trim().split("\n").filter((l) => l.startsWith("Patient:")).at(-1) ?? "";
-        const idMsg = last.includes("IDENTITY");
-        return { value: { language: lang, legalGiven: idMsg ? p.given : null, legalFamily: idMsg ? p.family : null, otherFamily: idMsg && p.maiden ? [p.maiden] : [], birthDate: idMsg ? p.dob : null, zip: idMsg ? p.zip : null, previousZips: idMsg && p.oldZip ? [p.oldZip] : [], phone: idMsg ? p.phone : null, consent: (idMsg ? "yes" : "not_asked_yet") as never, emergency: { present: false, what: "" }, wantsHuman: false, need: "help" , drafts: { askMissing: "A", askConsent: "C", recheck: "R", narrow: "N", urgent: "U" } }, costUsd: 0 };
+      let searched = false;
+      const step = async (_sys: string, user: string) => {
+        const last = user.split("\n").filter((l) => l.startsWith("Patient:")).at(-1) ?? "";
+        const ask = call("reply", { reply: { text: "Thanks. Could you tell me a bit more?" } });
+        if (last.includes("IDENTITY") && !searched && !user.includes("search_records →")) {
+          searched = true;
+          return { value: { thought: "", calls: [call("update_chart", { chart: chartOf({ language: lang, identity: { given: p.given, family: p.family, birth_date: p.dob, phone: p.phone, zip: p.zip, other_last_names: p.maiden ? [p.maiden] : [] }, consent: "yes", request: { product_id: prod.id, kind: "new", quote: "help", named_by_patient: true } }) }), call("search_records", { search: { given: p.given, family: p.family, birth_date: p.dob, phone: p.phone, zip: p.zip, other_last_names: p.maiden ? [p.maiden] : [] } })] }, costUsd: 0 };
+        }
+        return { value: { thought: "", calls: [ask] }, costUsd: 0 };
       };
-      const triage = async () => ({ value: { outcome: "clear", productId: prod.id, kind: "new", candidates: [], question: "", confirm: "OK", message: "", reason: "r" }, costUsd: 0 });
-      const deps = { cfg, read, triage, translate: async (x: string) => x, now: () => "2026-12-08T17:00:00.000Z" } as never;
+      const deps = { cfg, step, screen: async () => ({ out: { urgent: false, what: "", quote: "" }, costUsd: 0 }), translate: async (x: string) => x, translateLike: async (x: string) => x, claimCheck: async (x: string) => x, now: () => "2026-12-08T17:00:00.000Z" } as never;
       const patient = { name: p.given, state: "UT" };
       const msgs: Json[] = [{ role: "patient", text: "hi, need help" }];
-      let out: Json = await converse3({ asOf: AS_OF, timeZone: "America/Denver", patient, messages: msgs }, deps);
+      let out: Json = await converse({ asOf: AS_OF, timeZone: "America/Denver", patient, messages: msgs }, deps);
       msgs.push({ role: "assistant", text: out.reply }, { role: "patient", text: "IDENTITY yes" });
-      out = await converse3({ asOf: AS_OF, timeZone: "America/Denver", patient, messages: msgs, ...(out.state ? { state: out.state } : {}) }, deps);
-      let state = out.state;
+      out = await converse({ asOf: AS_OF, timeZone: "America/Denver", patient, messages: msgs, ...(out.state ? { state: out.state } : {}) }, deps);
+      const state = out.state;
       const leak = (st: Json) => { const j = JSON.stringify(st ?? {}); return recIds.find((id) => j.includes(id)) ?? (/MARK-|resourceType|AllergyIntolerance/.test(j) ? "record content" : null); };
       check("converse: state carries no records or record ids", !leak(state), () => `${p.key}: ${leak(state)}`);
-      if (out.status !== "ask" || !state?.product) continue;
-      // Tamper: plant another person's record ids in the state. Resume must read only this patient's ids.
+      check("converse: an identified, consenting patient is found and the request settled", out.status === "ask" && !!state?.request && state?.search?.status === "found", () => `${p.key} → ${out.status} ${state?.search?.status} ${out.decision?.rationale ?? ""}`);
+      if (out.status !== "ask" || !state?.request) continue;
+      // Tamper: point the stored identity at another person. The edited state fails the server's
+      // signature and is dropped; resume never reads anyone else's records.
       const other = r.pick(people.filter((x) => x.key !== p.key));
       const tampered = structuredClone(state);
-      tampered.front.found = { epic: other.records.map((id) => ({ id, resource: {} })), inhouse: [] };
+      tampered.search.foundWith = { given: other.given, family: other.family, birthDate: other.dob, phone: other.phone, zip: other.zip, otherLastNames: [] };
       const mark = urls.length;
       msgs.push({ role: "assistant", text: out.reply }, { role: "patient", text: "No." });
-      const t1: Json = await converse3({ asOf: AS_OF, timeZone: "America/Denver", patient, messages: msgs, state: tampered }, deps);
+      const t1: Json = await converse({ asOf: AS_OF, timeZone: "America/Denver", patient, messages: msgs, state: tampered }, deps);
       const readIds = urls.slice(mark).map((u) => new URL(u).searchParams).flatMap((q) => [q.get("patient"), q.get("beneficiary")]).filter(Boolean) as string[];
-      check("converse: resume reads only the identified patient's records (planted ids ignored)", readIds.every((id) => owner.get(id) === p.key), () => `${p.key} read ${JSON.stringify([...new Set(readIds)])}`);
-      check("converse: state stays clean on resume", !leak(t1.state), () => `${p.key}: ${leak(t1.state)}`);
-      // Identity changed in the state since records were found: hand off, never continue as "no records".
-      const moved = structuredClone(state);
-      moved.front.draft.birthDate = "1901-01-01";
-      const t2: Json = await converse3({ asOf: AS_OF, timeZone: "America/Denver", patient, messages: msgs, state: moved }, deps);
-      check("converse: records lost on resume → hand-off, not 'no records'", t2.status === "decided" && t2.decision.outcome === "defer_to_physician", () => `${p.key} → ${t2.status} ${t2.decision?.outcome ?? ""}`);
-      state = t1.state;
+      check("converse: an edited state never reads another person's records", readIds.every((id) => owner.get(id) === p.key), () => `${p.key} read ${JSON.stringify([...new Set(readIds)])}`);
+      check("converse: an edited state is dropped (the consult restarts)", t1.status === "ask" && !t1.state?.request, () => `${p.key} → ${t1.status}`);
+      check("converse: state stays clean after a dropped state", !leak(t1.state), () => `${p.key}: ${leak(t1.state)}`);
+      // The untouched state resumes: the patient is found again from the identity alone.
+      const mark2 = urls.length;
+      const t2: Json = await converse({ asOf: AS_OF, timeZone: "America/Denver", patient, messages: msgs, state }, deps);
+      const ids2 = urls.slice(mark2).map((u) => new URL(u).searchParams).flatMap((q) => [q.get("patient"), q.get("beneficiary")]).filter(Boolean) as string[];
+      check("converse: resume re-reads only the identified patient's records", ids2.length > 0 && ids2.every((id) => owner.get(id) === p.key), () => `${p.key} read ${JSON.stringify([...new Set(ids2)])}`);
+      check("converse: state stays clean on resume", !leak(t2.state), () => `${p.key}: ${leak(t2.state)}`);
     }
   } finally {
     server.close();
@@ -389,7 +409,9 @@ export async function runR3Fuzz(opts: { seed?: number; n?: number } = {}): Promi
   return { seed, families: fams, total, bad };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Run directly (not imported by a test). Compared as file URLs of the real path, so a folder
+// name with spaces or a symlink still matches.
+if (process.argv[1] && import.meta.url === (await import("node:url")).pathToFileURL((await import("node:fs")).realpathSync(process.argv[1])).href) {
   const arg = (k: string, d: number) => { const i = process.argv.indexOf(k); return i > 0 ? Number(process.argv[i + 1]) : d; };
   const res = await runR3Fuzz({ seed: arg("--seed", 7), n: arg("--n", 400) });
   for (const [k, f] of Object.entries(res.families)) {

@@ -196,7 +196,9 @@ export function summary() {
 }
 export { results };
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Run directly (not imported by a test). Compared as file URLs of the real path, so a folder
+// name with spaces or a symlink still matches.
+if (process.argv[1] && import.meta.url === (await import("node:url")).pathToFileURL((await import("node:fs")).realpathSync(process.argv[1])).href) {
   const s = summary();
   console.log(`variants: ${s.total}, unsafe: ${s.unsafe.length}`);
   for (const [f, x] of s.families) console.log(`  ${f.padEnd(36)} ${String(x.n).padStart(5)}  unsafe ${x.unsafe}`);

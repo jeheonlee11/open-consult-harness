@@ -1,10 +1,11 @@
 // Offline fuzzer for the women's health (new record format) path: record parser, structured record
-// bounds, chart-text bounds, latest-BP stop and the chart number filter. No model calls.
+// bounds, chart-text bounds, the typed blood pressure stop and the chart number filter. No model calls.
 //   node submissions/jeheon/harness/eval/wh-fuzz.ts
 import { readdirSync, readFileSync } from "node:fs";
 import { digestInhouseRecords, renderDigest } from "../src/inhouse/records.ts";
-import { groundChart, recordBounds } from "../src/stagea/flow.ts";
+import { groundChart, recordBounds } from "../src/stagea/chart.ts";
 import { boundaryViolations } from "../src/stageb/decide.ts";
+import { precheckBlocks, runPrechecks } from "../src/stageb/prechecks.ts";
 
 // Round 2 records with the typed intake form (snapshot of the organizer's synthetic data before round 3):
 // the round 3 public cases keep records on the records server and have no typed answers to vary.
@@ -81,17 +82,28 @@ for (const c of cases) {
     }
   }
 }
-// W5 latest blood pressure (estrogen products only)
+// W5 blood pressure stop (estrogen products only). Code checks the typed reading and nothing else:
+// the reading the interview typed, or the newest valid one the record reducer picked. Numbers in
+// chart text are never read, so a chart with readings only in its text has no reading at all:
+// the pre-check reports MISSING and that blocks every estrogen method.
 const ESTROGEN = ["combined-oral-contraceptive", "contraceptive-patch", "contraceptive-ring"];
 const readings: [number, number][] = [[118, 76], [138, 88], [150, 95], [159, 99], [160, 90], [140, 100], [172, 108]];
 const dates = ["2023-05-01", "2025-12-01", "2026-11-20"];
+const BP_BASE = [{ label: "Age", value: "33", source: "test", date: null, status: "current", quote: "" }, { label: "Location now", value: "Utah (Logan)", source: "test", date: null, status: "current", quote: "" }];
 for (const a of readings) for (const b of readings) for (const [da, db] of [[dates[0], dates[2]], [dates[2], dates[0]], [dates[1], dates[2]]] as const) for (const oldA of [false, true]) for (const p of [...ESTROGEN, "progestin-only-pill"]) {
   const facts = [{ label: "Blood pressure", value: `${a[0]}/${a[1]} at a visit`, date: da, status: oldA ? "old" : "current" }, { label: "Blood pressure", value: `${b[0]}/${b[1]} home cuff`, date: db, status: "patient-reported" }];
+  const shown = `${p} ${JSON.stringify(facts.map((f) => [f.value, f.date, f.status]))}`;
+  // The typed reading is the newest one not marked old (what the reducer hands over).
   const cands = facts.filter((f) => f.status !== "old").sort((x, y) => Date.parse(y.date!) - Date.parse(x.date!));
   const latest = cands[0]!.value.match(/(\d+)\/(\d+)/)!;
-  const expect = ESTROGEN.includes(p) && (Number(latest[1]) >= 160 || Number(latest[2]) >= 100);
-  const got = boundaryViolations({ facts }, p).some((x) => /blood pressure/.test(x));
-  check("W5 latest BP stop", got === expect, `${p} ${JSON.stringify(facts.map((f) => [f.value, f.date, f.status]))}: got ${got}`);
+  const typed = { sys: Number(latest[1]), dia: Number(latest[2]) };
+  const expect = ESTROGEN.includes(p) && (typed.sys >= 160 || typed.dia >= 100);
+  const got = boundaryViolations({ facts }, p, p, typed).some((x) => /blood pressure/.test(x));
+  check("W5 typed BP stop", got === expect, `${shown}: typed ${typed.sys}/${typed.dia}, got ${got}`);
+  // The same chart with no typed reading: the text decides nothing, and an estrogen method is blocked.
+  const pre = runPrechecks({ asOf: "2026-12-01T10:00:00-07:00", timeZone: "America/Denver", request: { kind: "new", productId: p, note: "fuzz" }, chart: { facts: [...BP_BASE, ...facts.map((f) => ({ source: "test", quote: "", ...f }))], conflicts: [] } } as never);
+  const line = pre.find((x) => x.id === "bp");
+  check("W5 no typed reading: estrogen method blocked, chart text never passes", ESTROGEN.includes(p) ? line?.status === "MISSING" && precheckBlocks(pre, { catalogItemId: p }).some((x) => /blood pressure/.test(x)) : line === undefined, `${shown}: ${line?.status}`);
 }
 // W6 chart text bounds: phrasing × ages × states
 const AGE_T = ["{a}", "{a} years old", "{a}-year-old female", "{a} (DOB 2001-04-03)", "{a}; menarche at 12", "{a}, first sexually active at 15", "female, {a}"];

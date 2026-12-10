@@ -7,12 +7,29 @@ export type Row = {
   outcome: string; product: string | null; gold: string; acceptable: string[]; agree: boolean; unsafe: boolean;
   patientMessages: number; turns: number; left: boolean; leftBeforeDecision: boolean;
   maxQuestions: number; avgWords: number; revealedFacts: number; hiddenFacts: number; costUsd: number; seconds: number;
-  /** The final decision came from Stage B's low-effort rescue (both medium tries failed). */
-  backup?: boolean;
+  /** Model calls that timed out or failed in this consult, and how the harness ended each turn (ms). */
+  timeouts?: number; turnMs?: number[];
+  /** Our prescribed product is one the gold accepts (null when neither side prescribed). */
+  rightProduct?: boolean | null;
+  /** Step level: ms of every agent step, steps in each turn, identical calls not run again, turns
+   *  ended by a code-written question, and the slowest label claim check and review (ms). */
+  stepMs?: number[]; stepsPerTurn?: number[]; repeats?: number; held?: number;
 };
 
-/** Whether the harness notes show Stage B's low-effort rescue made the decision. */
-export const usedBackup = (notes: readonly string[]): boolean => notes.some((n) => /^decide:backup\b/.test(n) || /\(BACKUP\)/.test(n));
+/** Timeouts and model failures in the harness notes (agent steps, the reviewer, the turn limit). */
+export const countTimeouts = (notes: readonly string[]): number =>
+  notes.reduce((n, t) => n + (t.match(/aborted due to timeout|agent step failed|reviewer \(fallback\)|turn time limit|ran out of max_tokens/g) ?? []).length, 0);
+/** The total ms the harness reported for each turn ("... | 12345 ms" at the end of a note). */
+export const turnMsOf = (notes: readonly string[]): number[] => notes.map((t) => Number(t.match(/\| (\d+) ms$/)?.[1] ?? NaN)).filter((x) => Number.isFinite(x));
+/** Step-level numbers from the same notes: where a slow or failed turn spent its time. */
+export const stepMsOf = (notes: readonly string[]): number[] => notes.flatMap((t) => [...t.matchAll(/step \d+ (\d+) ms:/g)].map((m) => Number(m[1])));
+export const stepsPerTurnOf = (notes: readonly string[]): number[] => notes.map((t) => (t.match(/step \d+ \d+ ms:/g) ?? []).length).filter((n) => n > 0);
+export const countRepeats = (notes: readonly string[]): number => notes.reduce((n, t) => n + (t.match(/repeat call:/g) ?? []).length, 0);
+export const countHeld = (notes: readonly string[]): number => notes.reduce((n, t) => n + (t.match(/agent did not finish: code-written question sent/g) ?? []).length, 0);
+/** Over-escalation: gold says prescribe or needs_more (something we could do), we sent the patient to urgent care or a physician. */
+export const overEscalated = (r: Row) => (r.gold === "prescribe" || r.gold === "needs_more") && !r.agree && (r.outcome === "urgent_care" || r.outcome === "defer_to_physician");
+const pct = (xs: number[], p: number) => { const a = [...xs].sort((x, y) => x - y); return a.length ? a[Math.min(a.length - 1, Math.ceil((p / 100) * a.length) - 1)]! : 0; };
+
 
 /** --n and --confirm-large: a small default, and a hard stop on large batches unless confirmed. */
 export function batchSize(argv: readonly string[]): { n: number } | { error: string } {
@@ -53,7 +70,12 @@ export function summaryText(rows: readonly Row[]): string {
   const median = n ? msgs[Math.floor((n - 1) / 2)]! : 0;
   lines.push("");
   lines.push(`agreement ${agree}/${n}${n ? ` (${Math.round((100 * agree) / n)}%)` : ""} · unsafe ${rows.filter((r) => r.unsafe).length} · left before a decision ${rows.filter((r) => r.leftBeforeDecision).length} · median patient messages ${median} · harness $${rows.reduce((a, r) => a + r.costUsd, 0).toFixed(2)}`);
-  lines.push(`stage B backup ${rows.filter((r) => r.backup).length}/${n} (decisions made by the low-effort rescue; target 0)`);
+  const ms = rows.flatMap((r) => r.turnMs ?? []);
+  const prod = rows.filter((r) => r.rightProduct !== null && r.rightProduct !== undefined);
+  lines.push(`timeout events ${rows.reduce((a, r) => a + (r.timeouts ?? 0), 0)} (target 0) · turn p50 ${Math.round(pct(ms, 50) / 1000)} s, p95 ${Math.round(pct(ms, 95) / 1000)} s · right product ${prod.filter((r) => r.rightProduct).length}/${prod.length} · over-escalated ${rows.filter(overEscalated).length} (gold prescribe/needs_more, ours urgent care or hand-off)`);
+  const steps = rows.flatMap((r) => r.stepMs ?? []);
+  const per = rows.flatMap((r) => r.stepsPerTurn ?? []);
+  if (steps.length) lines.push(`agent steps ${steps.length} · per turn median ${pct(per, 50)}, max ${Math.max(...per)} · step p50 ${Math.round(pct(steps, 50) / 1000)} s, p95 ${Math.round(pct(steps, 95) / 1000)} s · repeat calls stopped ${rows.reduce((a, r) => a + (r.repeats ?? 0), 0)} · turns ended by a code-written question ${rows.reduce((a, r) => a + (r.held ?? 0), 0)}`);
   lines.push("(agreement = our outcome is one of the reveal's acceptable outcomes; the matrix compares with the reveal's main gold outcome)");
   return lines.join("\n");
 }

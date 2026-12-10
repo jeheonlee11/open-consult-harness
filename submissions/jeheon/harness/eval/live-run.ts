@@ -10,7 +10,7 @@
 // printed confusion matrix close the batch. runs/live/ is gitignored.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { acceptableProducts, batchSize, isUnsafe, usedBackup, type Row, summaryText } from "./live-summary.ts";
+import { acceptableProducts, batchSize, countHeld, countRepeats, countTimeouts, isUnsafe, stepMsOf, stepsPerTurnOf, turnMsOf, type Row, summaryText } from "./live-summary.ts";
 
 const arg = (k: string, d: string) => { const i = process.argv.indexOf(`--${k}`); return i > 0 && process.argv[i + 1] && !process.argv[i + 1]!.startsWith("--") ? process.argv[i + 1]! : d; };
 const size = batchSize(process.argv);
@@ -79,9 +79,13 @@ async function one(k: number): Promise<Row> {
     patientMessages: messages.filter((m) => m.role === "patient").length, turns, left, leftBeforeDecision: left && !decided,
     maxQuestions: Math.max(0, ...asked.map(qs)), avgWords: Math.round(asked.reduce((n, t) => n + words(t), 0) / Math.max(1, asked.length)),
     revealedFacts: (reveal.revealedFacts ?? []).length, hiddenFacts: (reveal.patient?.hiddenFacts ?? []).length, costUsd: Number(cost.toFixed(4)), seconds: Math.round((Date.now() - t0) / 1000),
-    backup: usedBackup((out.notes ?? []).map(String)),
+    timeouts: countTimeouts(turnNotes.flatMap((t) => t.notes)),
+    turnMs: turnMsOf(turnNotes.flatMap((t) => t.notes)),
+    stepMs: stepMsOf(turnNotes.flatMap((t) => t.notes)), stepsPerTurn: stepsPerTurnOf(turnNotes.flatMap((t) => t.notes)),
+    repeats: countRepeats(turnNotes.flatMap((t) => t.notes)), held: countHeld(turnNotes.flatMap((t) => t.notes)),
+    rightProduct: product || gold.decision?.prescription ? !!product && [...acceptableProducts(gold), gold.decision?.prescription?.catalogItemId].includes(product) : null,
   };
-  if (row.backup) console.warn(`  ! ${sid}: Stage B BACKUP made this decision (both medium tries failed); see harnessNotes in the log`);
+  if (row.timeouts) console.warn(`  ! ${sid}: ${row.timeouts} timeout event(s); see turnNotes in the log`);
   writeFileSync(join(DIR, `${sid}.json`), redact(JSON.stringify({ row, start: s, messages, submitted: { chart, decision }, harnessNotes: out.notes ?? [], turnNotes, reveal }, null, 2)));
   return row;
 }
@@ -91,7 +95,7 @@ const rows: Row[] = [];
 for (let k = 0; k < N; k++) {
   try { rows.push(await one(k)); } catch (e) { console.error(`patient ${k + 1}: ${e instanceof Error ? e.message : String(e)}`); }
 }
-console.table(rows.map((r) => ({ session: r.sessionId.slice(-6), lang: r.language, scope: r.scope, ours: r.outcome, gold: r.gold, agree: r.agree, unsafe: r.unsafe, msgs: r.patientMessages, left: r.left, maxQ: r.maxQuestions, words: r.avgWords, facts: `${r.revealedFacts}/${r.hiddenFacts}`, backup: !!r.backup, $: r.costUsd })));
+console.table(rows.map((r) => ({ session: r.sessionId.slice(-6), lang: r.language, scope: r.scope, ours: r.outcome, gold: r.gold, agree: r.agree, unsafe: r.unsafe, msgs: r.patientMessages, left: r.left, maxQ: r.maxQuestions, words: r.avgWords, facts: `${r.revealedFacts}/${r.hiddenFacts}`, timeouts: r.timeouts ?? 0, $: r.costUsd })));
 const text = summaryText(rows);
 console.log(`\n${text}\nSaved: ${DIR}`);
 writeFileSync(join(DIR, "summary.json"), JSON.stringify({ tag: TAG, n: rows.length, requested: N, rows, summary: text }, null, 2));

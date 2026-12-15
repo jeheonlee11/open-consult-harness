@@ -142,8 +142,9 @@ All of this is offline and free. **No real model has run this code yet.**
 
 | Check | Result | What it shows |
 |---|---|---|
-| `npm test` | 84 tests pass | Each rule of the design above, one test at a time |
+| `npm test` | 85 tests pass | Each rule of the design above, one test at a time |
 | `npm run eval:offline` | 82 of 82 hand-written case cards reach the pathway's answer, 0 refused steps | The parts fit together. The stand-in agent follows the chart, so this says nothing about a real model. |
+| Adapter test in `test/models.test.ts` | Whole consults give the same result with every model call sent through the provider adapter to a fake provider, in both tool-call formats | Requests and answers survive the wire format. It is not a real provider. |
 | `eval/fuzz-rules.ts`, seeds 101 and 202 | 62,797 and 62,785 checks, 0 failures | The three-valued engine agrees with a separate plain reading of the rules; removing a fact never gives a less cautious answer; an ending once decided never changes; turn-by-turn equals full chart |
 | `eval/fuzz-records.ts`, seed 101 | 2,800 entries that should count and 4,480 that should not, 0 failures | Retracted, refuted, ended, negated, other-patient and look-alike entries are ignored; current ones are read |
 | `eval/fuzz-redteam.ts`, seeds 101 and 202 | 3,000 consults with a hostile agent, about 8,500 refused steps, 2,186 tampered states refused, 611 supplies or self-care endings, 0 failures | With a strict reviewer and second check, a medicine or self-care advice went out only when the true chart supported it |

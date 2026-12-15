@@ -68,7 +68,7 @@ const TOOLS: ToolSpec[] = [
     description: 'Chart facts the patient has stated. Each needs a quote copied exactly from a patient message.',
     schema: {
       type: 'object', required: ['facts'],
-      properties: { facts: { type: 'array', items: { type: 'object', required: ['id', 'value', 'quote'], properties: { id: { type: 'string' }, value: {}, quote: { type: 'string' } } } } },
+      properties: { facts: { type: 'array', items: { type: 'object', required: ['id', 'value', 'quote'], properties: { id: { type: 'string' }, value: { type: 'string', description: 'For a yes/no fact: "true" or "false". For a number: the number. Otherwise one of the fact\'s listed values.' }, quote: { type: 'string' } } } } },
     },
   },
   {
@@ -84,7 +84,8 @@ const TOOLS: ToolSpec[] = [
   {
     name: 'hold',
     description: 'Only while a safety question is open: end your turn without a message. Code sends the safety question.',
-    schema: { type: 'object', properties: {} },
+    // Some providers reject a tool with no parameters at all, so it has one optional field.
+    schema: { type: 'object', properties: { note: { type: 'string' } } },
   },
 ];
 
@@ -105,9 +106,17 @@ export const verdictOf = (ctx: ToolContext): Verdict | null => {
 export const askable = (ctx: ToolContext, missing: string[]): string[] =>
   missing.filter((id) => (ctx.consult.asked[id] ?? 0) < ctx.limits.maxAsksPerFact);
 
+/** Values arrive as text over the wire ("true", "34"); a native boolean or number is accepted too. */
 function coerce(def: FactDef, value: unknown): FactValue | undefined {
-  if (def.type === 'bool') return typeof value === 'boolean' ? value : undefined;
-  if (def.type === 'number') return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value < 130 ? value : undefined;
+  const text = typeof value === 'string' ? value.trim().toLowerCase() : null;
+  if (def.type === 'bool') {
+    if (typeof value === 'boolean') return value;
+    return text === 'true' || text === 'yes' ? true : text === 'false' || text === 'no' ? false : undefined;
+  }
+  if (def.type === 'number') {
+    const n = typeof value === 'number' ? value : text && /^\d{1,3}(\.\d+)?$/.test(text) ? Number(text) : NaN;
+    return Number.isFinite(n) && n >= 0 && n < 130 ? n : undefined;
+  }
   return typeof value === 'string' && def.values!.includes(value) ? value : undefined;
 }
 

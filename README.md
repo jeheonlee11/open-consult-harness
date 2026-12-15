@@ -38,7 +38,7 @@ Endings, most to least cautious:
 Needs Node 22.18 or newer. There are no runtime dependencies.
 
     npm install
-    npm test                # 84 tests, offline, free
+    npm test                # 85 tests, offline, free
     npm run eval:offline    # 82 case cards through the full turn handler, free
     npm run fuzz            # seeded fuzzers: rules, records, red team (about a minute)
     CONSULT_STATE_SECRET=change-me-please-16 CONSULT_DEBUG=1 npm start
@@ -80,7 +80,7 @@ money. `npm run eval:dry` runs the same runner with stand-ins for free.
 | `src/config.ts`, `src/trace.ts`, `src/server.ts` | Settings, JSONL trace, HTTP server |
 | `protocols/`, `skills/` | The seven pathways as data, and the notes generated from them for the agent |
 | `eval/` | Case cards, simulated patients, scorecard, live runner, three fuzzers |
-| `test/` | 84 tests |
+| `test/` | 85 tests |
 | `web/` | The test page |
 
 ## Status and limits

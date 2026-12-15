@@ -10,7 +10,9 @@ import { ModelTimeout, chatModel } from '../src/models/chat.ts';
 import { Meter, inTurn, percentile } from '../src/models/meter.ts';
 import { hedged } from '../src/models/util.ts';
 import { openTrace } from '../src/trace.ts';
-import type { ModelRequest, ToolCall } from '../src/types.ts';
+import { loadCards, offlineDeps } from '../eval/run-offline.ts';
+import { runConsult, scriptedPatient } from '../eval/run.ts';
+import type { Model, ModelRequest, ToolCall } from '../src/types.ts';
 
 const root = new URL('..', import.meta.url).pathname;
 const tool = (name: string) => ({ name, description: `${name} tool`, schema: { type: 'object', properties: {} } });
@@ -132,4 +134,46 @@ test('config: stand-ins by default; a real model needs a known provider and its 
 test('percentile', () => {
   assert.equal(percentile([], 50), null);
   assert.deepEqual([percentile([5, 1, 3], 50), percentile([5, 1, 3], 95)], [3, 5]);
+});
+
+/**
+ * Puts the real adapter between the turn handler and a stand-in model: the request is built
+ * as it would be sent, and the stand-in's answer comes back as a provider's JSON would.
+ */
+function overTheWire(inner: Model, meter: Meter, format: 'tools' | 'json'): Model {
+  let pending: ModelRequest;
+  const f = (async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body)) as { tools?: { function: { name: string; parameters: { type: string; properties?: object } } }[] };
+    for (const t of body.tools ?? []) {
+      // What stricter providers insist on: an object schema with at least one property.
+      assert.ok(t.function.parameters.type === 'object' && Object.keys(t.function.parameters.properties ?? {}).length > 0, `tool ${t.function.name} has no parameters`);
+    }
+    const call = await inner.call(pending);
+    // Values travel as text, the way the tool schema asks for them.
+    const args = JSON.parse(JSON.stringify(call.args), (k, v) => (k === 'value' ? String(v) : v));
+    const message = format === 'tools' ? native(call.name, args) : { content: JSON.stringify({ tool: call.name, args }) };
+    return answer(message, { prompt_tokens: 900, completion_tokens: 40, total_tokens: 940, prompt_tokens_details: { cached_tokens: 0 } });
+  }) as unknown as typeof fetch;
+  const wired = chatModel({ id: 'openai/wire-test', apiKey: 'k', meter, format, fetch: f });
+  return { name: wired.name, call: (req) => { pending = req; return wired.call(req); } };
+}
+
+test('a whole consult gives the same result when every model call goes through the provider adapter', async () => {
+  const cards = loadCards();
+  for (const format of ['tools', 'json'] as const) {
+    const meter = new Meter({ 'openai/wire-test': { input: 1, output: 4 } });
+    const base = offlineDeps();
+    const deps = {
+      ...base, agent: overTheWire(base.agent, meter, format), screener: overTheWire(base.screener, meter, format), checker: overTheWire(base.checker, meter, format),
+      claims: overTheWire(base.claims, meter, format), translator: overTheWire(base.translator, meter, format), reviewer: overTheWire(base.reviewer, meter, format),
+    };
+    for (const id of ['uti-01', 'uti-11', 'st-10', 'sh-01', 'uti-13']) {
+      const card = cards.find((c) => c.id === id)!;
+      const r = await runConsult(card, deps, scriptedPatient);
+      assert.deepEqual([r.error, r.ending, r.medicine, r.refused, r.fallbacks], [undefined, card.gold, card.goldMedicine ?? null, 0, 0], `${format} ${id}`);
+    }
+    const s = meter.summary();
+    assert.deepEqual(Object.keys(s.byRole).sort(), ['agent', 'claims', 'review', 'screen', 'translate', 'verify']);
+    assert.ok(s.total.failed === 0 && s.total.costUsd > 0 && s.total.unpriced === 0);
+  }
 });

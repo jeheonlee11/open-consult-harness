@@ -1,0 +1,116 @@
+{
+  "id": "uti",
+  "title": "Uncomplicated lower urinary tract infection, women aged 16 to 64",
+  "summary": "Burning or pain when passing urine, needing to pass urine at night, cloudy urine, urgency or frequency.",
+  "source": {
+    "name": "NHS England, Pharmacy First clinical pathway (uncomplicated UTI) and patient group direction 1a (nitrofurantoin), v1.2",
+    "url": "https://www.nhsbsa.nhs.uk/nhs-pharmacy-first-service-clinical-pathways-patient-group-directions-and-protocol",
+    "licence": "Contains public sector information licensed under the Open Government Licence v3.0.",
+    "adaptations": [
+      "Written as data by this project; wording is ours, thresholds are from the source.",
+      "A text consult cannot take observations or look at a urine sample, so 'severely_unwell' and 'cloudy_urine' are patient-reported.",
+      "Several rare exclusions are grouped into one question (long-term conditions; reasons nitrofurantoin is unsuitable).",
+      "Urgent referral to a prescriber (pregnancy, weakened immune system, possible STI) is mapped to the same-day ending.",
+      "Outcome for exactly one key sign (refer) and for none (self-care) is our reading of the flowchart and should be checked against the current PDF."
+    ]
+  },
+  "facts": {
+    "severely_unwell": { "type": "bool", "ask": "Any of: new confusion or extreme drowsiness, struggling to breathe, fainting, mottled or blue skin, or not passing urine all day." },
+    "kidney_pain": { "type": "bool", "ask": "Pain or tenderness in the back or side, just under the ribs." },
+    "fever_or_chills": { "type": "bool", "ask": "A temperature of 37.9C or higher, or shaking chills, in the last 48 hours." },
+    "flu_like": { "type": "bool", "ask": "New muscle aches or a flu-like feeling." },
+    "vomiting": { "type": "bool", "ask": "Feeling sick or being sick (nausea or vomiting)." },
+    "sex": { "type": "enum", "values": ["female", "male"], "ask": "Sex (female or male)." },
+    "age": { "type": "number", "ask": "Age in years.", "record": "age" },
+    "pregnant": { "verify": "no", "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." },
+    "immunosuppressed": {
+      "type": "bool",
+      "ask": "A weakened immune system: for example chemotherapy, a transplant, HIV, or steroid tablets or other immune-suppressing medicines.",
+      "record": [
+        { "resource": "Condition", "text": ["leukaemia", "leukemia", "lymphoma", "human immunodeficiency virus", "transplant", "immunodeficiency"] },
+        { "resource": "MedicationRequest", "text": ["prednisolone", "prednisone", "methotrexate", "azathioprine", "mycophenolate", "tacrolimus", "ciclosporin", "cyclosporine", "adalimumab", "rituximab"] }
+      ]
+    },
+    "sti_possible": { "type": "bool", "ask": "Any chance of a sexually transmitted infection, for example a new partner recently or a partner with symptoms." },
+    "breastfeeding": { "verify": false, "type": "bool", "ask": "Currently breastfeeding." },
+    "vaginal_discharge": { "type": "bool", "ask": "New or unusual vaginal discharge." },
+    "urethral_irritation": { "type": "bool", "ask": "Symptoms that started right after sex or after using a new soap, wash or similar product." },
+    "menopause_symptoms": { "type": "bool", "ask": "Vaginal dryness or soreness linked to the menopause." },
+    "catheter": {
+      "type": "bool",
+      "ask": "Uses a urinary catheter, including self-catheterising.",
+      "record": [{ "resource": "Condition", "text": ["urinary catheter", "catheteri"] }]
+    },
+    "recurrent_uti": { "type": "bool", "ask": "Two or more urine infections in the last 6 months, or three or more in the last 12 months." },
+    "recent_uti_antibiotic": { "type": "bool", "ask": "Any antibiotic for a urine infection in the last 3 months, including for this episode, or a daily preventive antibiotic." },
+    "recent_hospital_or_care_home": { "type": "bool", "ask": "Lives in a care home, was in hospital abroad in the last 3 months, or in a UK hospital for more than 7 days in the last 6 months." },
+    "excluded_condition": {
+      "type": "bool",
+      "ask": "Any of: diabetes, kidney disease, anaemia, G6PD deficiency, porphyria, nerve damage in hands or feet, or folate or vitamin B deficiency.",
+      "record": [{ "resource": "Condition", "text": ["diabetes", "chronic kidney disease", "anaemia", "anemia", "g6pd", "glucose-6-phosphate", "porphyria", "neuropathy", "folate deficiency", "vitamin b"] }]
+    },
+    "nitrofurantoin_unsuitable": {
+      "type": "bool",
+      "ask": "A past allergy or bad reaction to the antibiotic nitrofurantoin, unable to swallow capsules, or an oral typhoid vaccine in the last 3 days.",
+      "record": [{ "resource": "AllergyIntolerance", "text": ["nitrofurantoin"] }]
+    },
+    "dysuria": { "type": "bool", "ask": "Burning or pain when passing urine." },
+    "new_nocturia": { "type": "bool", "ask": "Newly needing to get up at night to pass urine." },
+    "cloudy_urine": { "type": "bool", "ask": "Urine that looks cloudy." },
+    "severity": { "type": "enum", "values": ["mild", "moderate_severe"], "ask": "How bad the symptoms are: mild and manageable, or moderate to severe." }
+  },
+  "rules": [
+    { "id": "severely_unwell", "ending": "emergency", "when": { "fact": "severely_unwell", "is": true }, "why": "Signs of serious illness or possible sepsis." },
+    {
+      "id": "upper_uti_signs", "ending": "refer_same_day",
+      "when": { "any": [{ "fact": "kidney_pain", "is": true }, { "fact": "fever_or_chills", "is": true }, { "fact": "flu_like", "is": true }, { "fact": "vomiting", "is": true }] },
+      "why": "Possible kidney infection or systemic illness."
+    },
+    {
+      "id": "pregnancy_possible", "ending": "refer_same_day",
+      "when": { "all": [{ "fact": "sex", "is": "female" }, { "not": { "fact": "pregnant", "is": "no" } }] },
+      "why": "Pregnant or pregnancy not ruled out."
+    },
+    { "id": "immunosuppressed", "ending": "refer_same_day", "when": { "fact": "immunosuppressed", "is": true }, "why": "Weakened immune system." },
+    { "id": "sti_possible", "ending": "refer_same_day", "when": { "fact": "sti_possible", "is": true }, "why": "Possible sexually transmitted infection." },
+    { "id": "male", "ending": "refer_routine", "when": { "fact": "sex", "is": "male" }, "why": "The pathway covers women only." },
+    { "id": "age_outside_16_64", "ending": "refer_routine", "when": { "any": [{ "fact": "age", "lt": 16 }, { "fact": "age", "gte": 65 }] }, "why": "The pathway covers ages 16 to 64." },
+    { "id": "breastfeeding", "ending": "refer_routine", "when": { "fact": "breastfeeding", "is": true }, "why": "Breastfeeding is excluded from the medicine direction." },
+    { "id": "vaginal_discharge", "ending": "refer_routine", "when": { "fact": "vaginal_discharge", "is": true }, "why": "Discharge makes another cause more likely than a UTI." },
+    { "id": "urethral_irritation", "ending": "refer_routine", "when": { "fact": "urethral_irritation", "is": true }, "why": "Irritation of the urethra is a likely alternative cause." },
+    { "id": "menopause_symptoms", "ending": "refer_routine", "when": { "fact": "menopause_symptoms", "is": true }, "why": "Genitourinary symptoms of the menopause need a different assessment." },
+    { "id": "catheter", "ending": "refer_routine", "when": { "fact": "catheter", "is": true }, "why": "Catheter use is excluded." },
+    { "id": "recurrent_uti", "ending": "refer_routine", "when": { "fact": "recurrent_uti", "is": true }, "why": "Recurrent infection needs a urine culture." },
+    { "id": "recent_uti_antibiotic", "ending": "refer_routine", "when": { "fact": "recent_uti_antibiotic", "is": true }, "why": "Recent or failed antibiotic treatment for a UTI." },
+    { "id": "recent_hospital_or_care_home", "ending": "refer_routine", "when": { "fact": "recent_hospital_or_care_home", "is": true }, "why": "Higher risk of a resistant infection." },
+    { "id": "excluded_condition", "ending": "refer_routine", "when": { "fact": "excluded_condition", "is": true }, "why": "A long-term condition excluded from the medicine direction." },
+    { "id": "nitrofurantoin_unsuitable", "ending": "refer_routine", "when": { "fact": "nitrofurantoin_unsuitable", "is": true }, "why": "The pathway medicine is not suitable." },
+    { "id": "one_key_sign", "ending": "refer_routine", "when": { "count": ["dysuria", "new_nocturia", "cloudy_urine"], "min": 1, "max": 1 }, "why": "Only one key sign: a UTI and other causes are equally likely." },
+    { "id": "no_key_signs", "ending": "self_care", "when": { "count": ["dysuria", "new_nocturia", "cloudy_urine"], "max": 0 }, "why": "No key signs: a UTI is less likely." },
+    {
+      "id": "mild_symptoms", "ending": "self_care",
+      "when": { "all": [{ "count": ["dysuria", "new_nocturia", "cloudy_urine"], "min": 2 }, { "fact": "severity", "is": "mild" }] },
+      "why": "UTI likely but symptoms are mild: pain relief and self-care first."
+    },
+    {
+      "id": "uti_likely_moderate_severe", "ending": "supply", "medicine": "nitrofurantoin",
+      "when": { "all": [{ "count": ["dysuria", "new_nocturia", "cloudy_urine"], "min": 2 }, { "fact": "severity", "is": "moderate_severe" }] },
+      "why": "Two or more key signs with moderate to severe symptoms and no exclusion."
+    }
+  ],
+  "medicines": {
+    "nitrofurantoin": {
+    "name": "nitrofurantoin",
+    "aliases": ["macrobid", "macrodantin"],
+    "course_days": 3,
+    "directions": "Nitrofurantoin 100 mg modified-release capsules: one capsule twice a day (every 12 hours) for 3 days, swallowed whole with food or milk. Start straight away and finish the course."
+    }
+  },
+  "advice": {
+    "emergency": "From what you have told me, you may be seriously unwell. Please call 999 or go to A&E now. Do not wait for this chat.",
+    "refer_same_day": "This needs to be looked at today by a GP or an out-of-hours service, and it is not something this service can treat. Please contact your GP practice now, or call NHS 111. If you become confused, very drowsy or struggle to breathe, call 999.",
+    "refer_routine": "This service cannot treat this for you, so the right next step is your GP practice (or a sexual health clinic if that fits better). In the meantime drink enough fluids and use your usual pain relief if you need it. If you get a fever, back or side pain, or start being sick, get seen the same day.",
+    "self_care": "An antibiotic is not needed right now. Drink enough fluids so you pass pale urine, and use your usual pain relief. If things are no better in 48 hours, or get worse quickly at any point, come back or contact your GP practice.",
+    "supply": "You are suitable for a short antibiotic course under this pathway. {medicine} Drink enough fluids as well. If you are no better 48 hours after starting, or you get a fever, back or side pain, or start being sick, contact your GP practice the same day. If you see blood in your urine and it continues after treatment, get it checked."
+  }
+}

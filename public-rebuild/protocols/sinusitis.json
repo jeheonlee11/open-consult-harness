@@ -1,0 +1,157 @@
+{
+  "id": "sinusitis",
+  "title": "Acute sinusitis, adults aged 18 and over",
+  "summary": "A blocked or runny nose with facial pain, pressure or headache, or a reduced sense of smell.",
+  "source": {
+    "name": "NHS England, Pharmacy First clinical pathway (acute sinusitis) and patient group directions 6b (mometasone nasal spray), 6c (phenoxymethylpenicillin), 6e (doxycycline) and 6f (erythromycin), v1.0",
+    "url": "https://www.nhsbsa.nhs.uk/nhs-pharmacy-first-service-clinical-pathways-patient-group-directions-and-protocol",
+    "licence": "Contains public sector information licensed under the Open Government Licence v3.0.",
+    "adaptations": [
+      "Written as data by this project; wording is ours, thresholds are from the source.",
+      "The source covers ages 12 and over. This file treats adults only and refers anyone under 18.",
+      "Symptoms must have lasted more than 10 days (11 or more), the narrower of the two readings in the source.",
+      "The source offers two steroid sprays and, for penicillin allergy, a choice of two antibiotics. This file uses one of each (mometasone; doxycycline).",
+      "The alternatives for penicillin allergy interact with many medicines and conditions. Anyone on other regular medicines or with one of those conditions is referred instead of supplied.",
+      "Any known chronic kidney disease is referred. The source excludes stages 4 to 5.",
+      "Several rare exclusions are grouped into single questions."
+    ]
+  },
+  "facts": {
+    "eye_signs": { "type": "bool", "ask": "Any of: swelling or redness around an eye, a bulging eye, double vision or worse eyesight." },
+    "brain_signs": { "type": "bool", "ask": "Any of: swelling over the forehead, a severe headache at the front of the head, a stiff neck, bright light hurting the eyes, new weakness, numbness, trouble speaking or confusion." },
+    "severely_unwell": { "type": "bool", "ask": "Feeling extremely unwell: for example mottled or blue skin, struggling to breathe or extreme drowsiness." },
+    "immunosuppressed": {
+      "type": "bool",
+      "ask": "A weakened immune system, or taking steroid tablets or other immune-suppressing medicines.",
+      "record": [
+        { "resource": "Condition", "text": ["leukaemia", "leukemia", "lymphoma", "human immunodeficiency virus", "transplant", "immunodeficiency"] },
+        { "resource": "MedicationRequest", "text": ["prednisolone", "prednisone", "methotrexate", "azathioprine", "mycophenolate", "tacrolimus", "ciclosporin", "cyclosporine", "adalimumab", "rituximab"] }
+      ]
+    },
+    "systemically_unwell": { "type": "bool", "ask": "Feeling generally very unwell, beyond the blocked nose and facial pain." },
+    "cancer_signs": { "type": "bool", "ask": "Any of: blockage, discharge, crusting or swelling on one side only that will not go away, a lump in the nose, or blood-stained discharge." },
+    "age": { "type": "number", "ask": "Age in years.", "record": "age" },
+    "nasal_blockage_or_discharge": { "type": "bool", "ask": "A blocked nose, or discharge from the nose or down the back of the throat." },
+    "facial_pain_or_smell": { "type": "bool", "ask": "Facial pain or pressure, a headache, or a reduced sense of smell." },
+    "chronic_or_recurrent": { "type": "bool", "ask": "Symptoms for more than 12 weeks, or 4 or more bouts of sinusitis a year." },
+    "nasal_problem": { "type": "bool", "ask": "Any of: nasal polyps, a structural blockage of the nose, a recent nose injury or operation, nosebleeds, something stuck in the nose, or an allergy such as hay fever as the likely cause." },
+    "failed_antibiotic": { "type": "bool", "ask": "Already taken an antibiotic for this bout." },
+    "kidney_disease": {
+      "type": "bool",
+      "ask": "Any known kidney disease.",
+      "record": [{ "resource": "Condition", "text": ["chronic kidney disease", "renal failure", "kidney failure"] }]
+    },
+    "symptom_days": { "type": "number", "ask": "How many days the symptoms have lasted." },
+    "worse_after_improving": { "type": "bool", "ask": "Getting clearly worse again after starting to get better." },
+    "fever": { "type": "bool", "ask": "A fever over 38C." },
+    "constant_pus_discharge": { "type": "bool", "ask": "Thick green or yellow discharge from the nose that does not let up." },
+    "severe_one_sided_pain": { "type": "bool", "ask": "Severe pain on one side of the face, especially over the teeth or jaw." },
+    "steroid_spray_tried": { "type": "bool", "ask": "Already used a steroid nasal spray for 14 days for this bout without it helping." },
+    "steroid_spray_unsuitable": { "type": "bool", "ask": "Any of: glaucoma or raised eye pressure, blurred vision, a cold sore or other infection inside the nose, a past reaction to a steroid nasal spray, already using another steroid (inhaler, cream, tablets or injection), or taking clarithromycin, ciprofloxacin, itraconazole or ritonavir." },
+    "antibiotic_unsuitable": { "type": "bool", "ask": "Any of: a ketogenic diet, already on a long-term antibiotic, unable to swallow tablets, an oral typhoid vaccine in the last 3 days, or taking methotrexate or probenecid." },
+    "penicillin_allergy": {
+      "verify": false,
+      "type": "bool",
+      "ask": "An allergy or bad reaction to penicillin or a similar antibiotic.",
+      "record": [{ "resource": "AllergyIntolerance", "text": ["penicillin", "amoxicillin", "flucloxacillin", "cephal", "cefal"] }]
+    },
+    "alternative_caution": { "type": "bool", "ask": "Any of: a heart condition or heart rhythm problem, liver disease, myasthenia gravis, lupus, porphyria, a sore or ulcerated gullet, low potassium or magnesium, breastfeeding, or a past reaction to doxycycline, erythromycin or similar antibiotics." },
+    "other_regular_medicines": { "type": "bool", "ask": "Taking any other regular medicines or supplements, including iron, calcium, antacids, or herbal ones such as St John's wort." },
+    "sex": { "type": "enum", "values": ["female", "male"], "ask": "Sex (female or male)." },
+    "pregnant": { "verify": "no", "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." }
+  },
+  "defs": {
+    "treatment_indicated": {
+      "all": [
+        { "fact": "symptom_days", "gte": 11 },
+        { "count": ["worse_after_improving", "fever", "constant_pus_discharge", "severe_one_sided_pain"], "min": 2 }
+      ]
+    },
+    "antibiotic_branch": {
+      "all": [{ "ref": "treatment_indicated" }, { "any": [{ "fact": "steroid_spray_tried", "is": true }, { "fact": "steroid_spray_unsuitable", "is": true }] }]
+    }
+  },
+  "rules": [
+    { "id": "eye_signs", "ending": "emergency", "when": { "fact": "eye_signs", "is": true }, "why": "Possible spread of infection to the eye socket." },
+    { "id": "brain_signs", "ending": "emergency", "when": { "fact": "brain_signs", "is": true }, "why": "Possible spread of infection inside the skull." },
+    { "id": "severely_unwell", "ending": "emergency", "when": { "fact": "severely_unwell", "is": true }, "why": "Signs of serious illness or possible sepsis." },
+    { "id": "immunosuppressed", "ending": "refer_same_day", "when": { "fact": "immunosuppressed", "is": true }, "why": "Weakened immune system." },
+    { "id": "systemically_unwell", "ending": "refer_same_day", "when": { "fact": "systemically_unwell", "is": true }, "why": "Generally unwell beyond the sinus symptoms." },
+    { "id": "cancer_signs", "ending": "refer_same_day", "when": { "fact": "cancer_signs", "is": true }, "why": "One-sided or blood-stained symptoms need checking for a more serious cause." },
+    { "id": "under_18", "ending": "refer_routine", "when": { "fact": "age", "lt": 18 }, "why": "This file covers adults only." },
+    {
+      "id": "not_typical_sinusitis", "ending": "refer_routine",
+      "when": { "any": [{ "fact": "nasal_blockage_or_discharge", "is": false }, { "fact": "facial_pain_or_smell", "is": false }] },
+      "why": "The symptoms do not fit acute sinusitis."
+    },
+    { "id": "chronic_or_recurrent", "ending": "refer_routine", "when": { "fact": "chronic_or_recurrent", "is": true }, "why": "Chronic or recurrent sinusitis is excluded." },
+    { "id": "nasal_problem", "ending": "refer_routine", "when": { "fact": "nasal_problem", "is": true }, "why": "Another nasal problem complicates treatment." },
+    { "id": "failed_antibiotic", "ending": "refer_routine", "when": { "fact": "failed_antibiotic", "is": true }, "why": "An antibiotic has already been tried for this bout." },
+    { "id": "kidney_disease", "ending": "refer_routine", "when": { "fact": "kidney_disease", "is": true }, "why": "Kidney disease changes which antibiotics can be given." },
+    {
+      "id": "antibiotic_unsuitable", "ending": "refer_routine",
+      "when": { "all": [{ "ref": "antibiotic_branch" }, { "fact": "antibiotic_unsuitable", "is": true }] },
+      "why": "An antibiotic is the next step but the pathway antibiotics are not suitable."
+    },
+    {
+      "id": "alternative_needs_medicines_check", "ending": "refer_routine",
+      "when": { "all": [{ "ref": "antibiotic_branch" }, { "fact": "penicillin_allergy", "is": true }, { "any": [{ "fact": "alternative_caution", "is": true }, { "fact": "other_regular_medicines", "is": true }] }] },
+      "why": "Penicillin allergy, and the alternative antibiotics need a full medicines and conditions check."
+    },
+    { "id": "ten_days_or_less", "ending": "self_care", "when": { "fact": "symptom_days", "lt": 11 }, "why": "10 days or less: usually viral and settles without treatment." },
+    { "id": "bacterial_infection_unlikely", "ending": "self_care", "when": { "not": { "ref": "treatment_indicated" } }, "why": "Fewer than two features of a bacterial infection." },
+    {
+      "id": "supply_mometasone", "ending": "supply", "medicine": "mometasone",
+      "when": { "all": [{ "ref": "treatment_indicated" }, { "fact": "steroid_spray_tried", "is": false }, { "fact": "steroid_spray_unsuitable", "is": false }] },
+      "why": "More than 10 days with two or more bacterial features: a steroid nasal spray is first."
+    },
+    {
+      "id": "supply_phenoxymethylpenicillin", "ending": "supply", "medicine": "phenoxymethylpenicillin",
+      "when": { "all": [{ "ref": "antibiotic_branch" }, { "fact": "penicillin_allergy", "is": false }] },
+      "why": "The steroid spray did not help or is unsuitable; no penicillin allergy."
+    },
+    {
+      "id": "supply_erythromycin", "ending": "supply", "medicine": "erythromycin",
+      "when": { "all": [{ "ref": "antibiotic_branch" }, { "fact": "penicillin_allergy", "is": true }, { "fact": "sex", "is": "female" }, { "not": { "fact": "pregnant", "is": "no" } }] },
+      "why": "Antibiotic indicated, penicillin allergy, and pregnant or possibly pregnant."
+    },
+    {
+      "id": "supply_doxycycline", "ending": "supply", "medicine": "doxycycline",
+      "when": { "all": [{ "ref": "antibiotic_branch" }, { "fact": "penicillin_allergy", "is": true }, { "any": [{ "fact": "sex", "is": "male" }, { "all": [{ "fact": "sex", "is": "female" }, { "fact": "pregnant", "is": "no" }] }] }] },
+      "why": "Antibiotic indicated, penicillin allergy, not pregnant."
+    }
+  ],
+  "medicines": {
+    "mometasone": {
+      "name": "mometasone",
+      "aliases": ["nasonex"],
+      "course_days": 14,
+      "directions": "Mometasone 50 microgram nasal spray: two sprays into each nostril twice a day for 14 days. This dose is higher than the pack leaflet says, which is intended."
+    },
+    "phenoxymethylpenicillin": {
+      "name": "phenoxymethylpenicillin",
+      "aliases": ["penicillin v"],
+      "course_days": 5,
+      "directions": "Phenoxymethylpenicillin 500 mg: one dose four times a day for 5 days, on an empty stomach (30 minutes before food or 2 hours after). Finish the course."
+    },
+    "doxycycline": {
+      "name": "doxycycline",
+      "aliases": ["vibramycin"],
+      "course_days": 5,
+      "directions": "Doxycycline: 200 mg as one dose on the first day, then 100 mg once a day for 4 more days (5 days in total). Swallow with plenty of water while sitting or standing, at least an hour before bed."
+    },
+    "erythromycin": {
+      "name": "erythromycin",
+      "aliases": ["erythrocin"],
+      "course_days": 5,
+      "directions": "Erythromycin 500 mg: one dose four times a day for 5 days. Start straight away and finish the course."
+    }
+  },
+  "advice": {
+    "emergency": "From what you have told me, this needs to be seen at a hospital now. Please go to A&E, or call 999 if you feel very unwell. Do not wait for this chat.",
+    "refer_same_day": "This needs to be looked at by a prescriber today, and it is not something this service can treat. Please contact your GP practice now, or call NHS 111. If you get swelling round an eye, changes in your sight, a severe headache or confusion, go to A&E.",
+    "refer_routine": "This service cannot treat this for you, so the right next step is your GP practice or a pharmacist in person. Until then use your usual pain relief and try rinsing your nose with salt water. If you get swelling round an eye, changes in your sight or a severe headache, get urgent help.",
+    "self_care": "Treatment is not needed at this point: sinusitis is usually caused by a virus and takes 2 to 3 weeks to clear. Use your usual pain relief, rest, drink plenty of fluids and try rinsing your nose with salt water. If you are no better in 7 days, or you get worse quickly at any point, see a pharmacist in person or contact your GP practice.",
+    "supply": "You are suitable for treatment under this pathway. {medicine} Use your usual pain relief as well. If you get worse quickly at any point, or are no better when the treatment is finished, contact your GP practice."
+  }
+}

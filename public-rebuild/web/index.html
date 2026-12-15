@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>open-consult-harness test page</title>
+<style>
+  :root { --ink:#1d2433; --soft:#5b6478; --line:#dfe3ec; --bg:#f6f7fa; --me:#1f5eff; --card:#fff; --warn:#a8321e; --ok:#17694a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:12px 20px; border-bottom:1px solid var(--line); background:var(--card); display:flex; gap:16px; align-items:baseline; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  header span { color:var(--soft); font-size:13px; }
+  main { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; padding:16px 20px; max-width:1200px; margin:0 auto; }
+  @media (max-width:800px) { main { grid-template-columns:1fr; } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; display:flex; flex-direction:column; height:calc(100vh - 110px); min-height:420px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--soft); margin:0; padding:10px 14px; border-bottom:1px solid var(--line); }
+  #log { flex:1; overflow:auto; padding:14px; display:flex; flex-direction:column; gap:8px; }
+  .m { max-width:85%; padding:8px 12px; border-radius:12px; white-space:pre-wrap; }
+  .patient { align-self:flex-end; background:var(--me); color:#fff; }
+  .assistant { align-self:flex-start; background:var(--bg); border:1px solid var(--line); }
+  .safety { border-color:var(--warn); }
+  .end { align-self:center; font-size:13px; color:var(--soft); }
+  form { display:flex; gap:8px; padding:10px; border-top:1px solid var(--line); }
+  input[type=text] { flex:1; padding:9px 11px; border:1px solid var(--line); border-radius:8px; font:inherit; }
+  button { padding:9px 14px; border:0; border-radius:8px; background:var(--ink); color:#fff; font:inherit; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--soft); border:1px solid var(--line); }
+  button:disabled { opacity:.5; cursor:default; }
+  #side { padding:12px 14px; overflow:auto; font-size:13px; }
+  #side h3 { font-size:13px; margin:14px 0 6px; }
+  .step { padding:4px 0; border-bottom:1px dashed var(--line); font-family:ui-monospace, monospace; font-size:12px; overflow-wrap:anywhere; }
+  .step.no { color:var(--warn); } .step.yes b { color:var(--ok); }
+  table { border-collapse:collapse; width:100%; } td { padding:2px 6px 2px 0; vertical-align:top; overflow-wrap:anywhere; }
+  .note { color:var(--soft); }
+</style>
+</head>
+<body>
+<header>
+  <h1>open-consult-harness</h1>
+  <span id="models">loading…</span>
+  <span>Demonstration software with made-up data. Not medical care.</span>
+</header>
+<main>
+  <section>
+    <h2>Conversation</h2>
+    <div id="log"></div>
+    <form id="f">
+      <input id="msg" type="text" autocomplete="off" placeholder="Write as the patient…" autofocus>
+      <button id="send">Send</button>
+      <button class="ghost" type="button" id="reset">New consult</button>
+    </form>
+  </section>
+  <section>
+    <h2>What the harness did</h2>
+    <div id="side"><p class="note">Each turn's checked steps appear here when the server runs with CONSULT_DEBUG=1.</p></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let state, conversation = crypto.randomUUID();
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+function bubble(cls, text) { const d = document.createElement('div'); d.className = 'm ' + cls; d.textContent = text; $('log').append(d); $('log').scrollTop = $('log').scrollHeight; }
+function chart(token) {
+  try { return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(token.split('.')[0].replace(/-/g,'+').replace(/_/g,'/')), (c) => c.charCodeAt(0)))); } catch { return null; }
+}
+function side(r) {
+  const c = chart(r.state) || { facts: {} };
+  let h = `<h3>Chart (read from the signed state; the server stores nothing)</h3><table>`;
+  h += `<tr><td>pathway</td><td>${esc(c.protocol ?? 'none yet')}</td></tr>`;
+  for (const [id, f] of Object.entries(c.facts)) h += `<tr><td>${esc(id)}</td><td><b>${esc(f.value)}</b> <span class="note">${esc(f.source)}: "${esc(f.quote)}"</span></td></tr>`;
+  h += `</table>`;
+  if (c.safety) h += `<p><b>Open safety question</b> (asked ${c.safety.asks}x): ${esc(c.safety.question)}</p>`;
+  if (r.decision) h += `<h3>Decision</h3><table>${Object.entries(r.decision).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>`;
+  if (r.trace) h += `<h3>Steps this turn</h3>` + r.trace.map((t) => `<div class="step ${t.ok ? 'yes' : 'no'}"><b>${esc(t.kind)}</b> ${esc(t.name)} ${t.ok ? '' : 'REFUSED '}${esc(t.msg)}</div>`).join('');
+  $('side').innerHTML = h;
+}
+async function send(text) {
+  bubble('patient', text); $('send').disabled = true;
+  try {
+    const res = await fetch('/v1/converse', { method:'POST', headers:{ 'content-type':'application/json' }, body: JSON.stringify({ message: text, state, conversation, debug: true }) });
+    const r = await res.json();
+    if (!res.ok) { bubble('end', 'Error: ' + r.error); return; }
+    state = r.state;
+    bubble('assistant' + (r.safetyQuestion ? ' safety' : ''), r.reply);
+    if (r.done) bubble('end', `Consult finished: ${r.decision.ending} (${r.decision.rule})`);
+    side(r);
+  } catch (e) { bubble('end', 'Network error: ' + e.message); }
+  finally { $('send').disabled = false; $('msg').focus(); }
+}
+$('f').addEventListener('submit', (e) => { e.preventDefault(); const t = $('msg').value.trim(); if (t) { $('msg').value = ''; send(t); } });
+$('reset').addEventListener('click', () => { state = undefined; conversation = crypto.randomUUID(); $('log').innerHTML = ''; $('side').innerHTML = ''; });
+fetch('/health').then((r) => r.json()).then((h) => { $('models').textContent = `agent ${h.models.agent} · reviewer ${h.models.review} · build ${h.commit}`; });
+</script>
+</body>
+</html>

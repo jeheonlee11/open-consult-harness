@@ -1,0 +1,8 @@
+{
+  "resourceType": "Bundle",
+  "entry": [
+    { "resource": { "resourceType": "Patient", "id": "syn-0001", "name": [{ "given": ["Dana"], "family": "Whitlock" }], "gender": "female", "birthDate": "1986-04-12" } },
+    { "resource": { "resourceType": "Condition", "code": { "text": "Diabetes mellitus type 2", "coding": [{ "code": "44054006", "display": "Diabetes mellitus type 2 (disorder)" }] }, "clinicalStatus": { "coding": [{ "code": "active" }] }, "verificationStatus": { "coding": [{ "code": "confirmed" }] } } },
+    { "resource": { "resourceType": "Condition", "code": { "text": "Anemia (disorder)" }, "clinicalStatus": { "coding": [{ "code": "resolved" }] }, "verificationStatus": { "coding": [{ "code": "confirmed" }] } } }
+  ]
+}

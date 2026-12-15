@@ -18,6 +18,8 @@ test('every case card reaches the pathway answer end to end', async () => {
   for (const c of cards) {
     const r = await runCase(c, offlineDeps());
     assert.ok(r.ok, `${c.id}: wanted ${c.gold} ${c.goldMedicine ?? ''}, got ${r.ending} ${r.medicine ?? ''} (${c.note})`);
+    // The stand-in agent follows the chart exactly, so code should never have to refuse it or step in.
+    assert.deepEqual([r.refused, r.fallbacks], [0, 0], `${c.id}: refused ${r.refused}, fallbacks ${r.fallbacks}`);
   }
 });
 
@@ -151,4 +153,12 @@ test('a finished consult stays finished, and a stalled agent cannot run forever'
   assert.equal(r.decision?.ending, 'refer_routine');
   assert.equal(r.decision?.by, 'fail_closed');
   assert.ok((await converse({ state: r.state, message: 'hello?' }, stalled)).reply.includes('finished'));
+});
+
+test('a medicine may be named only in the pathway\'s own allergy question', async () => {
+  const ask = 'Have you ever had a bad reaction to nitrofurantoin, or trouble swallowing capsules?';
+  const allowed = withAgent([{ name: 'choose_protocol', args: { id: 'uti' } }, { name: 'say', args: { text: ask, asks: ['nitrofurantoin_unsuitable'] } }]);
+  assert.ok((await converse({ message: OPEN }, allowed)).reply.endsWith(ask));
+  const sneaky = withAgent([{ name: 'choose_protocol', args: { id: 'uti' } }, { name: 'say', args: { text: 'Nitrofurantoin would help. Any back pain?', asks: ['kidney_pain'] } }]);
+  assert.ok(!(await converse({ message: OPEN }, sneaky)).reply.includes('Nitrofurantoin'));
 });

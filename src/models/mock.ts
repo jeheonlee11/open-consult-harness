@@ -8,6 +8,7 @@ import type { Consult, Model, ModelRequest, ToolCall } from '../types.ts';
 const KEYWORDS: Record<string, RegExp> = {
   uti: /\b(pee|wee|urine|urinat\w*|bladder|uti|cystitis|water infection)\b/i,
   shingles: /\b(shingles|blisters?|blistering|rash)\b/i,
+  sore_throat: /\b(throat|tonsils?|tonsillitis)\b/i,
 };
 
 /** Follows the chart: charts scripted answers, asks what is unknown, finishes when the rules allow. */

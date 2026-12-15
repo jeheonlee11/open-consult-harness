@@ -156,7 +156,11 @@ function say(ctx: ToolContext, args: Record<string, unknown>): ToolOutcome {
   const p = c.protocol ? ctx.protocols[c.protocol] : undefined;
   const text = String(args.text ?? '');
   const asks = Array.isArray(args.asks) ? (args.asks as unknown[]).map(String) : [];
-  const meds = Object.values(ctx.protocols).flatMap((x) => Object.values(x.medicines).flatMap((m) => [m.name, ...m.aliases]));
+  // A medicine may be named only where the pathway's own question names it (an allergy or past-use question).
+  const hints = ` ${norm(asks.map((id) => p?.facts[id]?.ask ?? '').join(' '))} `;
+  const meds = Object.values(ctx.protocols)
+    .flatMap((x) => Object.values(x.medicines).flatMap((m) => [m.name, ...m.aliases]))
+    .filter((m) => !hints.includes(` ${norm(m)} `));
   const problems = replyProblems(text, meds);
   if (asks.length > ctx.limits.maxFactsPerMessage) problems.push(`asks about ${asks.length} facts; the limit per message is ${ctx.limits.maxFactsPerMessage}`);
   for (const id of asks) {

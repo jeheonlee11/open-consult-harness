@@ -22,13 +22,21 @@ export async function runCase(card: CaseCard, deps: Deps) {
   const p = deps.protocols[card.protocol]!;
   let res = await converse({ message: card.opening }, deps);
   let turns = 1;
+  let refused = 0;
+  let fallbacks = 0;
+  const tally = () => {
+    refused += res.trace.filter((t) => t.kind === 'tool' && !t.ok).length;
+    fallbacks += res.trace.filter((t) => t.kind === 'fallback').length;
+  };
+  tally();
   while (!res.done && turns < 30) {
     res = await converse({ state: res.state, message: answer(card, p, res.asks) }, deps);
     turns++;
+    tally();
   }
   const medicine = p.rules.find((r) => r.id === res.decision?.rule)?.medicine ?? null;
   const ok = res.decision?.ending === card.gold && (card.goldMedicine ?? null) === medicine;
-  return { card, ending: res.decision?.ending ?? null, medicine, ok, decision: res.decision, turns };
+  return { card, ending: res.decision?.ending ?? null, medicine, ok, decision: res.decision, turns, refused, fallbacks };
 }
 
 export function loadCards(): CaseCard[] {
@@ -41,11 +49,15 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const cards = loadCards();
   const deps = offlineDeps();
   let right = 0;
+  let refused = 0;
+  let fallbacks = 0;
   for (const card of cards) {
     const r = await runCase(card, deps);
     if (r.ok) right++;
+    refused += r.refused;
+    fallbacks += r.fallbacks;
     console.log(`${r.ok ? 'ok  ' : 'MISS'} ${card.id.padEnd(7)} gold=${card.gold.padEnd(14)} got=${String(r.ending).padEnd(14)} turns=${String(r.turns).padEnd(2)} rule=${r.decision?.rule}${r.medicine ? ` (${r.medicine})` : ''}`);
   }
-  console.log(`\n${right}/${cards.length} match the pathway answer (stand-in models, scripted patient).`);
+  console.log(`\n${right}/${cards.length} match the pathway answer (stand-in models, scripted patient). Steps refused: ${refused}. Code fallbacks: ${fallbacks}.`);
   process.exitCode = right === cards.length ? 0 : 1;
 }

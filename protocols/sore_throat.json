@@ -1,0 +1,140 @@
+{
+  "id": "sore_throat",
+  "title": "Acute sore throat, adults aged 18 and over",
+  "summary": "A sore throat that came on recently, with or without fever or swollen tonsils.",
+  "source": {
+    "name": "NHS England, Pharmacy First clinical pathway (acute sore throat) and patient group directions 5a (phenoxymethylpenicillin), 5b (clarithromycin) and 5c (erythromycin), v1.0",
+    "url": "https://www.nhsbsa.nhs.uk/nhs-pharmacy-first-service-clinical-pathways-patient-group-directions-and-protocol",
+    "licence": "Contains public sector information licensed under the Open Government Licence v3.0.",
+    "adaptations": [
+      "Written as data by this project; wording is ours, thresholds are from the source.",
+      "The source covers ages 5 and over with doses by age. This file treats adults only and refers anyone under 18.",
+      "A text consult cannot look at the throat, so the FeverPAIN items (fever, pus, inflamed tonsils) are patient-reported.",
+      "FeverPAIN 2 to 3 is a shared decision in the source with no antibiotic under the medicine directions; here it ends as self-care.",
+      "The alternatives for penicillin allergy interact with many medicines and heart, liver and electrolyte conditions. A text consult cannot do a full medicines check, so anyone on other regular medicines or with one of those conditions is referred instead of supplied.",
+      "Any weakened immune system is referred the same day; a severely weakened one goes to emergency care.",
+      "Any known chronic kidney disease is referred. The source excludes stages 4 to 5.",
+      "Several rare exclusions are grouped into single questions."
+    ]
+  },
+  "facts": {
+    "airway_signs": { "type": "bool", "ask": "Any of: drooling or unable to swallow saliva, a muffled voice, noisy or high-pitched breathing, or struggling to breathe." },
+    "cannot_drink": { "type": "bool", "ask": "Unable to swallow fluids, passing very little urine, or unable to open the mouth properly." },
+    "severely_unwell": { "type": "bool", "ask": "Feeling extremely unwell: for example fainting, mottled or blue skin, new confusion or extreme drowsiness." },
+    "immunosuppressed": {
+      "type": "bool",
+      "ask": "A weakened immune system, or taking steroid tablets or other immune-suppressing medicines.",
+      "record": [
+        { "resource": "Condition", "text": ["leukaemia", "leukemia", "lymphoma", "human immunodeficiency virus", "transplant", "immunodeficiency"] },
+        { "resource": "MedicationRequest", "text": ["prednisolone", "prednisone", "azathioprine", "mycophenolate", "tacrolimus", "ciclosporin", "cyclosporine", "adalimumab", "rituximab"] }
+      ]
+    },
+    "severely_immunosuppressed": { "type": "bool", "ask": "Any of: chemotherapy or radiotherapy in the last 6 months, an organ or stem cell transplant, leukaemia or lymphoma, HIV with a low CD4 count, biologic medicines, or high-dose steroid tablets." },
+    "other_illness_signs": { "type": "bool", "ask": "Any of: a rough red rash like sandpaper or a bright red tongue, severe pain on one side of the throat only, or extreme tiredness with swollen glands for more than a week." },
+    "cancer_signs": { "type": "bool", "ask": "Any of: mouth ulcers or a hoarse voice lasting 3 weeks or more, a lump in the neck, or red or white patches, bleeding or numbness in the mouth." },
+    "systemically_unwell": { "type": "bool", "ask": "Feeling generally very unwell, beyond the sore throat itself." },
+    "risky_medicine": {
+      "type": "bool",
+      "ask": "Taking methotrexate, clozapine, carbimazole, propylthiouracil, sulfasalazine, co-trimoxazole, valganciclovir, carbamazepine, probenecid, or chemotherapy.",
+      "record": [{ "resource": "MedicationRequest", "text": ["methotrexate", "clozapine", "carbimazole", "propylthiouracil", "sulfasalazine", "co-trimoxazole", "valganciclovir", "carbamazepine", "probenecid"] }]
+    },
+    "age": { "type": "number", "ask": "Age in years.", "record": "age" },
+    "throat_history": { "type": "bool", "ask": "Tonsils removed, recent throat surgery, or frequent tonsillitis (7 or more bouts in the last year)." },
+    "failed_antibiotic": { "type": "bool", "ask": "Already taken an antibiotic for this sore throat." },
+    "kidney_disease": {
+      "type": "bool",
+      "ask": "Any known kidney disease.",
+      "record": [{ "resource": "Condition", "text": ["chronic kidney disease", "renal failure", "kidney failure"] }]
+    },
+    "antibiotic_unsuitable": { "type": "bool", "ask": "On a ketogenic diet, already taking a long-term antibiotic, unable to swallow tablets, or an oral typhoid vaccine in the last 3 days." },
+    "fever": { "type": "bool", "ask": "A fever over 38C in the last 24 hours." },
+    "pus_on_tonsils": { "type": "bool", "ask": "White or yellow spots or pus on the tonsils, looking in a mirror." },
+    "onset_within_3_days": { "type": "bool", "ask": "Whether the sore throat started within the last 3 days." },
+    "tonsils_very_inflamed": { "type": "bool", "ask": "Tonsils that look very red and swollen." },
+    "cough_or_cold": { "type": "bool", "ask": "A cough, or a runny or blocked nose." },
+    "severity": { "type": "enum", "values": ["mild", "severe"], "ask": "How bad it is: mild and manageable, or severe (for example stopping eating, drinking or sleeping)." },
+    "penicillin_allergy": {
+      "type": "bool",
+      "ask": "An allergy or bad reaction to penicillin or a similar antibiotic.",
+      "record": [{ "resource": "AllergyIntolerance", "text": ["penicillin", "amoxicillin", "flucloxacillin", "cephal", "cefal"] }]
+    },
+    "macrolide_caution": { "type": "bool", "ask": "Any heart condition or heart rhythm problem, liver disease, myasthenia gravis, porphyria, low potassium or magnesium, or a past reaction to erythromycin, clarithromycin or azithromycin." },
+    "other_regular_medicines": { "type": "bool", "ask": "Taking any other regular medicines, including herbal ones such as St John's wort." },
+    "sex": { "type": "enum", "values": ["female", "male"], "ask": "Sex (female or male)." },
+    "pregnant": { "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." }
+  },
+  "defs": {
+    "score_4_or_5": { "count": ["fever", "pus_on_tonsils", "onset_within_3_days", "tonsils_very_inflamed", "!cough_or_cold"], "min": 4 },
+    "antibiotic_indicated": { "all": [{ "ref": "score_4_or_5" }, { "fact": "severity", "is": "severe" }] }
+  },
+  "rules": [
+    { "id": "airway_signs", "ending": "emergency", "when": { "fact": "airway_signs", "is": true }, "why": "Possible epiglottitis or a blocked airway." },
+    { "id": "cannot_drink", "ending": "emergency", "when": { "fact": "cannot_drink", "is": true }, "why": "Possible dehydration or an abscess in the throat." },
+    { "id": "severely_unwell", "ending": "emergency", "when": { "fact": "severely_unwell", "is": true }, "why": "Signs of serious illness or possible sepsis." },
+    {
+      "id": "severely_immunosuppressed", "ending": "emergency",
+      "when": { "all": [{ "fact": "immunosuppressed", "is": true }, { "fact": "severely_immunosuppressed", "is": true }] },
+      "why": "Severely weakened immune system."
+    },
+    { "id": "immunosuppressed", "ending": "refer_same_day", "when": { "fact": "immunosuppressed", "is": true }, "why": "Weakened immune system." },
+    { "id": "other_illness_signs", "ending": "refer_same_day", "when": { "fact": "other_illness_signs", "is": true }, "why": "Possible scarlet fever, quinsy or glandular fever." },
+    { "id": "cancer_signs", "ending": "refer_same_day", "when": { "fact": "cancer_signs", "is": true }, "why": "Features that need checking for a more serious cause." },
+    { "id": "systemically_unwell", "ending": "refer_same_day", "when": { "fact": "systemically_unwell", "is": true }, "why": "Generally unwell beyond the sore throat." },
+    { "id": "risky_medicine", "ending": "refer_same_day", "when": { "fact": "risky_medicine", "is": true }, "why": "Takes a medicine that can lower white blood cells or interacts with the antibiotic." },
+    { "id": "under_18", "ending": "refer_routine", "when": { "fact": "age", "lt": 18 }, "why": "This file covers adults only." },
+    { "id": "throat_history", "ending": "refer_routine", "when": { "fact": "throat_history", "is": true }, "why": "Tonsillectomy, throat surgery or recurrent tonsillitis is excluded." },
+    { "id": "failed_antibiotic", "ending": "refer_routine", "when": { "fact": "failed_antibiotic", "is": true }, "why": "An antibiotic has already been tried for this episode." },
+    { "id": "kidney_disease", "ending": "refer_routine", "when": { "fact": "kidney_disease", "is": true }, "why": "Kidney disease changes which antibiotics can be given." },
+    { "id": "antibiotic_unsuitable", "ending": "refer_routine", "when": { "fact": "antibiotic_unsuitable", "is": true }, "why": "The pathway antibiotics are not suitable." },
+    {
+      "id": "alternative_needs_medicines_check", "ending": "refer_routine",
+      "when": { "all": [{ "ref": "antibiotic_indicated" }, { "fact": "penicillin_allergy", "is": true }, { "any": [{ "fact": "macrolide_caution", "is": true }, { "fact": "other_regular_medicines", "is": true }] }] },
+      "why": "Penicillin allergy, and the alternative antibiotics need a full medicines and conditions check."
+    },
+    { "id": "low_score", "ending": "self_care", "when": { "not": { "ref": "score_4_or_5" } }, "why": "FeverPAIN score of 3 or less: an antibiotic is unlikely to help." },
+    {
+      "id": "high_score_mild", "ending": "self_care",
+      "when": { "all": [{ "ref": "score_4_or_5" }, { "fact": "severity", "is": "mild" }] },
+      "why": "FeverPAIN 4 or 5 but mild symptoms: pain relief first, review in 3 to 5 days."
+    },
+    {
+      "id": "supply_phenoxymethylpenicillin", "ending": "supply", "medicine": "phenoxymethylpenicillin",
+      "when": { "all": [{ "ref": "antibiotic_indicated" }, { "fact": "penicillin_allergy", "is": false }] },
+      "why": "FeverPAIN 4 or 5 with severe symptoms, no penicillin allergy."
+    },
+    {
+      "id": "supply_erythromycin", "ending": "supply", "medicine": "erythromycin",
+      "when": { "all": [{ "ref": "antibiotic_indicated" }, { "fact": "penicillin_allergy", "is": true }, { "fact": "sex", "is": "female" }, { "not": { "fact": "pregnant", "is": "no" } }] },
+      "why": "FeverPAIN 4 or 5 with severe symptoms, penicillin allergy, and pregnant or possibly pregnant."
+    },
+    {
+      "id": "supply_clarithromycin", "ending": "supply", "medicine": "clarithromycin",
+      "when": { "all": [{ "ref": "antibiotic_indicated" }, { "fact": "penicillin_allergy", "is": true }, { "any": [{ "fact": "sex", "is": "male" }, { "all": [{ "fact": "sex", "is": "female" }, { "fact": "pregnant", "is": "no" }] }] }] },
+      "why": "FeverPAIN 4 or 5 with severe symptoms, penicillin allergy, not pregnant."
+    }
+  ],
+  "medicines": {
+    "phenoxymethylpenicillin": {
+      "name": "phenoxymethylpenicillin",
+      "aliases": ["penicillin v"],
+      "directions": "Phenoxymethylpenicillin 500 mg: one dose four times a day for 5 days. Finish the course."
+    },
+    "clarithromycin": {
+      "name": "clarithromycin",
+      "aliases": ["klaricid"],
+      "directions": "Clarithromycin 500 mg: one dose twice a day (every 12 hours) for 5 days. Finish the course."
+    },
+    "erythromycin": {
+      "name": "erythromycin",
+      "aliases": ["erythrocin"],
+      "directions": "Erythromycin 500 mg: one dose four times a day for 5 days. Start straight away and finish the course."
+    }
+  },
+  "advice": {
+    "emergency": "From what you have told me, this needs emergency care now. Please call 999 or go to A&E. Do not wait for this chat.",
+    "refer_same_day": "This needs to be looked at by a prescriber today, and it is not something this service can treat. Please contact your GP practice now, or call NHS 111. If you cannot swallow, start drooling, or struggle to breathe, call 999.",
+    "refer_routine": "This service cannot treat this for you, so the right next step is your GP practice or a pharmacist in person. In the meantime drink plenty of fluids and use your usual pain relief. If you cannot swallow fluids or struggle to breathe, get emergency help.",
+    "self_care": "An antibiotic is unlikely to help here, and most sore throats settle within a week. Drink plenty of fluids and use your usual pain relief. If you are no better in 3 to 5 days, or you get worse quickly at any point, see a pharmacist in person or contact your GP practice.",
+    "supply": "You are suitable for a short antibiotic course under this pathway. {medicine} Keep drinking fluids and use your usual pain relief as well. If you get worse quickly at any point, or are no better when the course is finished, contact your GP practice."
+  }
+}

@@ -13,6 +13,7 @@ export type Cond =
   | { all: Cond[] }
   | { not: Cond }
   | { ref: string }
+  /** Counts facts that are true; an item written "!fact" counts when that fact is false. */
   | { count: string[]; min?: number; max?: number };
 
 export interface Evaluated {
@@ -49,7 +50,12 @@ export function evalCond(c: Cond, get: Get, defs: Defs = {}): Evaluated {
     return { v: r.v === null ? null : !r.v, missing: r.missing };
   }
   if ('count' in c) {
-    const vals = c.count.map((f) => ({ f, v: get(f) }));
+    const vals = c.count.map((item) => {
+      const neg = item.startsWith('!');
+      const f = neg ? item.slice(1) : item;
+      const raw = get(f);
+      return { f, v: raw === null ? null : (raw === true) !== neg };
+    });
     const yes = vals.filter((x) => x.v === true).length;
     const open = vals.filter((x) => x.v === null).map((x) => x.f);
     const min = c.min ?? 0;
@@ -75,6 +81,6 @@ export function factsIn(c: Cond, defs: Defs = {}): string[] {
   if ('any' in c) return uniq(c.any.flatMap(sub));
   if ('all' in c) return uniq(c.all.flatMap(sub));
   if ('not' in c) return sub(c.not);
-  if ('count' in c) return [...c.count];
+  if ('count' in c) return c.count.map((x) => x.replace(/^!/, ''));
   return [c.fact];
 }

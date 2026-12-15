@@ -1,0 +1,9 @@
+{
+  "resourceType": "Bundle",
+  "entry": [
+    { "resource": { "resourceType": "Patient", "id": "syn-0002", "name": [{ "given": ["Priya"], "family": "Raman" }], "gender": "female", "birthDate": "1981-09-03" } },
+    { "resource": { "resourceType": "Condition", "code": { "text": "Rheumatoid arthritis" }, "clinicalStatus": { "coding": [{ "code": "active" }] }, "verificationStatus": { "coding": [{ "code": "confirmed" }] } } },
+    { "resource": { "resourceType": "MedicationRequest", "status": "active", "medicationCodeableConcept": { "text": "Methotrexate 2.5 MG Oral Tablet" } } },
+    { "resource": { "resourceType": "MedicationRequest", "status": "stopped", "medicationCodeableConcept": { "text": "Prednisolone 5 MG Oral Tablet" } } }
+  ]
+}

@@ -56,3 +56,11 @@ test('age from a birth date', () => {
   assert.equal(ageOn('1986-04-12', new Date('2026-12-15T00:00:00Z')), 40);
   assert.equal(ageOn('1986-12-16', new Date('2026-12-15T00:00:00Z')), 39);
 });
+
+test('"!fact" in a count scores when the fact is false', async () => {
+  const { evalCond } = await import('../src/logic.ts');
+  const get = (m: Record<string, boolean>) => (f: string) => m[f] ?? null;
+  assert.equal(evalCond({ count: ['a', '!b'], min: 2 }, get({ a: true, b: false })).v, true);
+  assert.equal(evalCond({ count: ['a', '!b'], min: 2 }, get({ a: true, b: true })).v, false);
+  assert.deepEqual(evalCond({ count: ['a', '!b'], min: 2 }, get({ a: true })), { v: null, missing: ['b'] });
+});

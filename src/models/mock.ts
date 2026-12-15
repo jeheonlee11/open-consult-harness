@@ -9,6 +9,8 @@ const KEYWORDS: Record<string, RegExp> = {
   // Checked in this order: the more specific words first.
   insect_bite: /\b(bite|bitten|sting|stung|tick)\b/i,
   uti: /\b(pee|wee|urine|urinat\w*|bladder|uti|cystitis|water infection)\b/i,
+  ear_infection: /\b(earache|ears?)\b/i,
+  sinusitis: /\b(sinus|sinuses|sinusitis)\b/i,
   sore_throat: /\b(throat|tonsils?|tonsillitis)\b/i,
   shingles: /\b(shingles|blisters?|blistering|rash)\b/i,
 };

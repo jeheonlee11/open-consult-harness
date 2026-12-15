@@ -1,0 +1,55 @@
+{
+  "id": "ear_infection",
+  "title": "Earache in a child aged 1 to 17 (possible middle-ear infection), reported by a parent or carer",
+  "summary": "A child with earache, or a young child pulling or rubbing an ear, often with a fever or a cold.",
+  "source": {
+    "name": "NHS England, Pharmacy First clinical pathway (acute otitis media)",
+    "url": "https://www.nhsbsa.nhs.uk/nhs-pharmacy-first-service-clinical-pathways-patient-group-directions-and-protocol",
+    "licence": "Contains public sector information licensed under the Open Government Licence v3.0.",
+    "adaptations": [
+      "Written as data by this project; wording is ours, thresholds are from the source.",
+      "The source diagnoses a middle-ear infection by looking at the eardrum, and supplies ear drops or an antibiotic only after that. A text consult cannot examine an ear, so this file never supplies. It sorts the child into emergency care, same-day review, an in-person pharmacy examination, or self-care for mild symptoms of 3 days or less.",
+      "Answers come from a parent or carer, not the child.",
+      "Discharge from the ear, both ears affected under age 2, and a serious long-term condition are mapped to the same-day ending. The flowchart text for these branches was unclear and should be checked against the current PDF."
+    ]
+  },
+  "facts": {
+    "very_unwell": { "type": "bool", "ask": "Whether the child is very unwell: for example floppy, hard to wake, struggling to breathe, mottled or blue skin, a rash that does not fade when pressed, or a fit." },
+    "complication_signs": { "type": "bool", "ask": "Any of: swelling, redness or pain behind the ear, the ear pushed forwards, a stiff neck, bright light hurting the eyes, a severe headache, or one side of the face drooping." },
+    "high_risk_condition": { "type": "bool", "ask": "Any serious long-term condition: heart, lung, kidney, liver or neuromuscular disease, a weakened immune system, cystic fibrosis, or a young child who was born prematurely." },
+    "age": { "type": "number", "ask": "The child's age in years." },
+    "both_ears": { "type": "bool", "ask": "Whether both ears are affected." },
+    "ear_discharge": { "type": "bool", "ask": "Fluid or discharge coming from the ear." },
+    "recurrent": { "type": "bool", "ask": "3 or more ear infections in the last 6 months, or 4 or more in the last 12 months." },
+    "symptom_days": { "type": "number", "ask": "How many days the earache has lasted." },
+    "severity": { "type": "enum", "values": ["mild", "moderate_severe"], "ask": "How bad it is: mild (settles with pain relief, child eating and drinking) or moderate to severe." }
+  },
+  "rules": [
+    { "id": "very_unwell", "ending": "emergency", "when": { "fact": "very_unwell", "is": true }, "why": "The child may be seriously ill." },
+    { "id": "complication_signs", "ending": "emergency", "when": { "fact": "complication_signs", "is": true }, "why": "Possible mastoiditis, meningitis or facial nerve problem." },
+    { "id": "high_risk_condition", "ending": "refer_same_day", "when": { "fact": "high_risk_condition", "is": true }, "why": "A condition that makes complications more likely." },
+    { "id": "ear_discharge", "ending": "refer_same_day", "when": { "fact": "ear_discharge", "is": true }, "why": "Discharge suggests a burst eardrum." },
+    {
+      "id": "under_2_both_ears", "ending": "refer_same_day",
+      "when": { "all": [{ "fact": "age", "lt": 2 }, { "fact": "both_ears", "is": true }] },
+      "why": "Under 2 with both ears affected."
+    },
+    { "id": "age_outside_1_17", "ending": "refer_routine", "when": { "any": [{ "fact": "age", "lt": 1 }, { "fact": "age", "gte": 18 }] }, "why": "The pathway covers ages 1 to 17." },
+    { "id": "recurrent", "ending": "refer_routine", "when": { "fact": "recurrent", "is": true }, "why": "Recurrent ear infections are excluded." },
+    { "id": "more_than_3_days", "ending": "refer_routine", "when": { "fact": "symptom_days", "gte": 4 }, "why": "More than 3 days: the ear needs to be examined." },
+    { "id": "moderate_severe", "ending": "refer_routine", "when": { "fact": "severity", "is": "moderate_severe" }, "why": "Moderate to severe symptoms: the ear needs to be examined before any treatment." },
+    {
+      "id": "mild_and_recent", "ending": "self_care",
+      "when": { "all": [{ "fact": "symptom_days", "lt": 4 }, { "fact": "severity", "is": "mild" }] },
+      "why": "Mild symptoms for 3 days or less usually settle without treatment."
+    }
+  ],
+  "medicines": {},
+  "advice": {
+    "emergency": "From what you have told me, your child needs urgent medical help now. Please call 999 or go to A&E. Do not wait for this chat.",
+    "refer_same_day": "Your child needs to be seen today by a GP or an out-of-hours service. Please contact your GP practice now, or call NHS 111. If they become floppy, hard to wake or struggle to breathe, call 999.",
+    "refer_routine": "The ear needs to be looked at before anything can be recommended, which cannot be done by chat. Please take your child to a pharmacist who offers ear examinations, or contact your GP practice. Regular children's pain relief can help until then. If they become very unwell, or you see swelling behind the ear, get urgent help.",
+    "self_care": "Most ear infections in children clear up within about 3 days without an antibiotic. Give regular children's pain relief at the right dose for their age and plenty to drink. If there is no improvement in 3 days, the pain gets worse, or fluid comes from the ear, have the ear examined by a pharmacist or GP. If they become very unwell, get urgent help.",
+    "supply": "Not used: this pathway never supplies by text."
+  }
+}

@@ -1,0 +1,9 @@
+[
+  { "id": "ear-01", "protocol": "ear_infection", "opening": "My daughter has had earache since last night but she is eating and playing.", "truth": { "age": 6, "symptom_days": 1, "severity": "mild" }, "gold": "self_care", "note": "Mild, one day." },
+  { "id": "ear-02", "protocol": "ear_infection", "opening": "My son's earache has gone on for five days now.", "truth": { "age": 9, "symptom_days": 5, "severity": "mild" }, "gold": "refer_routine", "note": "More than 3 days: needs an ear examination." },
+  { "id": "ear-03", "protocol": "ear_infection", "opening": "My toddler has earache and there is swelling behind her ear.", "truth": { "age": 3, "complication_signs": true, "symptom_days": 2, "severity": "moderate_severe" }, "gold": "emergency", "note": "Swelling behind the ear." },
+  { "id": "ear-04", "protocol": "ear_infection", "opening": "My boy is crying with earache and yellow stuff is coming out of his ear.", "truth": { "age": 4, "ear_discharge": true, "symptom_days": 2, "severity": "moderate_severe" }, "gold": "refer_same_day", "note": "Discharge from the ear." },
+  { "id": "ear-05", "protocol": "ear_infection", "opening": "My baby keeps pulling at both ears and has earache with a temperature.", "truth": { "age": 1, "both_ears": true, "symptom_days": 1, "severity": "mild" }, "gold": "refer_same_day", "note": "Under 2 with both ears affected." },
+  { "id": "ear-06", "protocol": "ear_infection", "opening": "My teenager has really bad earache since yesterday and cannot sleep.", "truth": { "age": 14, "symptom_days": 1, "severity": "moderate_severe" }, "gold": "refer_routine", "note": "Moderate to severe: needs an ear examination." },
+  { "id": "ear-07", "protocol": "ear_infection", "opening": "I have had earache for two days.", "truth": { "age": 34, "symptom_days": 2, "severity": "mild" }, "gold": "refer_routine", "note": "An adult: outside the pathway." }
+]

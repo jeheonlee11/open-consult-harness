@@ -65,6 +65,7 @@ export function validateProtocol(p: Protocol): void {
     if (r.medicine && !p.medicines[r.medicine]) fail(`rule ${r.id} names unknown medicine ${r.medicine}`);
   }
   for (const e of ENDINGS) if (!p.advice[e]) fail(`no advice text for ${e}`);
+  for (const r of p.rules) if (r.ending === 'supply' && !p.advice.supply.includes('{medicine}')) fail('supply advice must include {medicine}');
   evalAll(p, {}); // throws on a dangling ref
 }
 

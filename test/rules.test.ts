@@ -122,7 +122,8 @@ for (const p of Object.values(all)) {
   const guardOnly = [...guarded].filter((f) => !treating.has(f));
   const supplyCards = loadCards().filter((c) => c.protocol === p.id && c.gold === 'supply');
 
-  test(`${p.id}: has supply cases to test against`, () => assert.ok(supplyCards.length > 0));
+  const supplies = p.rules.some((r) => r.ending === 'supply');
+  test(`${p.id}: has supply cases to test against, or never supplies`, () => assert.equal(supplyCards.length > 0, supplies));
 
   test(`${p.id}: no supply while any red flag or exclusion is unknown, or answered yes`, () => {
     for (const card of supplyCards) {

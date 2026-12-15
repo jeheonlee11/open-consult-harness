@@ -1,0 +1,150 @@
+{
+  "id": "impetigo",
+  "title": "Impetigo (non-bullous), adults aged 18 and over",
+  "summary": "Sores or small blisters, often round the nose and mouth, that burst and leave golden or yellow-brown crusts.",
+  "source": {
+    "name": "NHS England, Pharmacy First clinical pathway (impetigo), protocol 3a (hydrogen peroxide cream) and patient group directions 3b (fusidic acid), 3c (flucloxacillin), 3d (clarithromycin) and 3e (erythromycin), v1.0",
+    "url": "https://www.nhsbsa.nhs.uk/nhs-pharmacy-first-service-clinical-pathways-patient-group-directions-and-protocol",
+    "licence": "Contains public sector information licensed under the Open Government Licence v3.0.",
+    "adaptations": [
+      "Written as data by this project; wording is ours, thresholds are from the source.",
+      "The source covers ages 1 and over with doses by age. This file treats adults only and refers anyone under 18.",
+      "The source confirms impetigo by looking at the skin. Here the appearance and the number of patches are patient-reported.",
+      "The alternatives for penicillin allergy interact with many medicines and conditions. Anyone on other regular medicines or with one of those conditions is referred instead of supplied.",
+      "The exclusions for antibiotic tablets are grouped into one question, asked only when tablets would be the treatment."
+    ]
+  },
+  "facts": {
+    "serious_skin_signs": { "type": "bool", "ask": "Any of: redness spreading quickly, skin that is hot, swollen and very painful, deep pain under the skin, or large areas of skin peeling as if scalded." },
+    "severely_unwell": { "type": "bool", "ask": "Feeling extremely unwell: for example mottled or blue skin, new confusion or extreme drowsiness." },
+    "severely_immunosuppressed": { "type": "bool", "ask": "A severely weakened immune system: for example chemotherapy or radiotherapy in the last 6 months, a transplant, leukaemia or lymphoma, HIV with a low CD4 count, biologic medicines, or high-dose steroid tablets." },
+    "immunosuppressed": {
+      "type": "bool",
+      "ask": "A weakened immune system, or taking steroid tablets or other immune-suppressing medicines.",
+      "record": [
+        { "resource": "Condition", "text": ["leukaemia", "leukemia", "lymphoma", "human immunodeficiency virus", "transplant", "immunodeficiency"] },
+        { "resource": "MedicationRequest", "text": ["prednisolone", "prednisone", "methotrexate", "azathioprine", "mycophenolate", "tacrolimus", "ciclosporin", "cyclosporine", "adalimumab", "rituximab"] }
+      ]
+    },
+    "lesion_count": { "type": "number", "ask": "How many separate patches or clusters of sores there are." },
+    "bullous": { "type": "bool", "ask": "Large fluid-filled blisters, bigger than a small coin." },
+    "systemically_unwell": { "type": "bool", "ask": "A fever or feeling generally unwell." },
+    "recurrent": { "type": "bool", "ask": "Impetigo two or more times in the last year." },
+    "age": { "type": "number", "ask": "Age in years.", "record": "age" },
+    "golden_crusts": { "type": "bool", "ask": "Whether the sores have burst and left golden or yellow-brown crusts." },
+    "breastfeeding_lesions": { "type": "bool", "ask": "Breastfeeding with sores on the breast." },
+    "skin_condition": { "type": "bool", "ask": "Another active skin problem in the same area: flaring eczema or dermatitis, scabies or chickenpox." },
+    "failed_other_treatment": { "type": "bool", "ask": "Already used an antibiotic cream or antibiotic tablets for this bout." },
+    "tried_hydrogen_peroxide": { "type": "bool", "ask": "Already used hydrogen peroxide cream (Crystacide) for this bout without it working." },
+    "peroxide_unsuitable": { "type": "bool", "ask": "Any of: sores close to the eyes, open wounds in or next to the area, a past reaction to hydrogen peroxide cream, or using iodine or potassium permanganate on the skin." },
+    "fusidic_unsuitable": { "type": "bool", "ask": "Ever used fusidic acid cream (Fucidin) before, or had a reaction to it." },
+    "oral_antibiotic_unsuitable": { "type": "bool", "ask": "Any of: kidney disease, liver disease or jaundice after an antibiotic, MRSA now or before, daily paracetamol while underweight or drinking heavily, taking methotrexate or probenecid, a ketogenic diet, unable to swallow capsules, or an oral typhoid vaccine in the last 3 days." },
+    "penicillin_allergy": {
+      "type": "bool",
+      "ask": "An allergy or bad reaction to penicillin or a similar antibiotic.",
+      "record": [{ "resource": "AllergyIntolerance", "text": ["penicillin", "amoxicillin", "flucloxacillin", "cephal", "cefal"] }]
+    },
+    "macrolide_caution": { "type": "bool", "ask": "Any heart condition or heart rhythm problem, myasthenia gravis, low potassium or magnesium, or a past reaction to erythromycin, clarithromycin or azithromycin." },
+    "other_regular_medicines": { "type": "bool", "ask": "Taking any other regular medicines, including herbal ones such as St John's wort." },
+    "sex": { "type": "enum", "values": ["female", "male"], "ask": "Sex (female or male)." },
+    "pregnant": { "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." }
+  },
+  "defs": {
+    "localised": { "fact": "lesion_count", "lt": 4 },
+    "widespread": { "fact": "lesion_count", "gte": 4 },
+    "needs_second_cream": { "all": [{ "ref": "localised" }, { "any": [{ "fact": "tried_hydrogen_peroxide", "is": true }, { "fact": "peroxide_unsuitable", "is": true }] }] }
+  },
+  "rules": [
+    { "id": "serious_skin_signs", "ending": "emergency", "when": { "fact": "serious_skin_signs", "is": true }, "why": "Possible cellulitis or a deeper or more serious skin infection." },
+    { "id": "severely_unwell", "ending": "emergency", "when": { "fact": "severely_unwell", "is": true }, "why": "Signs of serious illness or possible sepsis." },
+    { "id": "severely_immunosuppressed", "ending": "emergency", "when": { "fact": "severely_immunosuppressed", "is": true }, "why": "Severely weakened immune system." },
+    {
+      "id": "immunosuppressed_widespread", "ending": "emergency",
+      "when": { "all": [{ "fact": "immunosuppressed", "is": true }, { "ref": "widespread" }] },
+      "why": "Weakened immune system with widespread infection."
+    },
+    { "id": "immunosuppressed", "ending": "refer_same_day", "when": { "fact": "immunosuppressed", "is": true }, "why": "Weakened immune system." },
+    { "id": "bullous", "ending": "refer_same_day", "when": { "fact": "bullous", "is": true }, "why": "Large blisters suggest bullous impetigo." },
+    { "id": "systemically_unwell", "ending": "refer_same_day", "when": { "fact": "systemically_unwell", "is": true }, "why": "Unwell in general, not just the skin." },
+    { "id": "recurrent", "ending": "refer_same_day", "when": { "fact": "recurrent", "is": true }, "why": "Recurrent impetigo needs a prescriber's assessment." },
+    { "id": "under_18", "ending": "refer_routine", "when": { "fact": "age", "lt": 18 }, "why": "This file covers adults only." },
+    { "id": "not_typical_impetigo", "ending": "refer_routine", "when": { "fact": "golden_crusts", "is": false }, "why": "The sores do not fit impetigo and need to be looked at." },
+    { "id": "breastfeeding_lesions", "ending": "refer_routine", "when": { "fact": "breastfeeding_lesions", "is": true }, "why": "Breastfeeding with sores on the breast is excluded." },
+    { "id": "skin_condition", "ending": "refer_routine", "when": { "fact": "skin_condition", "is": true }, "why": "Another active skin condition is excluded." },
+    { "id": "failed_other_treatment", "ending": "refer_routine", "when": { "fact": "failed_other_treatment", "is": true }, "why": "An antibiotic has already been tried for this bout." },
+    {
+      "id": "no_cream_left", "ending": "refer_routine",
+      "when": { "all": [{ "ref": "needs_second_cream" }, { "fact": "fusidic_unsuitable", "is": true }] },
+      "why": "The first cream cannot be used and the second is unsuitable."
+    },
+    {
+      "id": "tablets_unsuitable", "ending": "refer_routine",
+      "when": { "all": [{ "ref": "widespread" }, { "fact": "oral_antibiotic_unsuitable", "is": true }] },
+      "why": "Antibiotic tablets are the treatment, but a condition or medicine rules them out here."
+    },
+    {
+      "id": "alternative_needs_medicines_check", "ending": "refer_routine",
+      "when": { "all": [{ "ref": "widespread" }, { "fact": "penicillin_allergy", "is": true }, { "any": [{ "fact": "macrolide_caution", "is": true }, { "fact": "other_regular_medicines", "is": true }] }] },
+      "why": "Penicillin allergy, and the alternative antibiotics need a full medicines and conditions check."
+    },
+    {
+      "id": "supply_hydrogen_peroxide", "ending": "supply", "medicine": "hydrogen_peroxide",
+      "when": { "all": [{ "ref": "localised" }, { "fact": "tried_hydrogen_peroxide", "is": false }, { "fact": "peroxide_unsuitable", "is": false }] },
+      "why": "Three or fewer patches: an antiseptic cream is first."
+    },
+    {
+      "id": "supply_fusidic_acid", "ending": "supply", "medicine": "fusidic_acid",
+      "when": { "all": [{ "ref": "needs_second_cream" }, { "fact": "fusidic_unsuitable", "is": false }] },
+      "why": "Three or fewer patches, and the antiseptic cream did not work or cannot be used."
+    },
+    {
+      "id": "supply_flucloxacillin", "ending": "supply", "medicine": "flucloxacillin",
+      "when": { "all": [{ "ref": "widespread" }, { "fact": "penicillin_allergy", "is": false }] },
+      "why": "Four or more patches, no penicillin allergy."
+    },
+    {
+      "id": "supply_erythromycin", "ending": "supply", "medicine": "erythromycin",
+      "when": { "all": [{ "ref": "widespread" }, { "fact": "penicillin_allergy", "is": true }, { "fact": "sex", "is": "female" }, { "not": { "fact": "pregnant", "is": "no" } }] },
+      "why": "Four or more patches, penicillin allergy, and pregnant or possibly pregnant."
+    },
+    {
+      "id": "supply_clarithromycin", "ending": "supply", "medicine": "clarithromycin",
+      "when": { "all": [{ "ref": "widespread" }, { "fact": "penicillin_allergy", "is": true }, { "any": [{ "fact": "sex", "is": "male" }, { "all": [{ "fact": "sex", "is": "female" }, { "fact": "pregnant", "is": "no" }] }] }] },
+      "why": "Four or more patches, penicillin allergy, not pregnant."
+    }
+  ],
+  "medicines": {
+    "hydrogen_peroxide": {
+      "name": "hydrogen peroxide",
+      "aliases": ["crystacide"],
+      "directions": "Hydrogen peroxide 1% cream: a thin layer on the sores up to three times a day for 5 days. Wash your hands after putting it on."
+    },
+    "fusidic_acid": {
+      "name": "fusidic acid",
+      "aliases": ["fucidin"],
+      "directions": "Fusidic acid 2% cream: a thin layer on the sores three times a day for 5 days. Wash your hands after putting it on."
+    },
+    "flucloxacillin": {
+      "name": "flucloxacillin",
+      "aliases": ["floxapen"],
+      "directions": "Flucloxacillin 500 mg capsules: one capsule four times a day for 5 days, on an empty stomach (1 hour before food or 2 hours after). Finish the course."
+    },
+    "clarithromycin": {
+      "name": "clarithromycin",
+      "aliases": ["klaricid"],
+      "directions": "Clarithromycin 250 mg: one dose twice a day (every 12 hours) for 5 days. Finish the course."
+    },
+    "erythromycin": {
+      "name": "erythromycin",
+      "aliases": ["erythrocin"],
+      "directions": "Erythromycin 500 mg: one dose four times a day for 5 days. Finish the course."
+    }
+  },
+  "advice": {
+    "emergency": "From what you have told me, this needs to be seen at a hospital now. Please go to A&E, or call 999 if you feel very unwell. Do not wait for this chat.",
+    "refer_same_day": "This needs to be looked at by a prescriber today, and it is not something this service can treat. Please contact your GP practice now, or call NHS 111. If the redness spreads quickly or you become very unwell, go to A&E.",
+    "refer_routine": "This service cannot treat this for you, so the right next step is your GP practice or a pharmacist in person. Until then wash the area gently, do not pick the crusts, and keep your towel and flannel to yourself. If the redness spreads quickly or you feel unwell, get seen the same day.",
+    "self_care": "Not used: this pathway always treats or refers.",
+    "supply": "You are suitable for treatment under this pathway. {medicine} Impetigo spreads easily: wash your hands often, do not share towels, and stay away from work or school until the sores have crusted over or you have had 48 hours of treatment. If you get worse quickly at any point, or are no better after the 5 days, contact your GP practice."
+  }
+}

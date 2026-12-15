@@ -31,9 +31,20 @@ Endings, most to least cautious: `emergency`, `refer_same_day`, `refer_routine`,
     npm run eval:offline  # case cards through the full turn handler, free
     CONSULT_STATE_SECRET=change-me-please-16 npm start
 
-## Status
+## Status and limits
 
-- Pathways (7): UTI, shingles, sore throat, sinusitis, infected insect bites, impetigo, and a triage-only file for a child's earache. Each file lists how it departs from its source.
-- Models: only free stand-ins so far (`src/models/mock.ts`). No real model has run this yet,
-  so nothing here says how well it works with one.
-- Sources and licences: see `NOTICE.md`.
+- Pathways (7): UTI, shingles, sore throat, sinusitis, infected insect bites, impetigo, and a
+  triage-only file for a child's earache. Each file lists how it departs from its source.
+- **No real model has run this yet.** Only free stand-ins exist so far (`src/models/mock.ts`),
+  with a scripted patient that answers in `fact=value` form. The offline numbers show that the
+  parts fit together and the code checks hold. They say nothing about how a real model performs.
+- The expected answer for each case card is what the published pathway says, not a clinician's
+  judgement. The cards were written for this project from the pathways.
+- Supply is for adults only; children are referred. The earache file never supplies, because
+  its source needs an ear examination.
+- The pathway files were written from the published documents and a few flowchart branches are
+  marked in the files as needing a second check against the source PDFs.
+- Not built yet: real model providers, a model-driven simulated patient, blind runs with a
+  repeat of the same build to measure noise.
+
+Sources and licences are in `NOTICE.md`.

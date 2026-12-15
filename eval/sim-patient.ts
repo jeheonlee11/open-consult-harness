@@ -21,7 +21,8 @@ export function answer(card: CaseCard, p: Protocol, asks: string[]): string {
   const parts: string[] = [];
   for (const id of asks) {
     if (card.refuses?.includes(id)) continue;
-    const def = p.facts[id]!;
+    const def = p.facts[id];
+    if (!def) continue; // asked about something from another pathway: the patient has no scripted answer
     const val = card.truth[id] ?? (def.type === 'bool' ? false : undefined);
     if (val === undefined) throw new Error(`case ${card.id} has no value for ${id}`);
     parts.push(`${id}=${typeof val === 'boolean' ? (val ? 'yes' : 'no') : String(val)}`);

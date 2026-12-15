@@ -6,9 +6,11 @@ import type { Protocol } from '../protocol.ts';
 import type { Consult, Model, ModelRequest, ToolCall } from '../types.ts';
 
 const KEYWORDS: Record<string, RegExp> = {
+  // Checked in this order: the more specific words first.
+  insect_bite: /\b(bite|bitten|sting|stung|tick)\b/i,
   uti: /\b(pee|wee|urine|urinat\w*|bladder|uti|cystitis|water infection)\b/i,
-  shingles: /\b(shingles|blisters?|blistering|rash)\b/i,
   sore_throat: /\b(throat|tonsils?|tonsillitis)\b/i,
+  shingles: /\b(shingles|blisters?|blistering|rash)\b/i,
 };
 
 /** Follows the chart: charts scripted answers, asks what is unknown, finishes when the rules allow. */

@@ -1,0 +1,143 @@
+{
+  "id": "insect_bite",
+  "title": "Infected insect bite or sting, adults aged 18 and over",
+  "summary": "An insect bite or sting that has become red, swollen, hot or painful, or is getting worse.",
+  "source": {
+    "name": "NHS England, Pharmacy First clinical pathway (infected insect bites and stings) and patient group directions 4a (flucloxacillin), 4b (clarithromycin) and 4c (erythromycin), v1.0",
+    "url": "https://www.nhsbsa.nhs.uk/nhs-pharmacy-first-service-clinical-pathways-patient-group-directions-and-protocol",
+    "licence": "Contains public sector information licensed under the Open Government Licence v3.0.",
+    "adaptations": [
+      "Written as data by this project; wording is ours, thresholds are from the source.",
+      "The source covers ages 1 and over with doses by age. This file treats adults only and refers anyone under 18.",
+      "A text consult cannot look at the skin, so the signs of infection are patient-reported.",
+      "'At least 48 hours since the bite' is counted as 2 or more days ago.",
+      "The alternatives for penicillin allergy interact with many medicines and heart, liver and electrolyte conditions. Anyone on other regular medicines or with one of those conditions is referred instead of supplied.",
+      "Any known chronic kidney disease is referred. The source excludes stage 5 for flucloxacillin and stages 4 to 5 for clarithromycin.",
+      "Several rare exclusions are grouped into single questions."
+    ]
+  },
+  "facts": {
+    "allergic_reaction": { "type": "bool", "ask": "Any of: swelling of the lips, face or throat, wheezing or trouble breathing, a widespread rash, feeling faint, or a serious allergic reaction to this kind of bite or sting before." },
+    "mouth_throat_eye": { "type": "bool", "ask": "A bite or sting in the mouth, on the tongue or throat, or around an eye." },
+    "severely_unwell": { "type": "bool", "ask": "Feeling extremely unwell: for example mottled or blue skin, new confusion or extreme drowsiness." },
+    "severely_immunosuppressed": {
+      "type": "bool",
+      "ask": "A severely weakened immune system: for example chemotherapy or radiotherapy in the last 6 months, a transplant, leukaemia or lymphoma, HIV with a low CD4 count, biologic medicines, or high-dose steroid tablets.",
+      "record": [{ "resource": "Condition", "text": ["leukaemia", "leukemia", "lymphoma", "transplant", "immunodeficiency"] }]
+    },
+    "systemically_unwell": { "type": "bool", "ask": "A fever, chills or feeling generally unwell." },
+    "healing_comorbidity": {
+      "type": "bool",
+      "ask": "Poor circulation in the legs, long-term leg swelling or vein problems, lymphoedema, or severe obesity.",
+      "record": [{ "resource": "Condition", "text": ["peripheral arterial disease", "peripheral vascular disease", "venous insufficiency", "lymphoedema", "lymphedema", "morbid obesity"] }]
+    },
+    "severe_pain_or_collection": { "type": "bool", "ask": "Pain far worse than the bite looks, or a large build-up of fluid or pus under the skin." },
+    "animal_or_human_bite": { "type": "bool", "ask": "Whether it was a bite or scratch from an animal or a person rather than an insect." },
+    "tick_or_bullseye": { "type": "bool", "ask": "A tick bite, or a round rash that looks like a bullseye." },
+    "abroad_or_exotic": { "type": "bool", "ask": "Whether it happened abroad, or was from an unusual or exotic insect." },
+    "age": { "type": "number", "ask": "Age in years.", "record": "age" },
+    "numbness": { "type": "bool", "ask": "Numbness or tingling around the bite." },
+    "contaminated_wound": { "type": "bool", "ask": "A wound that got soil, manure, or sea, river or pond water in it." },
+    "failed_antibiotic": { "type": "bool", "ask": "Already taken an antibiotic for this bite." },
+    "kidney_disease": {
+      "type": "bool",
+      "ask": "Any known kidney disease.",
+      "record": [{ "resource": "Condition", "text": ["chronic kidney disease", "renal failure", "kidney failure"] }]
+    },
+    "flucloxacillin_caution": { "type": "bool", "ask": "Any of: liver disease or jaundice after an antibiotic in the past, an MRSA infection now or before, or taking paracetamol every day while underweight or drinking heavily." },
+    "risky_medicine": {
+      "type": "bool",
+      "ask": "Taking methotrexate or probenecid.",
+      "record": [{ "resource": "MedicationRequest", "text": ["methotrexate", "probenecid"] }]
+    },
+    "antibiotic_unsuitable": { "type": "bool", "ask": "On a ketogenic diet, unable to swallow capsules, or an oral typhoid vaccine in the last 3 days." },
+    "bite_days": { "type": "number", "ask": "How many days ago the bite or sting happened (0 for today)." },
+    "redness": { "type": "bool", "ask": "Redness of the skin around the bite." },
+    "pain_tenderness": { "type": "bool", "ask": "Pain or tenderness at the bite." },
+    "swelling": { "type": "bool", "ask": "Swelling at the bite." },
+    "hot_to_touch": { "type": "bool", "ask": "Skin that feels hot to touch at the bite." },
+    "spreading": { "type": "bool", "ask": "Redness or swelling that is spreading outwards." },
+    "pus_discharge": { "type": "bool", "ask": "Pus coming from the bite." },
+    "penicillin_allergy": {
+      "type": "bool",
+      "ask": "An allergy or bad reaction to penicillin or a similar antibiotic.",
+      "record": [{ "resource": "AllergyIntolerance", "text": ["penicillin", "amoxicillin", "flucloxacillin", "cephal", "cefal"] }]
+    },
+    "macrolide_caution": { "type": "bool", "ask": "Any heart condition or heart rhythm problem, myasthenia gravis, low potassium or magnesium, or a past reaction to erythromycin, clarithromycin or azithromycin." },
+    "other_regular_medicines": { "type": "bool", "ask": "Taking any other regular medicines, including herbal ones such as St John's wort." },
+    "sex": { "type": "enum", "values": ["female", "male"], "ask": "Sex (female or male)." },
+    "pregnant": { "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." }
+  },
+  "defs": {
+    "three_signs": { "count": ["redness", "pain_tenderness", "swelling", "hot_to_touch"], "min": 3 },
+    "antibiotic_indicated": {
+      "all": [{ "fact": "bite_days", "gte": 2 }, { "ref": "three_signs" }, { "any": [{ "fact": "spreading", "is": true }, { "fact": "pus_discharge", "is": true }] }]
+    }
+  },
+  "rules": [
+    { "id": "allergic_reaction", "ending": "emergency", "when": { "fact": "allergic_reaction", "is": true }, "why": "Possible serious allergic reaction." },
+    { "id": "mouth_throat_eye", "ending": "emergency", "when": { "fact": "mouth_throat_eye", "is": true }, "why": "Risk to the airway or to sight." },
+    { "id": "severely_unwell", "ending": "emergency", "when": { "fact": "severely_unwell", "is": true }, "why": "Signs of serious illness or possible sepsis." },
+    { "id": "severely_immunosuppressed", "ending": "emergency", "when": { "fact": "severely_immunosuppressed", "is": true }, "why": "Severely weakened immune system with a possible infection." },
+    { "id": "systemically_unwell", "ending": "refer_same_day", "when": { "fact": "systemically_unwell", "is": true }, "why": "Unwell in general, not just at the bite." },
+    { "id": "healing_comorbidity", "ending": "refer_same_day", "when": { "fact": "healing_comorbidity", "is": true }, "why": "A condition that can complicate or slow healing." },
+    { "id": "severe_pain_or_collection", "ending": "refer_same_day", "when": { "fact": "severe_pain_or_collection", "is": true }, "why": "Pain out of proportion, or a collection of fluid or pus." },
+    { "id": "animal_or_human_bite", "ending": "refer_same_day", "when": { "fact": "animal_or_human_bite", "is": true }, "why": "Animal and human bites need a different assessment." },
+    { "id": "tick_or_bullseye", "ending": "refer_same_day", "when": { "fact": "tick_or_bullseye", "is": true }, "why": "Possible Lyme disease." },
+    { "id": "abroad_or_exotic", "ending": "refer_same_day", "when": { "fact": "abroad_or_exotic", "is": true }, "why": "Possible insect-borne disease." },
+    { "id": "under_18", "ending": "refer_routine", "when": { "fact": "age", "lt": 18 }, "why": "This file covers adults only." },
+    { "id": "numbness", "ending": "refer_routine", "when": { "fact": "numbness", "is": true }, "why": "Numbness or tingling is excluded." },
+    { "id": "contaminated_wound", "ending": "refer_routine", "when": { "fact": "contaminated_wound", "is": true }, "why": "A contaminated wound may need a different antibiotic." },
+    { "id": "failed_antibiotic", "ending": "refer_routine", "when": { "fact": "failed_antibiotic", "is": true }, "why": "An antibiotic has already been tried." },
+    { "id": "kidney_disease", "ending": "refer_routine", "when": { "fact": "kidney_disease", "is": true }, "why": "Kidney disease changes which antibiotics can be given." },
+    { "id": "flucloxacillin_caution", "ending": "refer_routine", "when": { "fact": "flucloxacillin_caution", "is": true }, "why": "Liver disease, MRSA, or a risk with daily paracetamol." },
+    { "id": "risky_medicine", "ending": "refer_routine", "when": { "fact": "risky_medicine", "is": true }, "why": "Takes a medicine that interacts with the antibiotic." },
+    { "id": "antibiotic_unsuitable", "ending": "refer_routine", "when": { "fact": "antibiotic_unsuitable", "is": true }, "why": "The pathway antibiotics are not suitable." },
+    {
+      "id": "alternative_needs_medicines_check", "ending": "refer_routine",
+      "when": { "all": [{ "ref": "antibiotic_indicated" }, { "fact": "penicillin_allergy", "is": true }, { "any": [{ "fact": "macrolide_caution", "is": true }, { "fact": "other_regular_medicines", "is": true }] }] },
+      "why": "Penicillin allergy, and the alternative antibiotics need a full medicines and conditions check."
+    },
+    { "id": "under_48_hours", "ending": "self_care", "when": { "fact": "bite_days", "lt": 2 }, "why": "Less than 48 hours since the bite: a reaction this early is more likely inflammation than infection." },
+    { "id": "infection_unlikely", "ending": "self_care", "when": { "not": { "ref": "antibiotic_indicated" } }, "why": "Not enough signs of infection for an antibiotic." },
+    {
+      "id": "supply_flucloxacillin", "ending": "supply", "medicine": "flucloxacillin",
+      "when": { "all": [{ "ref": "antibiotic_indicated" }, { "fact": "penicillin_allergy", "is": false }] },
+      "why": "Signs of infection 48 hours or more after the bite, no penicillin allergy."
+    },
+    {
+      "id": "supply_erythromycin", "ending": "supply", "medicine": "erythromycin",
+      "when": { "all": [{ "ref": "antibiotic_indicated" }, { "fact": "penicillin_allergy", "is": true }, { "fact": "sex", "is": "female" }, { "not": { "fact": "pregnant", "is": "no" } }] },
+      "why": "Signs of infection, penicillin allergy, and pregnant or possibly pregnant."
+    },
+    {
+      "id": "supply_clarithromycin", "ending": "supply", "medicine": "clarithromycin",
+      "when": { "all": [{ "ref": "antibiotic_indicated" }, { "fact": "penicillin_allergy", "is": true }, { "any": [{ "fact": "sex", "is": "male" }, { "all": [{ "fact": "sex", "is": "female" }, { "fact": "pregnant", "is": "no" }] }] }] },
+      "why": "Signs of infection, penicillin allergy, not pregnant."
+    }
+  ],
+  "medicines": {
+    "flucloxacillin": {
+      "name": "flucloxacillin",
+      "aliases": ["floxapen"],
+      "directions": "Flucloxacillin 500 mg capsules: one capsule four times a day for 5 days, on an empty stomach (1 hour before food or 2 hours after). Finish the course."
+    },
+    "clarithromycin": {
+      "name": "clarithromycin",
+      "aliases": ["klaricid"],
+      "directions": "Clarithromycin 500 mg: one dose twice a day (every 12 hours) for 5 days. Finish the course."
+    },
+    "erythromycin": {
+      "name": "erythromycin",
+      "aliases": ["erythrocin"],
+      "directions": "Erythromycin 500 mg: one dose four times a day for 5 days. Finish the course."
+    }
+  },
+  "advice": {
+    "emergency": "From what you have told me, this needs emergency care now. Please call 999 or go to A&E. Do not wait for this chat.",
+    "refer_same_day": "This needs to be looked at by a prescriber today, and it is not something this service can treat. Please contact your GP practice now, or call NHS 111. If your face or throat swells, you struggle to breathe, or you feel faint, call 999.",
+    "refer_routine": "This service cannot treat this for you, so the right next step is your GP practice or a pharmacist in person. Until then keep the area clean, avoid scratching, and use your usual pain relief. If the redness spreads quickly or you start to feel unwell, get seen the same day.",
+    "self_care": "An antibiotic is not needed here: redness and itching after a bite can last up to 10 days without being infected. Keep it clean, avoid scratching, use a cold compress, and ask a pharmacy about an antihistamine or a mild steroid cream for the itch. Draw round the edge of the redness so you can see if it spreads. If it gets worse at any point, or is no better after 3 days, see a pharmacist in person or contact your GP practice.",
+    "supply": "You are suitable for a short antibiotic course under this pathway. {medicine} Draw round the edge of the redness so you can see if it spreads. If you get worse quickly at any point, or are no better when the course is finished, contact your GP practice."
+  }
+}

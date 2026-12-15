@@ -13,7 +13,7 @@
   header span { color:var(--soft); font-size:13px; }
   main { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; padding:16px 20px; max-width:1200px; margin:0 auto; }
   @media (max-width:800px) { main { grid-template-columns:1fr; } }
-  section { background:var(--card); border:1px solid var(--line); border-radius:10px; display:flex; flex-direction:column; min-height:70vh; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; display:flex; flex-direction:column; height:calc(100vh - 110px); min-height:420px; }
   h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--soft); margin:0; padding:10px 14px; border-bottom:1px solid var(--line); }
   #log { flex:1; overflow:auto; padding:14px; display:flex; flex-direction:column; gap:8px; }
   .m { max-width:85%; padding:8px 12px; border-radius:12px; white-space:pre-wrap; }
@@ -59,7 +59,7 @@
 const $ = (id) => document.getElementById(id);
 let state, conversation = crypto.randomUUID();
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
-function bubble(cls, text) { const d = document.createElement('div'); d.className = 'm ' + cls; d.textContent = text; $('log').append(d); d.scrollIntoView(); }
+function bubble(cls, text) { const d = document.createElement('div'); d.className = 'm ' + cls; d.textContent = text; $('log').append(d); $('log').scrollTop = $('log').scrollHeight; }
 function chart(token) {
   try { return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(token.split('.')[0].replace(/-/g,'+').replace(/_/g,'/')), (c) => c.charCodeAt(0)))); } catch { return null; }
 }

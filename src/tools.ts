@@ -1,6 +1,7 @@
 // The tools the agent model may call. Each call is checked by code and either
 // changes the chart or is refused with a reason the model can act on.
 import { quoteTurn, replyProblems, wordCount, norm } from './checks.ts';
+import { pathwayText, statements, unsupportedClaims } from './claims.ts';
 import { chartVerdict, factDef, own, type FactDef, type Protocol, type Verdict } from './protocol.ts';
 import { factsFromRecord, type RecordStore } from './records.ts';
 import { ENDINGS, type Consult, type Ending, type FactValue, type Model, type ToolSpec, type TraceStep } from './types.ts';
@@ -34,6 +35,10 @@ export interface ToolContext {
   today: Date;
   /** Model for the second check on risk-clearing answers. */
   checker: Model;
+  /** Model for the claim check on mid-consult replies. */
+  claims: Model;
+  /** Pathway notes for the active pathway, the text a reply's statements are checked against. */
+  notes?: string;
   /** `chart_only` while a safety question is open: the agent may chart, but code sends the message. */
   mode: 'normal' | 'chart_only';
   trace: TraceStep[];
@@ -205,7 +210,7 @@ async function recordFacts(ctx: ToolContext, args: Record<string, unknown>): Pro
   return { ok: accepted.length > 0, msg };
 }
 
-function say(ctx: ToolContext, args: Record<string, unknown>): ToolOutcome {
+async function say(ctx: ToolContext, args: Record<string, unknown>): Promise<ToolOutcome> {
   const c = ctx.consult;
   const p = protocolOf(ctx);
   const text = String(args.text ?? '');
@@ -228,6 +233,15 @@ function say(ctx: ToolContext, args: Record<string, unknown>): ToolOutcome {
     }
   }
   if (problems.length) return { ok: false, msg: `Message not sent: ${problems.join('; ')}.` };
+  // Statements (not questions) are compared with the pathway text before they go out.
+  if (statements(text).length) {
+    const res = await unsupportedClaims(ctx.claims, text, pathwayText(p, ctx.notes, Object.values(ctx.protocols)));
+    ctx.trace.push({ kind: 'check', name: ctx.claims.name, ok: res.ok && res.unsupported.length === 0, msg: res.ok ? (res.unsupported.length ? `not in the pathway: ${res.unsupported.join(' | ')}` : 'claims supported') : res.error });
+    if (!res.ok) return { ok: false, msg: 'Message not sent: the claim check could not run. Send only your questions, without statements.' };
+    if (res.unsupported.length) {
+      return { ok: false, msg: `Message not sent: the pathway does not say this: "${res.unsupported.join('" / "')}". Leave it out, or say that the pharmacist or the closing message will cover it.` };
+    }
+  }
   for (const id of asks) {
     c.asked[id] = (c.asked[id] ?? 0) + 1;
     c.askedAt[id] = c.turn;

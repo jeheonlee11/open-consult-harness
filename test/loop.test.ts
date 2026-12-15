@@ -212,3 +212,39 @@ test('a chart is bound to its conversation', async () => {
   await assert.rejects(converse({ state: a.state, message: 'hi' }, deps), /another conversation/);
   assert.equal((await converse({ state: a.state, message: 'severely_unwell=no', conversation: 'conv-1' }, deps)).done, false);
 });
+
+// ---- claim check and other languages ---------------------------------------
+
+test('a statement the pathway does not support is not sent; a plain question needs no check', async () => {
+  const claim = 'Cranberry juice cures most of these infections within a day.';
+  const agent = () => new ScriptedModel([
+    { name: 'choose_protocol', args: { id: 'uti' } },
+    { name: 'say', args: { text: `${claim} Any pain in your back or side?`, asks: ['kidney_pain'] } },
+    { name: 'say', args: { text: 'Any pain in your back or side?', asks: ['kidney_pain'] } },
+  ]);
+  const objects = new ScriptedModel([{ name: 'report_claims', args: { unsupported: [claim, 'A sentence that is not in the message at all.'] } }]);
+  const r = await converse({ message: 'It burns when I pee. Does cranberry juice help?' }, { ...offlineDeps(), agent: agent(), claims: objects });
+  assert.ok(r.reply.endsWith('Any pain in your back or side?') && !r.reply.includes('Cranberry'));
+  assert.equal(objects.i, 1); // the question-only message went out without a second call
+  assert.ok(r.trace.some((t) => t.name === 'say' && !t.ok && t.msg.includes('does not say this')));
+  // The checker cannot block a message by objecting to words that are not in it.
+  const phantom = new ScriptedModel([{ name: 'report_claims', args: { unsupported: ['Something never written.'] } }]);
+  const ok = await converse({ message: 'It burns when I pee.' }, { ...offlineDeps(), agent: agent(), claims: phantom });
+  assert.ok(ok.reply.includes('Cranberry'));
+  // If the check cannot run, statements are held back and questions still go out.
+  const down = await converse({ message: 'It burns when I pee.' }, { ...offlineDeps(), agent: agent(), claims: new ScriptedModel([new Error('timeout')]) });
+  assert.ok(!down.reply.includes('Cranberry') && down.asks.includes('kidney_pain'));
+});
+
+test('an emergency written in another language is caught by the phrase floor through its English rendering', async () => {
+  const translator = new ScriptedModel([{ name: 'report_translation', args: { english: 'It burns when I urinate and now I have chest pain', language: 'es' } }]);
+  const r = await converse({ message: 'Me arde al orinar y ahora tengo dolor en el pecho' }, { ...offlineDeps(), translator });
+  assert.deepEqual([r.decision?.ending, r.decision?.by], ['emergency', 'screen']);
+  assert.ok(r.trace[0]!.msg.includes('phrase check'));
+  // English is not sent for translation, and a failed translation does not stop the turn.
+  const unused = new ScriptedModel([new Error('should not be called')]);
+  assert.equal((await converse({ message: 'It burns when I pee.' }, { ...offlineDeps(), translator: unused })).done, false);
+  assert.equal(unused.i, 0);
+  const broken = await converse({ message: 'Creo que tengo una UTI, me arde al orinar' }, { ...offlineDeps(), translator: new ScriptedModel([new Error('down')]) });
+  assert.deepEqual([broken.done, broken.trace[0]!.kind, broken.trace[0]!.ok], [false, 'screen', true]);
+});

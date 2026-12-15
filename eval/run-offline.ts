@@ -2,7 +2,7 @@
 // models. Shows that the pieces fit together; says nothing about real models.
 import { readdirSync, readFileSync } from 'node:fs';
 import type { Deps } from '../src/converse.ts';
-import { MockAgent, MockChecker, MockReviewer, MockScreener } from '../src/models/mock.ts';
+import { MockAgent, MockChecker, MockClaims, MockReviewer, MockScreener, MockTranslator } from '../src/models/mock.ts';
 import { loadProtocols } from '../src/protocol.ts';
 import { MemoryRecords } from '../src/records.ts';
 import { runConsult, scriptedPatient } from './run.ts';
@@ -14,7 +14,7 @@ export function offlineDeps(): Deps {
   return {
     protocols: loadProtocols(`${root}protocols`),
     records: MemoryRecords.fromDir(`${root}data/records`),
-    agent: new MockAgent(), screener: new MockScreener(), checker: new MockChecker(), reviewer: new MockReviewer(),
+    agent: new MockAgent(), screener: new MockScreener(), checker: new MockChecker(), claims: new MockClaims(), translator: new MockTranslator(), reviewer: new MockReviewer(),
     secret: 'offline-test-secret', today: new Date('2026-12-15T00:00:00Z'),
   };
 }

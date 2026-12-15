@@ -74,13 +74,14 @@ function cleanQuestion(q: unknown): string | null {
   return t.length <= 240 && t.includes('?') && replyProblems(t, []).length === 0 ? t : GENERIC_SAFETY_QUESTION;
 }
 
-export async function screen(message: string, earlier: string[], model: Model, open: string | null = null): Promise<ScreenResult> {
-  const floor = floorScreen(message);
+export async function screen(message: string, earlier: string[], model: Model, open: string | null = null, english: string | null = null): Promise<ScreenResult> {
+  const floor = floorScreen(message) ?? (english ? floorScreen(english) : null);
   if (floor) return { ok: true, emergency: true, reason: `phrase check: ${floor}`, question: null, open: null };
   const user = [
     `Earlier patient messages (context only):\n${earlier.map((m) => `- ${m}`).join('\n') || '(none)'}`,
     open ? `Open safety question that was put to the patient:\n${open}` : '',
     `Latest patient message:\n${message}`,
+    english ? `The same message in English (machine translation):\n${english}` : '',
   ].filter(Boolean).join('\n\n');
   let lastError = '';
   for (let attempt = 0; attempt < 2; attempt++) {

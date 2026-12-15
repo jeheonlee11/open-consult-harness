@@ -83,6 +83,22 @@ export class MockChecker implements Model {
   }
 }
 
+/** Finds nothing to object to. */
+export class MockClaims implements Model {
+  name = 'mock-claims';
+  async call(): Promise<ToolCall> {
+    return { name: 'report_claims', args: { unsupported: [] } };
+  }
+}
+
+/** Hands the message back unchanged, which the caller treats as "no translation". */
+export class MockTranslator implements Model {
+  name = 'mock-translator';
+  async call(req: ModelRequest): Promise<ToolCall> {
+    return { name: 'report_translation', args: { english: (req.view as { message: string }).message } };
+  }
+}
+
 /** Applies each pathway rule to the chart it is shown. */
 export class MockReviewer implements Model {
   name = 'mock-reviewer';

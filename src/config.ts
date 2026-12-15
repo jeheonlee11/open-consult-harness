@@ -1,7 +1,8 @@
 // Builds the running harness from environment variables. With nothing set it
 // uses the free stand-in models, so the server and the tests run offline.
 //
-//   AGENT_MODEL, SCREEN_MODEL, VERIFY_MODEL, REVIEW_MODEL   "provider/model" or "mock"
+//   AGENT_MODEL, SCREEN_MODEL, REVIEW_MODEL                 "provider/model" or "mock"
+//   VERIFY_MODEL, CLAIMS_MODEL, TRANSLATE_MODEL             the small checks; they follow SCREEN_MODEL when not set
 //   OPENAI_API_KEY, GEMINI_API_KEY                           keys for the providers in use
 //   <ROLE>_TIMEOUT_MS, <ROLE>_MAX_TOKENS, <ROLE>_EFFORT      per-job limits
 //   REVIEW_HEDGE_MS      start an identical second review call after this long (0 = off)
@@ -12,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import type { Deps } from './converse.ts';
 import { PROVIDERS, chatModel } from './models/chat.ts';
 import { Meter, type Prices } from './models/meter.ts';
-import { MockAgent, MockChecker, MockReviewer, MockScreener } from './models/mock.ts';
+import { MockAgent, MockChecker, MockClaims, MockReviewer, MockScreener, MockTranslator } from './models/mock.ts';
 import { hedged } from './models/util.ts';
 import { loadProtocols } from './protocol.ts';
 import { MemoryRecords } from './records.ts';
@@ -20,7 +21,7 @@ import { loadNotes } from './skills.ts';
 import type { Model } from './types.ts';
 
 type Env = Record<string, string | undefined>;
-const ROLES = { AGENT: [60_000, 4000], SCREEN: [20_000, 1500], VERIFY: [20_000, 1500], REVIEW: [60_000, 6000] } as const;
+const ROLES = { AGENT: [60_000, 4000], SCREEN: [20_000, 1500], VERIFY: [20_000, 1500], CLAIMS: [20_000, 1500], TRANSLATE: [20_000, 1500], REVIEW: [60_000, 6000] } as const;
 export type Role = keyof typeof ROLES;
 
 export function realModel(role: string, id: string, env: Env, meter: Meter, defaults: readonly [number, number] = [60_000, 4000]): Model {
@@ -48,8 +49,13 @@ export function parsePrices(env: Env): Prices {
 
 export function build(root: string, env: Env = process.env) {
   const meter = new Meter(parsePrices(env));
-  const mocks: Record<Role, () => Model> = { AGENT: () => new MockAgent(), SCREEN: () => new MockScreener(), VERIFY: () => new MockChecker(), REVIEW: () => new MockReviewer() };
-  const ids = Object.fromEntries((Object.keys(ROLES) as Role[]).map((r) => [r, env[`${r}_MODEL`] ?? 'mock'])) as Record<Role, string>;
+  const mocks: Record<Role, () => Model> = {
+    AGENT: () => new MockAgent(), SCREEN: () => new MockScreener(), VERIFY: () => new MockChecker(),
+    CLAIMS: () => new MockClaims(), TRANSLATE: () => new MockTranslator(), REVIEW: () => new MockReviewer(),
+  };
+  // The three small checks follow SCREEN_MODEL unless they are set on their own.
+  const fallback = (r: Role): string | undefined => (r === 'VERIFY' || r === 'CLAIMS' || r === 'TRANSLATE' ? env.SCREEN_MODEL : undefined);
+  const ids = Object.fromEntries((Object.keys(ROLES) as Role[]).map((r) => [r, env[`${r}_MODEL`] ?? fallback(r) ?? 'mock'])) as Record<Role, string>;
   const model = (r: Role): Model => (ids[r] === 'mock' ? mocks[r]() : realModel(r, ids[r], env, meter, ROLES[r]));
   const hedgeMs = Number(env.REVIEW_HEDGE_MS ?? 20_000);
   const reviewer = ids.REVIEW !== 'mock' && hedgeMs > 0 ? hedged(model('REVIEW'), hedgeMs) : model('REVIEW');
@@ -58,7 +64,7 @@ export function build(root: string, env: Env = process.env) {
   const deps: Deps = {
     protocols: loadProtocols(`${root}protocols`),
     records: MemoryRecords.fromDir(`${root}data/records`),
-    agent: model('AGENT'), screener: model('SCREEN'), checker: model('VERIFY'), reviewer,
+    agent: model('AGENT'), screener: model('SCREEN'), checker: model('VERIFY'), claims: model('CLAIMS'), translator: model('TRANSLATE'), reviewer,
     secret, notes: (id) => notes[id],
   };
   const warnings: string[] = [];
@@ -68,6 +74,6 @@ export function build(root: string, env: Env = process.env) {
   if (Object.values(ids).some((id) => id !== 'mock') && Object.values(ids).some((id) => id === 'mock')) {
     warnings.push('Some jobs use real models and some use stand-ins. Results from a mixed setup mean little.');
   }
-  const models = { agent: ids.AGENT, screen: ids.SCREEN, verify: ids.VERIFY, review: ids.REVIEW, toolFormat: env.TOOL_FORMAT === 'json' ? 'json' : 'tools', reviewHedgeMs: hedgeMs };
+  const models = { agent: ids.AGENT, screen: ids.SCREEN, verify: ids.VERIFY, claims: ids.CLAIMS, translate: ids.TRANSLATE, review: ids.REVIEW, toolFormat: env.TOOL_FORMAT === 'json' ? 'json' : 'tools', reviewHedgeMs: hedgeMs };
   return { deps, meter, models, warnings };
 }

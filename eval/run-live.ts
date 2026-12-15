@@ -49,14 +49,14 @@ export async function runLive(o: LiveOptions) {
     patientFor = () => scriptedPatient;
     used.patient = 'scripted';
   } else {
-    if (Object.values(models).includes('mock')) throw new Error('A live run needs AGENT_MODEL, SCREEN_MODEL, VERIFY_MODEL and REVIEW_MODEL set to real models. Use --dry for the free plumbing check.');
+    if (Object.values(models).includes('mock')) throw new Error('A live run needs AGENT_MODEL, SCREEN_MODEL and REVIEW_MODEL set to real models. Use --dry for the free plumbing check.');
     const id = env.PATIENT_MODEL;
     if (!id) throw new Error('Set PATIENT_MODEL (provider/model) for the simulated patient.');
     const patientModel = realModel('PATIENT', id, env, meter, [45_000, 1500]);
     patientFor = (style) => modelPatient(patientModel, style);
     used.patient = id;
     if (o.maxUsd !== null) {
-      const missing = [...new Set([models.agent, models.screen, models.verify, models.review, id])].filter((m) => !meter.prices[m]);
+      const missing = [...new Set([models.agent, models.screen, models.verify, models.claims, models.translate, models.review, id])].filter((m) => !meter.prices[m]);
       if (missing.length) throw new Error(`--max-usd needs a price for every model. Missing in MODEL_PRICES: ${missing.join(', ')}`);
     }
   }

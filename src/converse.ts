@@ -7,6 +7,7 @@
 import { chartVerdict, factDef, own, type Protocol } from './protocol.ts';
 import { AGENT_SYSTEM, renderAgentUser, type AgentView } from './prompt.ts';
 import type { RecordStore } from './records.ts';
+import { toEnglish } from './language.ts';
 import { screen } from './screen.ts';
 import { settle } from './settle.ts';
 import { newConsult, open, seal } from './state.ts';
@@ -20,6 +21,10 @@ export interface Deps {
   screener: Model;
   /** Second check on answers that clear a risk. */
   checker: Model;
+  /** Claim check on mid-consult replies. */
+  claims: Model;
+  /** Renders non-English messages into English for the phrase floor. */
+  translator: Model;
   reviewer: Model;
   secret: string;
   limits?: Partial<Limits>;
@@ -82,7 +87,8 @@ export async function converse(input: TurnInput, deps: Deps): Promise<TurnResult
 
   // 1. Emergency screen. A failed screen leaves the consult exactly as it was.
   const earlier = c.transcript.filter((m) => m.role === 'patient').map((m) => m.text);
-  const s = await screen(message, earlier, deps.screener, c.safety?.question ?? null);
+  const english = await toEnglish(message, deps.translator);
+  const s = await screen(message, earlier, deps.screener, c.safety?.question ?? null, english);
   if (!s.ok) {
     trace.push({ kind: 'screen', name: deps.screener.name, ok: false, msg: s.error });
     return { reply: TEXT.screenDown, state: before ?? seal(c, deps.secret), done: false, decision: null, asks: c.lastAsks, safetyQuestion: false, trace };
@@ -131,7 +137,7 @@ export async function converse(input: TurnInput, deps: Deps): Promise<TurnResult
   // 3. Agent loop. The model picks each step; code checks it.
   const ctx: ToolContext = {
     consult: c, protocols: deps.protocols, records: deps.records, limits, today: deps.today ?? new Date(),
-    checker: deps.checker, mode: c.safety ? 'chart_only' : 'normal', trace,
+    checker: deps.checker, claims: deps.claims, mode: c.safety ? 'chart_only' : 'normal', trace,
   };
   /** Ends the consult, or sends the reviewer's open items back to the patient. */
   const finishWith = async (first: Finish): Promise<TurnResult> => {
@@ -153,10 +159,11 @@ export async function converse(input: TurnInput, deps: Deps): Promise<TurnResult
 
   const steps: AgentView['steps'] = [];
   for (let i = 0; i < limits.maxSteps; i++) {
+    ctx.notes = c.protocol ? deps.notes?.(c.protocol) : undefined;
     const view: AgentView = {
       consult: c, protocol: protocol() ?? null, verdict: verdictOf(ctx), steps, limits, mode: ctx.mode,
       protocols: Object.values(deps.protocols).map((p) => ({ id: p.id, title: p.title, summary: p.summary })),
-      notes: c.protocol ? deps.notes?.(c.protocol) : undefined,
+      notes: ctx.notes,
     };
     let call;
     try {

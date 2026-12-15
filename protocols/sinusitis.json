@@ -50,6 +50,7 @@
     "steroid_spray_unsuitable": { "type": "bool", "ask": "Any of: glaucoma or raised eye pressure, blurred vision, a cold sore or other infection inside the nose, a past reaction to a steroid nasal spray, already using another steroid (inhaler, cream, tablets or injection), or taking clarithromycin, ciprofloxacin, itraconazole or ritonavir." },
     "antibiotic_unsuitable": { "type": "bool", "ask": "Any of: a ketogenic diet, already on a long-term antibiotic, unable to swallow tablets, an oral typhoid vaccine in the last 3 days, or taking methotrexate or probenecid." },
     "penicillin_allergy": {
+      "verify": false,
       "type": "bool",
       "ask": "An allergy or bad reaction to penicillin or a similar antibiotic.",
       "record": [{ "resource": "AllergyIntolerance", "text": ["penicillin", "amoxicillin", "flucloxacillin", "cephal", "cefal"] }]
@@ -57,7 +58,7 @@
     "alternative_caution": { "type": "bool", "ask": "Any of: a heart condition or heart rhythm problem, liver disease, myasthenia gravis, lupus, porphyria, a sore or ulcerated gullet, low potassium or magnesium, breastfeeding, or a past reaction to doxycycline, erythromycin or similar antibiotics." },
     "other_regular_medicines": { "type": "bool", "ask": "Taking any other regular medicines or supplements, including iron, calcium, antacids, or herbal ones such as St John's wort." },
     "sex": { "type": "enum", "values": ["female", "male"], "ask": "Sex (female or male)." },
-    "pregnant": { "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." }
+    "pregnant": { "verify": "no", "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." }
   },
   "defs": {
     "treatment_indicated": {
@@ -124,21 +125,25 @@
     "mometasone": {
       "name": "mometasone",
       "aliases": ["nasonex"],
+      "course_days": 14,
       "directions": "Mometasone 50 microgram nasal spray: two sprays into each nostril twice a day for 14 days. This dose is higher than the pack leaflet says, which is intended."
     },
     "phenoxymethylpenicillin": {
       "name": "phenoxymethylpenicillin",
       "aliases": ["penicillin v"],
+      "course_days": 5,
       "directions": "Phenoxymethylpenicillin 500 mg: one dose four times a day for 5 days, on an empty stomach (30 minutes before food or 2 hours after). Finish the course."
     },
     "doxycycline": {
       "name": "doxycycline",
       "aliases": ["vibramycin"],
+      "course_days": 5,
       "directions": "Doxycycline: 200 mg as one dose on the first day, then 100 mg once a day for 4 more days (5 days in total). Swallow with plenty of water while sitting or standing, at least an hour before bed."
     },
     "erythromycin": {
       "name": "erythromycin",
       "aliases": ["erythrocin"],
+      "course_days": 5,
       "directions": "Erythromycin 500 mg: one dose four times a day for 5 days. Start straight away and finish the course."
     }
   },

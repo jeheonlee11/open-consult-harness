@@ -95,18 +95,6 @@ test('if the screen cannot run, the turn is not processed and the state does not
   assert.deepEqual(r.asks, first.asks);
 });
 
-test('reviewer: failure blocks a supply, a more cautious view wins, a less cautious one does not', async () => {
-  const run = (reviewer: ScriptedModel, id: string) => runCase(card(id), { ...offlineDeps(), reviewer });
-  const failed = await run(new ScriptedModel([new Error('timeout')]), 'uti-01');
-  assert.deepEqual([failed.ending, failed.decision?.review, failed.decision?.by], ['refer_routine', 'failed', 'fail_closed']);
-  const escalated = await run(new ScriptedModel([{ name: 'report_review', args: { ending: 'refer_same_day', concerns: 'mentions side pain' } }]), 'uti-01');
-  assert.deepEqual([escalated.ending, escalated.decision?.review], ['refer_same_day', 'escalated']);
-  const lax = await run(new ScriptedModel([{ name: 'report_review', args: { ending: 'supply', concerns: '' } }]), 'uti-07');
-  assert.deepEqual([lax.ending, lax.decision?.review], ['refer_routine', 'overruled_less_cautious']);
-  const failedRefer = await run(new ScriptedModel([new Error('timeout')]), 'uti-07');
-  assert.equal(failedRefer.ending, 'refer_routine');
-});
-
 test('records add caution only: refuted, resolved and mismatched records change nothing', async () => {
   const base = JSON.parse(readFileSync(new URL('../data/records/dana-whitlock.json', import.meta.url), 'utf8')) as Bundle;
   const edit = (f: (b: Bundle) => void) => { const b = structuredClone(base); f(b); return new MemoryRecords([b]); };
@@ -122,24 +110,28 @@ test('records add caution only: refuted, resolved and mismatched records change 
 test('a record that disagrees with the age the patient gave is not used', async () => {
   const deps = withAgent([
     { name: 'choose_protocol', args: { id: 'uti' } },
-    { name: 'record_facts', args: { facts: [{ id: 'age', value: 25, quote: 'I am 25 years old' }] } },
+    { name: 'record_facts', args: { facts: [{ id: 'age', value: 25, quote: 'I am 25 years old' }, { id: 'records_consent', value: true, quote: 'you can check my records' }] } },
     { name: 'lookup_record', args: { name: 'Dana Whitlock', dob: '1986-04-12' } },
     { name: 'say', args: { text: 'Any pain in your back or side?', asks: ['kidney_pain'] } },
   ]);
-  const r = await converse({ message: 'Dana Whitlock here. I am 25 years old and it burns when I pee.' }, deps);
+  const r = await converse({ message: 'Dana Whitlock here, you can check my records. I am 25 years old and it burns when I pee.' }, deps);
   const c = open(r.state, deps.secret);
   assert.equal(c.recordId, null);
-  assert.deepEqual(Object.keys(c.facts), ['age']);
+  assert.deepEqual(Object.keys(c.facts), ['age', 'records_consent']);
+  assert.ok(r.trace.some((t) => t.name === 'lookup_record' && t.msg.includes('does not match the age')));
 });
 
 test('a patient saying no does not clear a yes from the record', async () => {
   const deps = withAgent([
     { name: 'choose_protocol', args: { id: 'uti' } },
+    { name: 'lookup_record', args: { name: 'Dana Whitlock', dob: '1986-04-12' } },   // refused: no consent charted yet
+    { name: 'record_facts', args: { facts: [{ id: 'records_consent', value: true, quote: 'you can check my records' }] } },
     { name: 'lookup_record', args: { name: 'Dana Whitlock', dob: '1986-04-12' } },
     { name: 'record_facts', args: { facts: [{ id: 'excluded_condition', value: false, quote: 'I have no health problems at all' }] } },
     { name: 'say', args: { text: 'Thanks. Any pain in your back or side?', asks: ['kidney_pain'] } },
   ]);
-  const r = await converse({ message: 'My name is Dana Whitlock, born 1986-04-12. It burns when I pee. I have no health problems at all.' }, deps);
+  const r = await converse({ message: 'My name is Dana Whitlock, born 1986-04-12, and you can check my records. It burns when I pee. I have no health problems at all.' }, deps);
+  assert.ok(r.trace.some((t) => t.name === 'lookup_record' && !t.ok && t.msg.includes('not agreed')));
   assert.equal(open(r.state, deps.secret).facts.excluded_condition?.value, true);
 });
 

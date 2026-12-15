@@ -40,6 +40,7 @@
     "fusidic_unsuitable": { "type": "bool", "ask": "Ever used fusidic acid cream (Fucidin) before, or had a reaction to it." },
     "oral_antibiotic_unsuitable": { "type": "bool", "ask": "Any of: kidney disease, liver disease or jaundice after an antibiotic, MRSA now or before, daily paracetamol while underweight or drinking heavily, taking methotrexate or probenecid, a ketogenic diet, unable to swallow capsules, or an oral typhoid vaccine in the last 3 days." },
     "penicillin_allergy": {
+      "verify": false,
       "type": "bool",
       "ask": "An allergy or bad reaction to penicillin or a similar antibiotic.",
       "record": [{ "resource": "AllergyIntolerance", "text": ["penicillin", "amoxicillin", "flucloxacillin", "cephal", "cefal"] }]
@@ -47,7 +48,7 @@
     "macrolide_caution": { "type": "bool", "ask": "Any heart condition or heart rhythm problem, myasthenia gravis, low potassium or magnesium, or a past reaction to erythromycin, clarithromycin or azithromycin." },
     "other_regular_medicines": { "type": "bool", "ask": "Taking any other regular medicines, including herbal ones such as St John's wort." },
     "sex": { "type": "enum", "values": ["female", "male"], "ask": "Sex (female or male)." },
-    "pregnant": { "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." }
+    "pregnant": { "verify": "no", "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." }
   },
   "defs": {
     "localised": { "fact": "lesion_count", "lt": 4 },
@@ -117,26 +118,31 @@
     "hydrogen_peroxide": {
       "name": "hydrogen peroxide",
       "aliases": ["crystacide"],
+      "course_days": 5,
       "directions": "Hydrogen peroxide 1% cream: a thin layer on the sores up to three times a day for 5 days. Wash your hands after putting it on."
     },
     "fusidic_acid": {
       "name": "fusidic acid",
       "aliases": ["fucidin"],
+      "course_days": 5,
       "directions": "Fusidic acid 2% cream: a thin layer on the sores three times a day for 5 days. Wash your hands after putting it on."
     },
     "flucloxacillin": {
       "name": "flucloxacillin",
       "aliases": ["floxapen"],
+      "course_days": 5,
       "directions": "Flucloxacillin 500 mg capsules: one capsule four times a day for 5 days, on an empty stomach (1 hour before food or 2 hours after). Finish the course."
     },
     "clarithromycin": {
       "name": "clarithromycin",
       "aliases": ["klaricid"],
+      "course_days": 5,
       "directions": "Clarithromycin 250 mg: one dose twice a day (every 12 hours) for 5 days. Finish the course."
     },
     "erythromycin": {
       "name": "erythromycin",
       "aliases": ["erythrocin"],
+      "course_days": 5,
       "directions": "Erythromycin 500 mg: one dose four times a day for 5 days. Finish the course."
     }
   },

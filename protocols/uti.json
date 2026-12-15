@@ -22,7 +22,7 @@
     "vomiting": { "type": "bool", "ask": "Feeling sick or being sick (nausea or vomiting)." },
     "sex": { "type": "enum", "values": ["female", "male"], "ask": "Sex (female or male)." },
     "age": { "type": "number", "ask": "Age in years.", "record": "age" },
-    "pregnant": { "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." },
+    "pregnant": { "verify": "no", "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." },
     "immunosuppressed": {
       "type": "bool",
       "ask": "A weakened immune system: for example chemotherapy, a transplant, HIV, or steroid tablets or other immune-suppressing medicines.",
@@ -32,7 +32,7 @@
       ]
     },
     "sti_possible": { "type": "bool", "ask": "Any chance of a sexually transmitted infection, for example a new partner recently or a partner with symptoms." },
-    "breastfeeding": { "type": "bool", "ask": "Currently breastfeeding." },
+    "breastfeeding": { "verify": false, "type": "bool", "ask": "Currently breastfeeding." },
     "vaginal_discharge": { "type": "bool", "ask": "New or unusual vaginal discharge." },
     "urethral_irritation": { "type": "bool", "ask": "Symptoms that started right after sex or after using a new soap, wash or similar product." },
     "menopause_symptoms": { "type": "bool", "ask": "Vaginal dryness or soreness linked to the menopause." },
@@ -102,6 +102,7 @@
     "nitrofurantoin": {
     "name": "nitrofurantoin",
     "aliases": ["macrobid", "macrodantin"],
+    "course_days": 3,
     "directions": "Nitrofurantoin 100 mg modified-release capsules: one capsule twice a day (every 12 hours) for 3 days, swallowed whole with food or milk. Start straight away and finish the course."
     }
   },

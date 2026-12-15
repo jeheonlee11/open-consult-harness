@@ -31,7 +31,7 @@
     "systemically_unwell": { "type": "bool", "ask": "A fever or feeling generally very unwell with the rash." },
     "pain_uncontrolled": { "type": "bool", "ask": "Pain that ordinary painkillers from a shop or pharmacy are not controlling." },
     "sex": { "type": "enum", "values": ["female", "male"], "ask": "Sex (female or male)." },
-    "pregnant": { "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." },
+    "pregnant": { "verify": "no", "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." },
     "age": { "type": "number", "ask": "Age in years.", "record": "age" },
     "one_sided_blistering_rash": { "type": "bool", "ask": "Whether the rash is blisters or red spots on one side of the body only, with pain, burning or tingling in the same place." },
     "breastfeeding_sores": { "type": "bool", "ask": "Breastfeeding with the rash or sores on the breast." },
@@ -120,11 +120,13 @@
     "aciclovir": {
       "name": "aciclovir",
       "aliases": ["acyclovir", "zovirax"],
+      "course_days": 7,
       "directions": "Aciclovir 800 mg tablets: one tablet five times a day, about every 4 hours while you are awake, for 7 days. Start straight away and finish the course."
     },
     "valaciclovir": {
       "name": "valaciclovir",
       "aliases": ["valacyclovir", "valtrex"],
+      "course_days": 7,
       "directions": "Valaciclovir 500 mg tablets: two tablets (1 g) three times a day for 7 days. Start straight away and finish the course."
     }
   },

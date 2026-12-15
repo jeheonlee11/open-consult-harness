@@ -7,10 +7,11 @@ const MAX_TOKEN_BYTES = 200_000;
 
 const mac = (body: string, secret: string): Buffer => createHmac('sha256', secret).update(body).digest();
 
-export function newConsult(): Consult {
+export function newConsult(bind: string | null = null): Consult {
   return {
-    v: 1, id: randomUUID(), turn: 0, protocol: null, recordLookups: 0, recordId: null,
-    facts: {}, transcript: [], asked: {}, lastAsks: [], done: null,
+    v: 2, id: randomUUID(), bind, turn: 0, protocol: null, recordLookups: 0, recordId: null,
+    facts: {}, transcript: [], asked: {}, askedAt: {}, lastAsks: [],
+    safety: null, safetyCount: 0, followUps: 0, done: null,
   };
 }
 
@@ -19,7 +20,8 @@ export function seal(c: Consult, secret: string): string {
   return `${body}.${mac(body, secret).toString('base64url')}`;
 }
 
-export function open(token: string, secret: string): Consult {
+/** Opens a chart only if its signature is intact and it belongs to this conversation. */
+export function open(token: string, secret: string, bind: string | null = null): Consult {
   if (typeof token !== 'string' || token.length > MAX_TOKEN_BYTES) throw new Error('bad state');
   const [body, sig, extra] = token.split('.');
   if (!body || !sig || extra !== undefined) throw new Error('bad state');
@@ -27,6 +29,7 @@ export function open(token: string, secret: string): Consult {
   const want = mac(body, secret);
   if (given.length !== want.length || !timingSafeEqual(given, want)) throw new Error('bad state signature');
   const c = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Consult;
-  if (c.v !== 1) throw new Error('unsupported state version');
+  if (c.v !== 2) throw new Error('unsupported state version');
+  if ((c.bind ?? null) !== bind) throw new Error('bad state: it belongs to another conversation');
   return c;
 }

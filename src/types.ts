@@ -1,8 +1,11 @@
 // Shared types. The Consult object is the single state of a conversation:
 // nothing the harness knows about a patient lives anywhere else.
 
-/** Possible endings, ordered from most to least cautious. */
-export const ENDINGS = ['emergency', 'refer_same_day', 'refer_routine', 'self_care', 'supply'] as const;
+/**
+ * Possible endings, ordered from most to least cautious. `handoff` passes the
+ * chart to a pharmacist: it is where every failure and every "I want a person" ends.
+ */
+export const ENDINGS = ['emergency', 'refer_same_day', 'refer_routine', 'handoff', 'self_care', 'supply'] as const;
 export type Ending = (typeof ENDINGS)[number];
 
 /** Higher number = more cautious ending. */
@@ -23,13 +26,17 @@ export interface Decision {
   ending: Ending;
   rule: string;
   why: string;
-  by: 'screen' | 'rules' | 'reviewer' | 'fail_closed';
-  review: 'agreed' | 'escalated' | 'overruled_less_cautious' | 'failed' | 'skipped';
+  /** Medicine key in the pathway file, for a supply. */
+  medicine: string | null;
+  by: 'screen' | 'rules' | 'reviewer' | 'patient' | 'gate' | 'fail_closed';
+  review: 'agreed' | 'escalated' | 'overruled_less_cautious' | 'unsettled' | 'failed' | 'skipped';
 }
 
 export interface Consult {
-  v: 1;
+  v: 2;
   id: string;
+  /** Conversation this chart belongs to, when the caller names one. A chart is refused in any other. */
+  bind: string | null;
   turn: number;
   protocol: string | null;
   recordLookups: number;
@@ -38,8 +45,16 @@ export interface Consult {
   transcript: { role: 'patient' | 'assistant'; text: string }[];
   /** How many times each fact has been asked. */
   asked: Record<string, number>;
+  /** Turn in which each fact was last asked. */
+  askedAt: Record<string, number>;
   /** Facts asked in the most recent assistant message. */
   lastAsks: string[];
+  /** A question from the emergency screen that must be answered before anything else happens. */
+  safety: { question: string; asks: number } | null;
+  /** How many safety questions this consult has raised. */
+  safetyCount: number;
+  /** How many times the reviewer has sent items back to be asked again. */
+  followUps: number;
   done: Decision | null;
 }
 
@@ -58,6 +73,8 @@ export interface ModelRequest {
   system: string;
   user: string;
   tools: ToolSpec[];
+  /** Which job this call does. Used for the cost ledger and the trace. */
+  role?: 'agent' | 'screen' | 'verify' | 'review' | 'patient' | 'claims' | 'translate';
   /** Structured copy of what `user` describes. Real providers ignore it; test doubles read it. */
   view?: unknown;
 }
@@ -69,7 +86,7 @@ export interface Model {
 }
 
 export interface TraceStep {
-  kind: 'screen' | 'tool' | 'fallback' | 'review' | 'decision';
+  kind: 'screen' | 'tool' | 'check' | 'fallback' | 'review' | 'gate' | 'decision';
   name: string;
   args?: unknown;
   ok: boolean;

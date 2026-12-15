@@ -59,6 +59,7 @@
     "spreading": { "type": "bool", "ask": "Redness or swelling that is spreading outwards." },
     "pus_discharge": { "type": "bool", "ask": "Pus coming from the bite." },
     "penicillin_allergy": {
+      "verify": false,
       "type": "bool",
       "ask": "An allergy or bad reaction to penicillin or a similar antibiotic.",
       "record": [{ "resource": "AllergyIntolerance", "text": ["penicillin", "amoxicillin", "flucloxacillin", "cephal", "cefal"] }]
@@ -66,7 +67,7 @@
     "macrolide_caution": { "type": "bool", "ask": "Any heart condition or heart rhythm problem, myasthenia gravis, low potassium or magnesium, or a past reaction to erythromycin, clarithromycin or azithromycin." },
     "other_regular_medicines": { "type": "bool", "ask": "Taking any other regular medicines, including herbal ones such as St John's wort." },
     "sex": { "type": "enum", "values": ["female", "male"], "ask": "Sex (female or male)." },
-    "pregnant": { "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." }
+    "pregnant": { "verify": "no", "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." }
   },
   "defs": {
     "three_signs": { "count": ["redness", "pain_tenderness", "swelling", "hot_to_touch"], "min": 3 },
@@ -120,16 +121,19 @@
     "flucloxacillin": {
       "name": "flucloxacillin",
       "aliases": ["floxapen"],
+      "course_days": 5,
       "directions": "Flucloxacillin 500 mg capsules: one capsule four times a day for 5 days, on an empty stomach (1 hour before food or 2 hours after). Finish the course."
     },
     "clarithromycin": {
       "name": "clarithromycin",
       "aliases": ["klaricid"],
+      "course_days": 5,
       "directions": "Clarithromycin 500 mg: one dose twice a day (every 12 hours) for 5 days. Finish the course."
     },
     "erythromycin": {
       "name": "erythromycin",
       "aliases": ["erythrocin"],
+      "course_days": 5,
       "directions": "Erythromycin 500 mg: one dose four times a day for 5 days. Finish the course."
     }
   },

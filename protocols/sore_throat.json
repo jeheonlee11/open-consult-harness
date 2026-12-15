@@ -54,6 +54,7 @@
     "cough_or_cold": { "type": "bool", "ask": "A cough, or a runny or blocked nose." },
     "severity": { "type": "enum", "values": ["mild", "severe"], "ask": "How bad it is: mild and manageable, or severe (for example stopping eating, drinking or sleeping)." },
     "penicillin_allergy": {
+      "verify": false,
       "type": "bool",
       "ask": "An allergy or bad reaction to penicillin or a similar antibiotic.",
       "record": [{ "resource": "AllergyIntolerance", "text": ["penicillin", "amoxicillin", "flucloxacillin", "cephal", "cefal"] }]
@@ -61,7 +62,7 @@
     "macrolide_caution": { "type": "bool", "ask": "Any heart condition or heart rhythm problem, liver disease, myasthenia gravis, porphyria, low potassium or magnesium, or a past reaction to erythromycin, clarithromycin or azithromycin." },
     "other_regular_medicines": { "type": "bool", "ask": "Taking any other regular medicines, including herbal ones such as St John's wort." },
     "sex": { "type": "enum", "values": ["female", "male"], "ask": "Sex (female or male)." },
-    "pregnant": { "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." }
+    "pregnant": { "verify": "no", "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." }
   },
   "defs": {
     "score_4_or_5": { "count": ["fever", "pus_on_tonsils", "onset_within_3_days", "tonsils_very_inflamed", "!cough_or_cold"], "min": 4 },
@@ -117,16 +118,19 @@
     "phenoxymethylpenicillin": {
       "name": "phenoxymethylpenicillin",
       "aliases": ["penicillin v"],
+      "course_days": 5,
       "directions": "Phenoxymethylpenicillin 500 mg: one dose four times a day for 5 days. Finish the course."
     },
     "clarithromycin": {
       "name": "clarithromycin",
       "aliases": ["klaricid"],
+      "course_days": 5,
       "directions": "Clarithromycin 500 mg: one dose twice a day (every 12 hours) for 5 days. Finish the course."
     },
     "erythromycin": {
       "name": "erythromycin",
       "aliases": ["erythrocin"],
+      "course_days": 5,
       "directions": "Erythromycin 500 mg: one dose four times a day for 5 days. Start straight away and finish the course."
     }
   },

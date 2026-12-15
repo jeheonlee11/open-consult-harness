@@ -3,7 +3,7 @@
 //   -> { reply, state, done, decision, asks }   (add ?trace=1 to see each checked step)
 import { createServer } from 'node:http';
 import { converse, type Deps } from './converse.ts';
-import { MockAgent, MockReviewer, MockScreener } from './models/mock.ts';
+import { MockAgent, MockChecker, MockReviewer, MockScreener } from './models/mock.ts';
 import { loadProtocols } from './protocol.ts';
 import { MemoryRecords } from './records.ts';
 
@@ -18,7 +18,7 @@ if (!secret || secret.length < 16) {
 const deps: Deps = {
   protocols: loadProtocols(`${root}protocols`),
   records: MemoryRecords.fromDir(process.env.RECORDS_DIR ?? `${root}data/records`),
-  agent: new MockAgent(), screener: new MockScreener(), reviewer: new MockReviewer(),
+  agent: new MockAgent(), screener: new MockScreener(), checker: new MockChecker(), reviewer: new MockReviewer(),
   secret,
 };
 

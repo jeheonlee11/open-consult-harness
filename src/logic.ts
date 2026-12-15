@@ -84,3 +84,20 @@ export function factsIn(c: Cond, defs: Defs = {}): string[] {
   if ('count' in c) return c.count.map((x) => x.replace(/^!/, ''));
   return [c.fact];
 }
+
+/** A condition in words, for the reviewer and for the generated pathway notes. */
+export function describeCond(c: Cond, defs: Defs = {}): string {
+  const d = (x: Cond) => describeCond(x, defs);
+  if ('ref' in c) return defs[c.ref] ? d(defs[c.ref]!) : `(${c.ref})`;
+  if ('any' in c) return `(${c.any.map(d).join(' OR ')})`;
+  if ('all' in c) return `(${c.all.map(d).join(' AND ')})`;
+  if ('not' in c) return `NOT ${d(c.not)}`;
+  if ('count' in c) {
+    const items = c.count.map((x) => (x.startsWith('!') ? `${x.slice(1)} is false` : `${x} is true`)).join(', ');
+    const n = c.min !== undefined && c.max !== undefined ? `${c.min} to ${c.max}` : c.max !== undefined ? `at most ${c.max}` : `at least ${c.min ?? 0}`;
+    return `${n} of [${items}]`;
+  }
+  if ('is' in c) return `${c.fact} is ${String(c.is)}`;
+  if ('lt' in c) return `${c.fact} < ${c.lt}`;
+  return `${c.fact} >= ${c.gte}`;
+}

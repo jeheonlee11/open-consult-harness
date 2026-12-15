@@ -12,6 +12,7 @@ export type Cond =
   | { any: Cond[] }
   | { all: Cond[] }
   | { not: Cond }
+  | { ref: string }
   | { count: string[]; min?: number; max?: number };
 
 export interface Evaluated {
@@ -21,13 +22,20 @@ export interface Evaluated {
 }
 
 type Get = (fact: string) => FactValue | null;
+/** Named conditions a pathway defines once and reuses by `ref`. */
+export type Defs = Record<string, Cond>;
 
 const uniq = (xs: string[]): string[] => [...new Set(xs)];
 
-export function evalCond(c: Cond, get: Get): Evaluated {
+export function evalCond(c: Cond, get: Get, defs: Defs = {}): Evaluated {
+  if ('ref' in c) {
+    const d = defs[c.ref];
+    if (!d) throw new Error(`unknown condition "${c.ref}"`);
+    return evalCond(d, get, defs);
+  }
   if ('any' in c || 'all' in c) {
     const isAny = 'any' in c;
-    const parts = (isAny ? c.any : c.all).map((p) => evalCond(p, get));
+    const parts = (isAny ? c.any : c.all).map((p) => evalCond(p, get, defs));
     // `any` is settled by one true, `all` by one false.
     if (parts.some((p) => p.v === isAny)) return { v: isAny, missing: [] };
     const open = parts.filter((p) => p.v === null);
@@ -37,7 +45,7 @@ export function evalCond(c: Cond, get: Get): Evaluated {
     return { v: null, missing: isAny ? uniq(open.flatMap((p) => p.missing)) : open[0]!.missing };
   }
   if ('not' in c) {
-    const r = evalCond(c.not, get);
+    const r = evalCond(c.not, get, defs);
     return { v: r.v === null ? null : !r.v, missing: r.missing };
   }
   if ('count' in c) {
@@ -61,10 +69,12 @@ export function evalCond(c: Cond, get: Get): Evaluated {
 }
 
 /** Every fact id a condition mentions. */
-export function factsIn(c: Cond): string[] {
-  if ('any' in c) return uniq(c.any.flatMap(factsIn));
-  if ('all' in c) return uniq(c.all.flatMap(factsIn));
-  if ('not' in c) return factsIn(c.not);
+export function factsIn(c: Cond, defs: Defs = {}): string[] {
+  const sub = (x: Cond) => factsIn(x, defs);
+  if ('ref' in c) return defs[c.ref] ? sub(defs[c.ref]!) : [];
+  if ('any' in c) return uniq(c.any.flatMap(sub));
+  if ('all' in c) return uniq(c.all.flatMap(sub));
+  if ('not' in c) return sub(c.not);
   if ('count' in c) return [...c.count];
   return [c.fact];
 }

@@ -42,7 +42,8 @@ const OPENING_FALLBACK = 'Could you tell me a bit more about the symptoms you ar
 
 function closingText(p: Protocol | undefined, d: Decision): string {
   if (!p) return d.ending === 'emergency' ? EMERGENCY_TEXT : OUT_OF_SCOPE_TEXT;
-  return p.advice[d.ending].replace('{medicine}', p.medicine?.directions ?? '');
+  const med = p.rules.find((r) => r.id === d.rule)?.medicine;
+  return p.advice[d.ending].replace('{medicine}', med ? p.medicines[med]!.directions : '');
 }
 
 /** Run the blind review and combine it with the ending the rules gave. */

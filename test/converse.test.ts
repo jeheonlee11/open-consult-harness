@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { offlineDeps, runCase } from '../eval/run-offline.ts';
+import { loadCards, offlineDeps, runCase } from '../eval/run-offline.ts';
 import type { CaseCard } from '../eval/sim-patient.ts';
 import { converse, DISCLOSURE, type Deps } from '../src/converse.ts';
 import { ScriptedModel } from '../src/models/mock.ts';
@@ -9,7 +9,7 @@ import { MemoryRecords, type Bundle } from '../src/records.ts';
 import { open } from '../src/state.ts';
 import type { ToolCall } from '../src/types.ts';
 
-const cards = JSON.parse(readFileSync(new URL('../eval/cases/uti.json', import.meta.url), 'utf8')) as CaseCard[];
+const cards: CaseCard[] = loadCards();
 const card = (id: string) => cards.find((c) => c.id === id)!;
 const withAgent = (calls: (ToolCall | Error)[], extra: Partial<Deps> = {}): Deps => ({ ...offlineDeps(), agent: new ScriptedModel(calls), ...extra });
 const OPEN = 'It burns when I pee.';
@@ -17,7 +17,7 @@ const OPEN = 'It burns when I pee.';
 test('every case card reaches the pathway answer end to end', async () => {
   for (const c of cards) {
     const r = await runCase(c, offlineDeps());
-    assert.equal(r.ending, c.gold, `${c.id}: ${c.note}`);
+    assert.ok(r.ok, `${c.id}: wanted ${c.gold} ${c.goldMedicine ?? ''}, got ${r.ending} ${r.medicine ?? ''} (${c.note})`);
   }
 });
 

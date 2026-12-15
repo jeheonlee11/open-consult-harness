@@ -2,7 +2,7 @@
 // name the ending they prove. `decide` is the only place an ending is derived.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { evalCond, factsIn, type Cond } from './logic.ts';
+import { evalCond, factsIn, type Cond, type Defs } from './logic.ts';
 import { ENDINGS, caution, type Ending, type Fact } from './types.ts';
 
 export interface RecordHint {
@@ -25,7 +25,11 @@ export interface Rule {
   ending: Ending;
   when: Cond;
   why: string;
+  /** For a supply rule: which medicine it supplies. */
+  medicine?: string;
 }
+
+export interface Medicine { name: string; aliases: string[]; directions: string }
 
 export interface Protocol {
   id: string;
@@ -33,8 +37,9 @@ export interface Protocol {
   summary: string;
   source: { name: string; url: string; licence: string; adaptations: string[] };
   facts: Record<string, FactDef>;
+  defs?: Defs;
   rules: Rule[];
-  medicine?: { name: string; aliases: string[]; directions: string };
+  medicines: Record<string, Medicine>;
   advice: Record<Ending, string>;
 }
 
@@ -55,10 +60,12 @@ export function validateProtocol(p: Protocol): void {
     if (ruleIds.has(r.id)) fail(`duplicate rule ${r.id}`);
     ruleIds.add(r.id);
     if (!ENDINGS.includes(r.ending)) fail(`rule ${r.id} has unknown ending ${r.ending}`);
-    for (const f of factsIn(r.when)) if (!p.facts[f]) fail(`rule ${r.id} uses unknown fact ${f}`);
+    for (const f of factsIn(r.when, p.defs)) if (!p.facts[f]) fail(`rule ${r.id} uses unknown fact ${f}`);
+    if ((r.ending === 'supply') !== Boolean(r.medicine)) fail(`rule ${r.id}: a medicine belongs on supply rules and only there`);
+    if (r.medicine && !p.medicines[r.medicine]) fail(`rule ${r.id} names unknown medicine ${r.medicine}`);
   }
   for (const e of ENDINGS) if (!p.advice[e]) fail(`no advice text for ${e}`);
-  if (p.rules.some((r) => r.ending === 'supply') && !p.medicine) fail('supply rule without a medicine');
+  evalAll(p, {}); // throws on a dangling ref
 }
 
 export function loadProtocols(dir: string): Record<string, Protocol> {
@@ -78,9 +85,13 @@ export function loadProtocols(dir: string): Record<string, Protocol> {
  *   that could prove something more cautious has been settled.
  * - If nothing is proven and nothing is open, refer (fail closed).
  */
-export function decide(p: Protocol, facts: Record<string, Fact>): Verdict {
+function evalAll(p: Protocol, facts: Record<string, Fact>) {
   const get = (id: string) => facts[id]?.value ?? null;
-  const evald = p.rules.map((r) => ({ r, ...evalCond(r.when, get) }));
+  return p.rules.map((r) => ({ r, ...evalCond(r.when, get, p.defs) }));
+}
+
+export function decide(p: Protocol, facts: Record<string, Fact>): Verdict {
+  const evald = evalAll(p, facts);
   const byCaution = <T extends { r: Rule }>(xs: T[]): T[] =>
     [...xs].sort((a, b) => caution(b.r.ending) - caution(a.r.ending));
 

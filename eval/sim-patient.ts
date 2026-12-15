@@ -12,6 +12,8 @@ export interface CaseCard {
   /** Facts the patient will not answer. */
   refuses?: string[];
   gold: Ending;
+  /** For a supply: which medicine the pathway gives. */
+  goldMedicine?: string;
   note: string;
 }
 

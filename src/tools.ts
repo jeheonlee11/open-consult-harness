@@ -156,7 +156,7 @@ function say(ctx: ToolContext, args: Record<string, unknown>): ToolOutcome {
   const p = c.protocol ? ctx.protocols[c.protocol] : undefined;
   const text = String(args.text ?? '');
   const asks = Array.isArray(args.asks) ? (args.asks as unknown[]).map(String) : [];
-  const meds = Object.values(ctx.protocols).flatMap((x) => (x.medicine ? [x.medicine.name, ...x.medicine.aliases] : []));
+  const meds = Object.values(ctx.protocols).flatMap((x) => Object.values(x.medicines).flatMap((m) => [m.name, ...m.aliases]));
   const problems = replyProblems(text, meds);
   if (asks.length > ctx.limits.maxFactsPerMessage) problems.push(`asks about ${asks.length} facts; the limit per message is ${ctx.limits.maxFactsPerMessage}`);
   for (const id of asks) {

@@ -47,7 +47,7 @@ test('the complete baseline chart is supplied', () => {
 });
 
 test('fail closed: removing any single fact from the baseline never leaves a supply', () => {
-  const used = new Set(uti.rules.flatMap((r) => factsIn(r.when)));
+  const used = new Set(uti.rules.flatMap((r) => factsIn(r.when, uti.defs)));
   for (const id of used) {
     if (id === 'new_nocturia') continue; // two key signs are already present, so the third cannot change the count
     const b = baseline();
@@ -106,3 +106,60 @@ test('a routine referral still waits until same-day and emergency signs are rule
   assert.equal(v.status, 'needs_more');
   assert.ok(v.status === 'needs_more' && v.leaning === 'refer_routine' && v.missing.includes('kidney_pain'));
 });
+
+// --- Properties that must hold for every pathway file, present and future ---
+import { loadCards } from '../eval/run-offline.ts';
+import { caution } from '../src/types.ts';
+
+const all = loadProtocols(new URL('../protocols', import.meta.url).pathname);
+
+for (const p of Object.values(all)) {
+  /** Facts that only ever appear in rules more cautious than self-care: the exclusions and red flags. */
+  const inRules = (pick: (e: string) => boolean) =>
+    new Set(p.rules.filter((r) => pick(r.ending)).flatMap((r) => factsIn(r.when, p.defs)));
+  const guarded = inRules((e) => caution(e as never) > caution('self_care'));
+  const treating = inRules((e) => e === 'supply' || e === 'self_care');
+  const guardOnly = [...guarded].filter((f) => !treating.has(f));
+  const supplyCards = loadCards().filter((c) => c.protocol === p.id && c.gold === 'supply');
+
+  test(`${p.id}: has supply cases to test against`, () => assert.ok(supplyCards.length > 0));
+
+  test(`${p.id}: no supply while any red flag or exclusion is unknown, or answered yes`, () => {
+    for (const card of supplyCards) {
+      const full: Record<string, FactValue> = {};
+      for (const [id, def] of Object.entries(p.facts)) if (def.type === 'bool') full[id] = false;
+      Object.assign(full, card.truth);
+      const base = decide(p, chart(full));
+      assert.equal(base.status === 'decided' && base.ending, 'supply', card.id);
+      for (const id of guardOnly) {
+        const without = { ...full };
+        delete without[id];
+        const v = decide(p, chart(without));
+        // Gate-first conditions may make a later fact irrelevant (pregnancy for a man); anything else must block.
+        const def = p.facts[id]!;
+        const others: FactValue[] = def.type === 'bool' ? [true] : def.type === 'enum' ? def.values! : [0, 17, 70, 100];
+        const matters = others.some((val) => {
+          const alt = decide(p, chart({ ...without, [id]: val }));
+          return !(alt.status === 'decided' && alt.ending === 'supply');
+        });
+        if (!matters) continue;
+        assert.notEqual(v.status === 'decided' && v.ending, 'supply', `${card.id}: supply with ${id} unknown`);
+        if (p.facts[id]!.type === 'bool') {
+          const yes = decide(p, chart({ ...full, [id]: true }));
+          assert.ok(yes.status === 'decided' && caution(yes.ending) > caution('self_care'), `${card.id}: ${id}=yes did not refer`);
+        }
+      }
+    }
+  });
+
+  test(`${p.id}: every rule can fire, and every medicine is used by a rule`, () => {
+    const fired = new Set(loadCards().filter((c) => c.protocol === p.id).map((card) => {
+      const full: Record<string, FactValue> = {};
+      for (const [id, def] of Object.entries(p.facts)) if (def.type === 'bool') full[id] = false;
+      const v = decide(p, chart({ ...full, ...card.truth }));
+      return v.status === 'decided' ? v.rule : '';
+    }));
+    for (const m of Object.keys(p.medicines)) assert.ok(p.rules.some((r) => r.medicine === m), `medicine ${m} unused`);
+    for (const r of p.rules.filter((x) => x.ending === 'supply')) assert.ok(fired.has(r.id), `no case card reaches ${r.id}`);
+  });
+}

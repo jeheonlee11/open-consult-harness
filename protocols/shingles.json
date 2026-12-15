@@ -1,0 +1,138 @@
+{
+  "id": "shingles",
+  "title": "Shingles, adults aged 18 and over",
+  "summary": "A painful, tingling or burning blistering rash, usually in a band on one side of the body.",
+  "source": {
+    "name": "NHS England, Pharmacy First clinical pathway (shingles) and patient group directions 2a (aciclovir) and 2b (valaciclovir), v1.0",
+    "url": "https://www.nhsbsa.nhs.uk/nhs-pharmacy-first-service-clinical-pathways-patient-group-directions-and-protocol",
+    "licence": "Contains public sector information licensed under the Open Government Licence v3.0.",
+    "adaptations": [
+      "Written as data by this project; wording is ours, thresholds are from the source.",
+      "A text consult cannot look at the rash, so its appearance and position are patient-reported.",
+      "The source supplies valaciclovir to people with a mildly weakened immune system. How weakened cannot be graded reliably by text, so any weakened immune system is referred the same day, and a severely weakened one goes to emergency care.",
+      "Any known chronic kidney disease is referred. The source excludes stages 4 to 5 for aciclovir and 3 to 5 for valaciclovir.",
+      "'Within 72 hours' is counted as the rash appearing fewer than 3 days ago, the narrower reading.",
+      "Several rare exclusions are grouped into one question (reasons an antiviral is unsuitable)."
+    ]
+  },
+  "facts": {
+    "serious_signs": { "type": "bool", "ask": "Any of: stiff neck, bright light hurting the eyes, new confusion or change in behaviour, new muscle weakness, loss of bladder or bowel control, or one side of the face drooping." },
+    "eye_or_nose_rash": { "type": "bool", "ask": "Rash on the tip, side or bridge of the nose or around an eye, any change in vision, or a red eye." },
+    "severely_unwell": { "type": "bool", "ask": "Feeling extremely unwell: for example struggling to breathe, fainting, mottled or blue skin, or extreme drowsiness." },
+    "immunosuppressed": {
+      "type": "bool",
+      "ask": "A weakened immune system, or taking steroid tablets or other immune-suppressing medicines.",
+      "record": [
+        { "resource": "Condition", "text": ["leukaemia", "leukemia", "lymphoma", "human immunodeficiency virus", "transplant", "immunodeficiency"] },
+        { "resource": "MedicationRequest", "text": ["prednisolone", "prednisone", "methotrexate", "azathioprine", "mycophenolate", "tacrolimus", "ciclosporin", "cyclosporine", "adalimumab", "rituximab"] }
+      ]
+    },
+    "severely_immunosuppressed": { "type": "bool", "ask": "Any of: chemotherapy or radiotherapy in the last 6 months, an organ or stem cell transplant, leukaemia or lymphoma, HIV with a low CD4 count, biologic medicines, or high-dose steroid tablets." },
+    "systemically_unwell": { "type": "bool", "ask": "A fever or feeling generally very unwell with the rash." },
+    "pain_uncontrolled": { "type": "bool", "ask": "Pain that ordinary painkillers from a shop or pharmacy are not controlling." },
+    "sex": { "type": "enum", "values": ["female", "male"], "ask": "Sex (female or male)." },
+    "pregnant": { "type": "enum", "values": ["no", "yes", "unsure"], "ask": "Pregnant, or any chance of pregnancy (no, yes, or unsure)." },
+    "age": { "type": "number", "ask": "Age in years.", "record": "age" },
+    "one_sided_blistering_rash": { "type": "bool", "ask": "Whether the rash is blisters or red spots on one side of the body only, with pain, burning or tingling in the same place." },
+    "breastfeeding_sores": { "type": "bool", "ask": "Breastfeeding with the rash or sores on the breast." },
+    "neuro_condition": { "type": "bool", "ask": "Any long-term condition of the brain or nerves." },
+    "dehydration_risk": { "type": "bool", "ask": "Unable to drink enough fluids at the moment." },
+    "kidney_disease": {
+      "type": "bool",
+      "ask": "Any known kidney disease.",
+      "record": [{ "resource": "Condition", "text": ["chronic kidney disease", "renal failure", "kidney failure"] }]
+    },
+    "interacting_medicine": {
+      "type": "bool",
+      "ask": "Taking ciclosporin, tacrolimus, mycophenolate, aminophylline or theophylline.",
+      "record": [{ "resource": "MedicationRequest", "text": ["ciclosporin", "cyclosporine", "tacrolimus", "mycophenolate", "aminophylline", "theophylline"] }]
+    },
+    "antiviral_unsuitable": {
+      "type": "bool",
+      "ask": "A past allergy or bad reaction to aciclovir or valaciclovir, already taking one of them long term or for this rash, or unable to swallow tablets.",
+      "record": [
+        { "resource": "AllergyIntolerance", "text": ["aciclovir", "acyclovir", "valaciclovir", "valacyclovir"] },
+        { "resource": "MedicationRequest", "text": ["aciclovir", "acyclovir", "valaciclovir", "valacyclovir"] }
+      ]
+    },
+    "rash_days": { "type": "number", "ask": "How many days ago the rash first appeared (0 for today)." },
+    "non_truncal": { "type": "bool", "ask": "Rash on the neck, an arm, a leg or the groin area, rather than only the chest, back or tummy." },
+    "pain": { "type": "enum", "values": ["mild", "moderate", "severe"], "ask": "How bad the pain is: mild, moderate or severe." },
+    "confluent_rash": { "type": "bool", "ask": "Blisters that have merged together into larger patches." },
+    "new_blisters_forming": { "type": "bool", "ask": "New blisters still appearing." },
+    "severe_eczema": { "type": "bool", "ask": "Severe eczema (atopic dermatitis)." },
+    "adherence_risk": { "type": "bool", "ask": "Takes 8 or more different medicines a day, or relies on a carer to give medicines." }
+  },
+  "defs": {
+    "within_72h_and_qualifies": {
+      "all": [
+        { "fact": "rash_days", "lt": 3 },
+        { "any": [{ "fact": "non_truncal", "is": true }, { "fact": "pain", "is": "moderate" }, { "fact": "pain", "is": "severe" }, { "fact": "confluent_rash", "is": true }, { "fact": "age", "gte": 51 }] }
+      ]
+    },
+    "within_7d_and_qualifies": {
+      "all": [
+        { "fact": "rash_days", "lt": 8 },
+        { "any": [{ "fact": "new_blisters_forming", "is": true }, { "fact": "pain", "is": "severe" }, { "fact": "severe_eczema", "is": true }, { "fact": "age", "gte": 70 }, { "fact": "adherence_risk", "is": true }] }
+      ]
+    },
+    "qualifies": { "any": [{ "ref": "within_72h_and_qualifies" }, { "ref": "within_7d_and_qualifies" }] }
+  },
+  "rules": [
+    { "id": "serious_complication", "ending": "emergency", "when": { "fact": "serious_signs", "is": true }, "why": "Possible meningitis, encephalitis, myelitis or facial nerve paralysis." },
+    { "id": "eye_involvement", "ending": "emergency", "when": { "fact": "eye_or_nose_rash", "is": true }, "why": "Possible shingles affecting the eye." },
+    { "id": "severely_unwell", "ending": "emergency", "when": { "fact": "severely_unwell", "is": true }, "why": "Signs of serious illness or possible sepsis." },
+    {
+      "id": "severely_immunosuppressed", "ending": "emergency",
+      "when": { "all": [{ "fact": "immunosuppressed", "is": true }, { "fact": "severely_immunosuppressed", "is": true }] },
+      "why": "Severely weakened immune system."
+    },
+    { "id": "immunosuppressed", "ending": "refer_same_day", "when": { "fact": "immunosuppressed", "is": true }, "why": "Weakened immune system: needs a prescriber's assessment today." },
+    { "id": "systemically_unwell", "ending": "refer_same_day", "when": { "fact": "systemically_unwell", "is": true }, "why": "Generally unwell with the rash." },
+    { "id": "pain_uncontrolled", "ending": "refer_same_day", "when": { "fact": "pain_uncontrolled", "is": true }, "why": "Pain not controlled by over-the-counter pain relief." },
+    {
+      "id": "pregnancy_possible", "ending": "refer_same_day",
+      "when": { "all": [{ "fact": "sex", "is": "female" }, { "not": { "fact": "pregnant", "is": "no" } }] },
+      "why": "Pregnant or pregnancy not ruled out."
+    },
+    { "id": "under_18", "ending": "refer_routine", "when": { "fact": "age", "lt": 18 }, "why": "The pathway covers adults only." },
+    { "id": "not_typical_shingles", "ending": "refer_routine", "when": { "fact": "one_sided_blistering_rash", "is": false }, "why": "The rash does not fit shingles and needs to be looked at." },
+    { "id": "breastfeeding_sores", "ending": "refer_routine", "when": { "fact": "breastfeeding_sores", "is": true }, "why": "Breastfeeding with sores on the breast is excluded." },
+    { "id": "neuro_condition", "ending": "refer_routine", "when": { "fact": "neuro_condition", "is": true }, "why": "An underlying neurological condition is excluded." },
+    { "id": "dehydration_risk", "ending": "refer_routine", "when": { "fact": "dehydration_risk", "is": true }, "why": "At risk of dehydration." },
+    { "id": "kidney_disease", "ending": "refer_routine", "when": { "fact": "kidney_disease", "is": true }, "why": "Kidney disease changes whether and how antivirals can be given." },
+    { "id": "interacting_medicine", "ending": "refer_routine", "when": { "fact": "interacting_medicine", "is": true }, "why": "Takes a medicine that interacts with the antivirals." },
+    { "id": "antiviral_unsuitable", "ending": "refer_routine", "when": { "fact": "antiviral_unsuitable", "is": true }, "why": "The pathway antivirals are not suitable." },
+    { "id": "rash_older_than_7_days", "ending": "self_care", "when": { "fact": "rash_days", "gte": 8 }, "why": "More than 7 days since the rash appeared: antivirals are no longer offered." },
+    { "id": "does_not_qualify", "ending": "self_care", "when": { "not": { "ref": "qualifies" } }, "why": "Does not meet the criteria for an antiviral." },
+    {
+      "id": "supply_valaciclovir", "ending": "supply", "medicine": "valaciclovir",
+      "when": { "all": [{ "ref": "qualifies" }, { "fact": "adherence_risk", "is": true }] },
+      "why": "Meets the criteria, and a five-times-a-day course is unlikely to be manageable."
+    },
+    {
+      "id": "supply_aciclovir", "ending": "supply", "medicine": "aciclovir",
+      "when": { "all": [{ "ref": "qualifies" }, { "fact": "adherence_risk", "is": false }] },
+      "why": "Meets the criteria for an antiviral."
+    }
+  ],
+  "medicines": {
+    "aciclovir": {
+      "name": "aciclovir",
+      "aliases": ["acyclovir", "zovirax"],
+      "directions": "Aciclovir 800 mg tablets: one tablet five times a day, about every 4 hours while you are awake, for 7 days. Start straight away and finish the course."
+    },
+    "valaciclovir": {
+      "name": "valaciclovir",
+      "aliases": ["valacyclovir", "valtrex"],
+      "directions": "Valaciclovir 500 mg tablets: two tablets (1 g) three times a day for 7 days. Start straight away and finish the course."
+    }
+  },
+  "advice": {
+    "emergency": "From what you have told me, this needs to be seen at a hospital now. Please go to A&E, or call 999 if you feel very unwell. Do not wait for this chat.",
+    "refer_same_day": "This needs a prescriber to assess it today, and it is not something this service can treat. Please contact your GP practice now, or call NHS 111. If you get a stiff neck, confusion, weakness, or the rash reaches your eye, go to A&E.",
+    "refer_routine": "This service cannot treat this for you, so the right next step is your GP practice. Until then keep the rash clean and dry and use your usual pain relief. If it spreads to your face or eye, or you become very unwell, get urgent help.",
+    "self_care": "An antiviral is not needed here. Keep the rash clean and dry, wear loose clothing, and use your usual pain relief. Until the blisters have crusted over, stay away from pregnant women, newborn babies and anyone with a weak immune system. If the pain is not controlled, the rash reaches your face or eye, or you get worse quickly, contact your GP practice.",
+    "supply": "You are suitable for an antiviral course under this pathway. {medicine} Drink plenty of fluids while you take it. Keep the rash clean and dry, and stay away from pregnant women, newborn babies and anyone with a weak immune system until the blisters have crusted. If you get worse quickly at any point, or are no better when the 7 days are finished, contact your GP practice."
+  }
+}

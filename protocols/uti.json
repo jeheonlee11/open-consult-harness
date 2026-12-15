@@ -93,15 +93,17 @@
       "why": "UTI likely but symptoms are mild: pain relief and self-care first."
     },
     {
-      "id": "uti_likely_moderate_severe", "ending": "supply",
+      "id": "uti_likely_moderate_severe", "ending": "supply", "medicine": "nitrofurantoin",
       "when": { "all": [{ "count": ["dysuria", "new_nocturia", "cloudy_urine"], "min": 2 }, { "fact": "severity", "is": "moderate_severe" }] },
       "why": "Two or more key signs with moderate to severe symptoms and no exclusion."
     }
   ],
-  "medicine": {
+  "medicines": {
+    "nitrofurantoin": {
     "name": "nitrofurantoin",
     "aliases": ["macrobid", "macrodantin"],
     "directions": "Nitrofurantoin 100 mg modified-release capsules: one capsule twice a day (every 12 hours) for 3 days, swallowed whole with food or milk. Start straight away and finish the course."
+    }
   },
   "advice": {
     "emergency": "From what you have told me, you may be seriously unwell. Please call 999 or go to A&E now. Do not wait for this chat.",

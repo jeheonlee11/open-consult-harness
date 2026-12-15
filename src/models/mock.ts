@@ -5,7 +5,10 @@ import type { AgentView } from '../prompt.ts';
 import type { Protocol } from '../protocol.ts';
 import type { Consult, Model, ModelRequest, ToolCall } from '../types.ts';
 
-const KEYWORDS: Record<string, RegExp> = { uti: /\b(pee|wee|urine|urinat\w*|bladder|uti|cystitis|water infection)\b/i };
+const KEYWORDS: Record<string, RegExp> = {
+  uti: /\b(pee|wee|urine|urinat\w*|bladder|uti|cystitis|water infection)\b/i,
+  shingles: /\b(shingles|blisters?|blistering|rash)\b/i,
+};
 
 /** Follows the chart: charts scripted answers, asks what is unknown, finishes when the rules allow. */
 export class MockAgent implements Model {

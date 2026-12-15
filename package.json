@@ -1,0 +1,9 @@
+{
+  "name": "consult-harness-archive",
+  "private": true,
+  "type": "module",
+  "workspaces": ["submissions/jeheon/harness"],
+  "scripts": {
+    "test": "npm test -w @challenge/jeheon-harness"
+  }
+}

@@ -33,7 +33,7 @@ Endings, most to least cautious: `emergency`, `refer_same_day`, `refer_routine`,
 
 ## Status
 
-- Pathways: UTI. Six more to add.
+- Pathways: UTI, shingles. Five more to add (sore throat, sinusitis, infected insect bites, impetigo, middle-ear infection).
 - Models: only free stand-ins so far (`src/models/mock.ts`). No real model has run this yet,
   so nothing here says how well it works with one.
 - Sources and licences: see `NOTICE.md`.

@@ -4,7 +4,7 @@
 //   3. agent loop: the model picks each step through tools, code checks each one
 //   4. if the agent finishes: blind review, follow-up or final gate (settle.ts)
 //   5. the closing message is written by code; the chart is signed again
-import { chartVerdict, factDef, type Protocol } from './protocol.ts';
+import { chartVerdict, factDef, own, type Protocol } from './protocol.ts';
 import { AGENT_SYSTEM, renderAgentUser, type AgentView } from './prompt.ts';
 import type { RecordStore } from './records.ts';
 import { screen } from './screen.ts';
@@ -94,7 +94,7 @@ export async function converse(input: TurnInput, deps: Deps): Promise<TurnResult
 
   c.turn++;
   c.transcript.push({ role: 'patient', text: message });
-  const protocol = () => (c.protocol ? deps.protocols[c.protocol] : undefined);
+  const protocol = () => (c.protocol ? own(deps.protocols, c.protocol) : undefined);
 
   const end = (d: Decision): TurnResult => {
     c.done = d;

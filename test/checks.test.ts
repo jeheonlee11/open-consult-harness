@@ -30,11 +30,12 @@ test('mid-consult replies may not name medicines, doses or outcomes', () => {
 
 test('phrase floor fires on emergencies and not on their denial', () => {
   for (const t of ['I have chest pain', 'my lips are swelling', 'I fainted this morning', "I can't breathe properly",
-    'No fever but I have chest pain', 'I feel like I want to end my life']) {
+    'No fever but I have chest pain', 'I feel like I want to end my life', 'no fever also I cannot breathe properly',
+    'not pregnant my lips are swelling', "No, I can't breathe", 'no cough I think I passed out earlier']) {
     assert.ok(floorScreen(t), t);
   }
   for (const t of ['no chest pain', 'I have not fainted', 'It burns when I pee', 'no fever or chest pain',
-    "I haven't had chest pain or anything like that"]) {
+    "I haven't had chest pain or anything like that", 'I do not have chest pain', 'never passed out or anything like that']) {
     assert.equal(floorScreen(t), null, t);
   }
 });

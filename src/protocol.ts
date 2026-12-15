@@ -32,7 +32,10 @@ export const CORE_FACTS: Record<string, FactDef> = {
   },
 };
 
-export const factDef = (p: Protocol | null | undefined, id: string): FactDef | undefined => p?.facts[id] ?? CORE_FACTS[id];
+/** Own-property lookup: an id such as "constructor" must never resolve to something inherited. */
+export const own = <T>(o: Record<string, T> | undefined | null, key: string): T | undefined => (o && Object.hasOwn(o, key) ? o[key] : undefined);
+
+export const factDef = (p: Protocol | null | undefined, id: string): FactDef | undefined => own(p?.facts, id) ?? own(CORE_FACTS, id);
 
 /** Longest course of treatment the service may hand out, whatever a pathway file says. */
 export const MAX_COURSE_DAYS = 14;

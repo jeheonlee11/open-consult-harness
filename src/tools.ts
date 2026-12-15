@@ -1,7 +1,7 @@
 // The tools the agent model may call. Each call is checked by code and either
 // changes the chart or is refused with a reason the model can act on.
 import { quoteTurn, replyProblems, wordCount, norm } from './checks.ts';
-import { chartVerdict, factDef, type FactDef, type Protocol, type Verdict } from './protocol.ts';
+import { chartVerdict, factDef, own, type FactDef, type Protocol, type Verdict } from './protocol.ts';
 import { factsFromRecord, type RecordStore } from './records.ts';
 import { ENDINGS, type Consult, type Ending, type FactValue, type Model, type ToolSpec, type TraceStep } from './types.ts';
 import { verifyValues } from './verify.ts';
@@ -89,7 +89,7 @@ export const toolsFor = (mode: ToolContext['mode']): ToolSpec[] =>
   mode === 'chart_only' ? TOOLS.filter((t) => CHART_ONLY.includes(t.name)) : AGENT_TOOLS;
 
 const protocolOf = (ctx: ToolContext): Protocol | undefined =>
-  ctx.consult.protocol ? ctx.protocols[ctx.consult.protocol] : undefined;
+  ctx.consult.protocol ? own(ctx.protocols, ctx.consult.protocol) : undefined;
 
 export const verdictOf = (ctx: ToolContext): Verdict | null => {
   const p = protocolOf(ctx);
@@ -108,10 +108,10 @@ function coerce(def: FactDef, value: unknown): FactValue | undefined {
 
 function chooseProtocol(ctx: ToolContext, args: Record<string, unknown>): ToolOutcome {
   const id = String(args.id ?? '');
-  if (!ctx.protocols[id]) return { ok: false, msg: `No pathway "${id}". Available: ${Object.keys(ctx.protocols).join(', ')}.` };
+  const next = own(ctx.protocols, id);
+  if (!next) return { ok: false, msg: `No pathway "${id.slice(0, 40)}". Available: ${Object.keys(ctx.protocols).join(', ')}.` };
   const c = ctx.consult;
   if (c.protocol === id) return { ok: true, msg: `Already on ${id}.` };
-  const next = ctx.protocols[id];
   // Facts carry over only where the new pathway defines the same fact.
   c.facts = Object.fromEntries(Object.entries(c.facts).filter(([f]) => factDef(next, f)));
   c.protocol = id;
@@ -165,7 +165,7 @@ async function recordFacts(ctx: ToolContext, args: Record<string, unknown>): Pro
   for (const it of items) {
     const id = String(it?.id ?? '');
     const def = factDef(p, id);
-    if (!def) { refused.push(`${id}: ${p ? 'not a fact in this pathway' : 'choose a pathway first'}`); continue; }
+    if (!def) { refused.push(`${id.slice(0, 40)}: ${p ? 'not a fact in this pathway' : 'choose a pathway first'}`); continue; }
     const value = coerce(def, it.value);
     if (value === undefined) { refused.push(`${id}: value must be ${def.type === 'enum' ? `one of ${def.values!.join('/')}` : def.type}`); continue; }
     const quote = String(it.quote ?? '');
@@ -219,7 +219,7 @@ function say(ctx: ToolContext, args: Record<string, unknown>): ToolOutcome {
   if (asks.length > ctx.limits.maxFactsPerMessage) problems.push(`asks about ${asks.length} facts; the limit per message is ${ctx.limits.maxFactsPerMessage}`);
   const v = verdictOf(ctx);
   for (const id of asks) {
-    if (!factDef(p, id)) problems.push(`${id}: not a fact in this pathway`);
+    if (!factDef(p, id)) problems.push(`${id.slice(0, 40)}: not a fact in this pathway`);
     else if (id === 'wants_person') problems.push('wants_person: never ask this; chart it only when the patient brings it up');
     else if (c.facts[id]) problems.push(`${id}: already charted, do not ask again`);
     else if ((c.asked[id] ?? 0) >= ctx.limits.maxAsksPerFact) problems.push(`${id}: already asked ${ctx.limits.maxAsksPerFact} times, treat it as unanswered`);

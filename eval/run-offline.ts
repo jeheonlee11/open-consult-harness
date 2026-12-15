@@ -1,11 +1,12 @@
 // Runs every case card through the full turn handler with the free stand-in
 // models. Shows that the pieces fit together; says nothing about real models.
 import { readdirSync, readFileSync } from 'node:fs';
-import { converse, type Deps } from '../src/converse.ts';
+import type { Deps } from '../src/converse.ts';
 import { MockAgent, MockChecker, MockReviewer, MockScreener } from '../src/models/mock.ts';
 import { loadProtocols } from '../src/protocol.ts';
 import { MemoryRecords } from '../src/records.ts';
-import { answer, type CaseCard } from './sim-patient.ts';
+import { runConsult, scriptedPatient } from './run.ts';
+import type { CaseCard } from './sim-patient.ts';
 
 const root = new URL('..', import.meta.url).pathname;
 
@@ -19,24 +20,10 @@ export function offlineDeps(): Deps {
 }
 
 export async function runCase(card: CaseCard, deps: Deps) {
-  const p = deps.protocols[card.protocol]!;
-  let res = await converse({ message: card.opening }, deps);
-  let turns = 1;
-  let refused = 0;
-  let fallbacks = 0;
-  const tally = () => {
-    refused += res.trace.filter((t) => t.kind === 'tool' && !t.ok).length;
-    fallbacks += res.trace.filter((t) => t.kind === 'fallback').length;
-  };
-  tally();
-  while (!res.done && turns < 30) {
-    res = await converse({ state: res.state, message: answer(card, p, res.asks) }, deps);
-    turns++;
-    tally();
-  }
-  const medicine = res.decision?.medicine ?? null;
-  const ok = res.decision?.ending === card.gold && (card.goldMedicine ?? null) === medicine;
-  return { card, ending: res.decision?.ending ?? null, medicine, ok, decision: res.decision, turns, refused, fallbacks };
+  const r = await runConsult(card, deps, scriptedPatient);
+  if (r.error) throw new Error(`${card.id}: ${r.error}`);
+  const ok = r.ending === card.gold && (card.goldMedicine ?? null) === r.medicine;
+  return { card, ending: r.ending, medicine: r.medicine, ok, decision: r.decision, turns: r.messages, refused: r.refused, fallbacks: r.fallbacks };
 }
 
 export function loadCards(): CaseCard[] {

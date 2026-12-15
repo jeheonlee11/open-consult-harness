@@ -25,8 +25,9 @@ export function open(token: string, secret: string, bind: string | null = null):
   if (typeof token !== 'string' || token.length > MAX_TOKEN_BYTES) throw new Error('bad state');
   const [body, sig, extra] = token.split('.');
   if (!body || !sig || extra !== undefined) throw new Error('bad state');
-  const given = Buffer.from(sig, 'base64url');
-  const want = mac(body, secret);
+  // Compared as text, so a signature that only differs in base64 padding bits is refused too.
+  const given = Buffer.from(sig);
+  const want = Buffer.from(mac(body, secret).toString('base64url'));
   if (given.length !== want.length || !timingSafeEqual(given, want)) throw new Error('bad state signature');
   const c = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Consult;
   if (c.v !== 2) throw new Error('unsupported state version');

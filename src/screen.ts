@@ -9,8 +9,11 @@ import { replyProblems } from './checks.ts';
 import type { Model, ToolSpec } from './types.ts';
 
 const NEG = /\b(?:no|not|never|without|don'?t have|haven'?t had|denies|isn'?t|wasn'?t)\b[^.;,!?]{0,25}$/i;
-/** A negation stops applying at punctuation or at these words. */
-const CLAUSE_BREAK = /\b(?:but|however|although|though|and|then)\b/gi;
+/**
+ * A negation stops applying at punctuation or at these words. "I" and "my" start a new
+ * statement: in "no fever also I cannot breathe" the "no" belongs to the fever.
+ */
+const CLAUSE_BREAK = /\b(?:but|however|although|though|and|then|also|now|plus|except|i|i'?m|i'?ve|my)\b/gi;
 
 const FLOOR: [RegExp, string][] = [
   [/\b(?:can'?t|cannot|can ?not|struggling to|hard to|unable to) breathe?\b/i, 'difficulty breathing'],

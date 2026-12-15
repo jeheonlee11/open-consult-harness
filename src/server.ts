@@ -12,7 +12,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import { build } from './config.ts';
 import { converse } from './converse.ts';
 import { inTurn } from './models/meter.ts';
-import { chartVerdict } from './protocol.ts';
+import { chartVerdict, own } from './protocol.ts';
 import { open } from './state.ts';
 import { gitCommit, openTrace } from './trace.ts';
 import type { Fact, FactValue } from './types.ts';
@@ -61,7 +61,7 @@ createServer(async (req, res) => {
   if (typeof body === 'number') return send(res, body, { error: body === 413 ? 'request too large' : 'body must be a JSON object' });
 
   if (url.pathname === '/v1/decide') {
-    const p = deps.protocols[String(body.protocol)];
+    const p = own(deps.protocols, String(body.protocol));
     if (!p) return send(res, 400, { error: `unknown protocol; available: ${Object.keys(deps.protocols).join(', ')}` });
     const given = typeof body.facts === 'object' && body.facts !== null ? (body.facts as Record<string, unknown>) : {};
     const facts: Record<string, Fact> = {};

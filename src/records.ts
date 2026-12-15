@@ -18,8 +18,13 @@ export interface Resource {
   code?: Concept;
   medicationCodeableConcept?: Concept;
   status?: string;
+  /** MedicationRequest: true means "do not give this". */
+  doNotPerform?: boolean;
   clinicalStatus?: Concept;
   verificationStatus?: Concept;
+  /** Who the entry is about. An entry about someone else is never read. */
+  subject?: { reference?: string };
+  patient?: { reference?: string };
 }
 export interface Bundle { resourceType: 'Bundle'; entry: { resource: Resource }[] }
 
@@ -53,13 +58,44 @@ export class MemoryRecords implements RecordStore {
   }
 }
 
-/** True when a record entry is current and stands as recorded. */
-function stands(r: Resource): boolean {
+/** Entry text that says the thing is absent, was ruled out, or is about a relative or a screening test. */
+const NEGATED = /^(?:no|not|absence of|negative for|family history of|fh|history of family|screening for|at risk of|risk of|fear of|suspected) |(?:^| )(?:ruled out|excluded|not present|not found|negative)$/;
+
+/** True when a record entry is about this patient, is current, and stands as recorded. */
+function stands(r: Resource, patientId: string | undefined): boolean {
+  const about = r.subject?.reference ?? r.patient?.reference;
+  if (about && patientId && about.split('/').pop() !== patientId && about.replace(/^urn:uuid:/, '') !== patientId) return false;
   const ver = codes(r.verificationStatus);
   if (ver.includes('refuted') || ver.includes('entered-in-error')) return false;
-  if (r.resourceType === 'MedicationRequest') return r.status === 'active';
+  if (r.status === 'entered-in-error') return false;
+  if (r.resourceType === 'MedicationRequest') return r.status === 'active' && r.doNotPerform !== true;
   const clin = codes(r.clinicalStatus);
   return !clin.some((c) => c === 'resolved' || c === 'inactive' || c === 'remission');
+}
+
+const conceptOf = (r: Resource): Concept | undefined => (r.resourceType === 'MedicationRequest' ? r.medicationCodeableConcept : r.code);
+const entryText = (r: Resource): string => textOf(conceptOf(r));
+
+/**
+ * An entry is negated when every wording it carries (its text and each coding's
+ * display) says so. If one wording is plain and another negated, the entry still
+ * counts: a record may add caution on an unclear entry, never remove it.
+ */
+function negated(r: Resource): boolean {
+  const c = conceptOf(r);
+  const wordings = [c?.text, ...(c?.coding ?? []).map((x) => x.display)].filter((x): x is string => Boolean(x))
+    .map((x) => norm(x.replace(/\s*\([^)]*\)\s*$/, '')));
+  return wordings.length > 0 && wordings.every((w) => NEGATED.test(w));
+}
+
+/**
+ * Cleans a record once, before anything reads it: entries that were retracted,
+ * refuted, ended, negated in their own text, or about another person are
+ * dropped here, so no later step can pick one up.
+ */
+export function cleanRecord(b: Bundle): Resource[] {
+  const id = patientOf(b)?.id;
+  return b.entry.map((e) => e.resource).filter((r) => r.resourceType !== 'Patient' && stands(r, id) && !negated(r));
 }
 
 export function ageOn(birthDate: string, today: Date): number {
@@ -75,7 +111,7 @@ export function ageOn(birthDate: string, today: Date): number {
 export function factsFromRecord(b: Bundle, p: Protocol, turn: number, today: Date): Record<string, Fact> {
   const out: Record<string, Fact> = {};
   const pat = patientOf(b);
-  const entries = b.entry.map((e) => e.resource).filter(stands);
+  const entries = cleanRecord(b);
   for (const [id, def] of Object.entries(p.facts)) {
     if (!def.record) continue;
     if (def.record === 'age') {
@@ -84,11 +120,12 @@ export function factsFromRecord(b: Bundle, p: Protocol, turn: number, today: Dat
       for (const hint of def.record) {
         const hit = entries.find((r) => {
           if (r.resourceType !== hint.resource) return false;
-          const t = ` ${textOf(r.resourceType === 'MedicationRequest' ? r.medicationCodeableConcept : r.code)} `;
-          return hint.text.some((frag) => t.includes(norm(frag)));
+          // A fragment matches at the start of a word, so "diabetes" does not match "prediabetes".
+          const t = ` ${entryText(r)} `;
+          return hint.text.some((frag) => t.includes(` ${norm(frag)}`));
         });
         if (hit) {
-          const t = textOf(hit.resourceType === 'MedicationRequest' ? hit.medicationCodeableConcept : hit.code);
+          const t = entryText(hit);
           out[id] = { value: true, source: 'record', quote: `${hit.resourceType}: ${t}`, turn };
           break;
         }

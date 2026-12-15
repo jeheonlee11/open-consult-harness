@@ -18,6 +18,9 @@ cases of my own (60 generated variants and 20 held-out), the design write-up and
 | [`submissions/jeheon/harness/src/agent/`](submissions/jeheon/harness/src/agent/) | The round 5 loop: tools, signed state, safety screen, blind reviewer, gates |
 | [`submissions/jeheon/harness/API.md`](submissions/jeheon/harness/API.md) | The stateless `POST /v1/converse` API |
 | [`submissions/jeheon/REPORT.md`](submissions/jeheon/REPORT.md), [`ROUND2-ANSWERS.md`](submissions/jeheon/ROUND2-ANSWERS.md) | Earlier rounds |
+| [`extras/notes/`](extras/notes/) | Working notes from round 5: the cause of each miss in blind runs 1 to 6, the design rationale, a spec for an eval built from failure types, and the reports on the execution-order refactor |
+| [`extras/drawings/`](extras/drawings/) | Three working drawings (the problems found, the refactor before and after, the refactor map) and the scripts that draw them |
+| [`public-rebuild/`](public-rebuild/) | The same design rebuilt afterwards on public material only. This part runs in full |
 
 ## How the rounds went
 
@@ -61,6 +64,24 @@ The test files that load here: `blind-fixes`, `condition-wording`, `handoffs`, `
 The results in the write-ups (blind runs, cost, turn times) were measured on the organizer's
 simulated patients, so they cannot be reproduced from this repo alone.
 
+## The rebuild that runs: `public-rebuild/`
+
+After the challenge I rebuilt the design on public material: seven NHS Pharmacy First pathways
+as the rules, public medicine directions, and synthetic records in the FHIR format. It has the
+same parts (signed state, a model-run loop with tools, a quote behind every fact, an emergency
+screen, a blind reviewer that grades item by item, a final gate) in about 2,200 lines with no
+runtime dependencies.
+
+```sh
+cd public-rebuild
+npm test                 # 85 tests
+npm run eval:offline     # 82 of 82 case cards
+npm run fuzz             # three seeded fuzzers
+```
+
+Those numbers are offline runs with stand-in models. No real model has run the rebuild yet; its
+own README and DESIGN.md list the limits.
+
 ## Edits made for this copy
 
 The code and history are otherwise as written. These changes were applied to every commit:
@@ -70,7 +91,7 @@ The code and history are otherwise as written. These changes were applied to eve
 - The hosted server's address is replaced by `records.example.invalid`.
 - Session links are removed from commit messages, and all commits carry one author identity.
 - One sentence quoting a review is paraphrased, and the one path label in the drawing is redrawn.
-- Added on top: this README, `pull-requests/`, and a root `package.json`, lock file and
-  `tsconfig.base.json` so the tests can be installed and run.
+- Added on top: this README, `pull-requests/`, `extras/`, `public-rebuild/`, and a root
+  `package.json`, lock file and `tsconfig.base.json` so the tests can be installed and run.
 
 No license is given for this code.
